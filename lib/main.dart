@@ -52,6 +52,41 @@ String formatMonthLabel(int monthIndex1To12, {int year = kStartYear}) {
   return '${kArabicMonths[safeIdx]} $year';
 }
 
+double _parseDouble(String raw, {double fallback = 0.0}) {
+  final cleaned = raw.trim().replaceAll(',', '.');
+  return double.tryParse(cleaned) ?? fallback;
+}
+
+class StaffUserAccount {
+  final String id;
+  String username;
+  String password;
+  bool isActive;
+
+  StaffUserAccount({
+    required this.id,
+    required this.username,
+    required this.password,
+    this.isActive = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'username': username,
+        'password': password,
+        'isActive': isActive,
+      };
+
+  factory StaffUserAccount.fromJson(Map<String, dynamic> json) {
+    return StaffUserAccount(
+      id: json['id']?.toString() ?? '',
+      username: json['username']?.toString() ?? '',
+      password: json['password']?.toString() ?? '2222',
+      isActive: json['isActive'] as bool? ?? true,
+    );
+  }
+}
+
 class MonthlyBillingRecord {
   final int year;
   final int monthNumber; // 1..12
@@ -119,7 +154,8 @@ class MonthlyBillingRecord {
 
 class MeterAccount {
   final String meterNumber;
-  final String meterName;
+  final String meterName; // يُستخدم كاسم مستخدم للعميل عند الدخول
+  String clientPassword; // كلمة مرور خاصة بحساب العميل ويمكنه تغييرها
   final String contactNumber;
   final bool hasWhatsApp;
   double previousReading;
@@ -133,6 +169,7 @@ class MeterAccount {
   MeterAccount({
     required this.meterNumber,
     required this.meterName,
+    this.clientPassword = '1111',
     this.contactNumber = '',
     required this.hasWhatsApp,
     required this.previousReading,
@@ -157,6 +194,7 @@ class MeterAccount {
   Map<String, dynamic> toJson() => {
         'meterNumber': meterNumber,
         'meterName': meterName,
+        'clientPassword': clientPassword,
         'contactNumber': contactNumber,
         'hasWhatsApp': hasWhatsApp,
         'previousReading': previousReading,
@@ -174,6 +212,9 @@ class MeterAccount {
     return MeterAccount(
       meterNumber: json['meterNumber']?.toString() ?? '',
       meterName: json['meterName']?.toString() ?? '',
+      clientPassword: json['clientPassword']?.toString().isNotEmpty == true
+          ? json['clientPassword'].toString()
+          : '1111',
       contactNumber: json['contactNumber']?.toString() ?? '',
       hasWhatsApp: json['hasWhatsApp'] as bool? ?? false,
       previousReading: (json['previousReading'] as num?)?.toDouble() ?? 0,
@@ -220,16 +261,16 @@ class AuditLogEntry {
 }
 
 class AppState extends ChangeNotifier {
-  static const String _storageKey = 'dawadiya_water_system_v7_state';
+  static const String _storageKey = 'dawadiya_water_system_v11_state';
 
   double unitPrice = 3.5;
+  double totalCollectedAmount = 0.0; // إجمالي المبالغ المستلمة فعلياً عبر النظام
   bool isInitialized = false;
 
-  Map<UserRole, String> rolePasswords = {
-    UserRole.owner: '1234',
-    UserRole.staff: '2222',
-    UserRole.client: '1111',
-  };
+  // بيانات دخول المالك، بالإضافة إلى قائمة العمال/المساعدين
+  String ownerUsername = 'owner';
+  String ownerPassword = '1234';
+  List<StaffUserAccount> staffAccounts = [];
 
   List<MeterAccount> accounts = [];
   List<AuditLogEntry> auditLogs = [];
@@ -241,22 +282,42 @@ class AppState extends ChangeNotifier {
 
   void _seedDefaults() {
     unitPrice = 3.5;
-    rolePasswords = {
-      UserRole.owner: '1234',
-      UserRole.staff: '2222',
-      UserRole.client: '1111',
-    };
+    totalCollectedAmount = 0.0;
+    ownerUsername = 'owner';
+    ownerPassword = '1234';
+    staffAccounts = [
+      StaffUserAccount(
+        id: 'staff_default_1',
+        username: 'staff1',
+        password: '2222',
+        isActive: true,
+      ),
+    ];
     // قائمة العدادات تبدأ فارغة بدون أسماء توضيحية
     accounts = [];
     auditLogs = [
       AuditLogEntry(
-        timestamp: '2026-12-03 18:00',
-        actorRole: 'المالك',
+        timestamp: '2026-12-03 19:13',
+        actorRole: 'المالك ($ownerUsername)',
         actionType: 'تهيئة النظام',
-        details: 'بدء النظام من عام $kStartYear بقائمة عدادات فارغة وتفعيل الحفظ المحلي.',
+        details: 'بدء النظام من عام $kStartYear بقائمة عدادات فارغة وإدارة حسابات العمال والعملاء وتفعيل الحفظ المحلي.',
       ),
     ];
   }
+
+  // مؤشرات الإيرادات والعجز الخاصة بالمالك فقط
+  int get totalMetersCount => accounts.length;
+
+  double get overdueOrUnpaidAmount =>
+      accounts.fold<double>(0, (sum, acc) => sum + acc.remainingBalance);
+
+  double get expectedTotalIfAllPaid => totalCollectedAmount + overdueOrUnpaidAmount;
+
+  int get delayedAccountsCount =>
+      accounts.where((acc) => acc.remainingBalance > 0 || acc.unpaidMonthsCount > 0).length;
+
+  int get delayedMonthsTotalCount =>
+      accounts.fold<int>(0, (sum, acc) => sum + acc.unpaidMonthsCount);
 
   Future<void> loadFromLocalStorage() async {
     try {
@@ -265,16 +326,23 @@ class AppState extends ChangeNotifier {
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         unitPrice = (decoded['unitPrice'] as num?)?.toDouble() ?? 3.5;
+        totalCollectedAmount = (decoded['totalCollectedAmount'] as num?)?.toDouble() ?? 0.0;
 
-        final rawPass = decoded['rolePasswords'] as Map<String, dynamic>? ?? {};
-        rolePasswords = {
-          UserRole.owner: rawPass[UserRole.owner.name]?.toString() ?? '1234',
-          UserRole.staff: rawPass[UserRole.staff.name]?.toString() ?? '2222',
-          UserRole.client: rawPass[UserRole.client.name]?.toString() ?? '1111',
-        };
+        ownerUsername = decoded['ownerUsername']?.toString().isNotEmpty == true
+            ? decoded['ownerUsername'].toString()
+            : 'owner';
+        ownerPassword = decoded['ownerPassword']?.toString().isNotEmpty == true
+            ? decoded['ownerPassword'].toString()
+            : '1234';
 
-        final hasSavedAccounts = decoded.containsKey('accounts');
-        if (hasSavedAccounts) {
+        if (decoded.containsKey('staffAccounts')) {
+          final rawStaff = decoded['staffAccounts'] as List<dynamic>? ?? [];
+          staffAccounts = rawStaff
+              .map((e) => StaffUserAccount.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList();
+        }
+
+        if (decoded.containsKey('accounts')) {
           final rawAccounts = decoded['accounts'] as List<dynamic>? ?? [];
           accounts = rawAccounts
               .map((e) => MeterAccount.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -300,11 +368,10 @@ class AppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final payload = jsonEncode({
         'unitPrice': unitPrice,
-        'rolePasswords': {
-          UserRole.owner.name: rolePasswords[UserRole.owner] ?? '1234',
-          UserRole.staff.name: rolePasswords[UserRole.staff] ?? '2222',
-          UserRole.client.name: rolePasswords[UserRole.client] ?? '1111',
-        },
+        'totalCollectedAmount': totalCollectedAmount,
+        'ownerUsername': ownerUsername,
+        'ownerPassword': ownerPassword,
+        'staffAccounts': staffAccounts.map((s) => s.toJson()).toList(),
         'accounts': accounts.map((a) => a.toJson()).toList(),
         'auditLogs': auditLogs.map((l) => l.toJson()).toList(),
       });
@@ -323,38 +390,204 @@ class AppState extends ChangeNotifier {
     return '${now.year}-${two(now.month)}-${two(now.day)} ${two(now.hour)}:${two(now.minute)}';
   }
 
-  String roleLabel(UserRole role) {
+  String roleLabel(UserRole role, {String? username}) {
+    final namePart = (username != null && username.trim().isNotEmpty) ? ' (${username.trim()})' : '';
     switch (role) {
       case UserRole.owner:
-        return 'المالك';
+        return 'المالك$namePart';
       case UserRole.staff:
-        return 'الموظف (إدارة / استقبال)';
+        return 'عامل / مساعد$namePart';
       case UserRole.client:
-        return 'العميل';
+        return 'العميل$namePart';
     }
   }
 
-  bool verifyPassword(UserRole role, String input) {
-    return rolePasswords[role] == input.trim();
+  StaffUserAccount? findStaffByUsername(String username) {
+    final clean = username.trim();
+    try {
+      return staffAccounts.firstWhere(
+        (s) => s.username.toLowerCase() == clean.toLowerCase() && s.isActive,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  void updatePassword(UserRole role, String newPassword) {
-    final clean = newPassword.trim();
-    if (clean.isEmpty) return;
-    rolePasswords[role] = clean;
+  MeterAccount? findClientByUsernameOrMeter(String identifier) {
+    final clean = identifier.trim();
+    try {
+      return accounts.firstWhere(
+        (a) =>
+            a.meterName.toLowerCase() == clean.toLowerCase() ||
+            a.meterNumber == clean,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool verifyCredentials({
+    required UserRole role,
+    required String usernameInput,
+    required String passwordInput,
+    MeterAccount? matchedClient,
+  }) {
+    final u = usernameInput.trim();
+    final p = passwordInput.trim();
+    if (p.isEmpty) return false;
+
+    if (role == UserRole.owner) {
+      return (u.isEmpty || u.toLowerCase() == ownerUsername.toLowerCase()) &&
+          p == ownerPassword;
+    } else if (role == UserRole.staff) {
+      final staff = findStaffByUsername(u);
+      return staff != null && staff.password == p;
+    } else {
+      final client = matchedClient ?? findClientByUsernameOrMeter(u);
+      return client != null && client.clientPassword == p;
+    }
+  }
+
+  bool changeAccountPassword({
+    required UserRole role,
+    required String newPassword,
+    String? staffUsername,
+    MeterAccount? clientAccount,
+  }) {
+    final cleanPass = newPassword.trim();
+    if (cleanPass.isEmpty) return false;
+
+    if (role == UserRole.owner) {
+      ownerPassword = cleanPass;
+      auditLogs.insert(
+        0,
+        AuditLogEntry(
+          timestamp: _nowStamp(),
+          actorRole: roleLabel(UserRole.owner, username: ownerUsername),
+          actionType: 'تغيير كلمة مرور المالك',
+          details: 'تم تحديث وحفظ كلمة مرور حساب المالك ($ownerUsername).',
+        ),
+      );
+      _commitAndNotify();
+      return true;
+    } else if (role == UserRole.staff) {
+      final staff = findStaffByUsername(staffUsername ?? '');
+      if (staff == null) return false;
+      staff.password = cleanPass;
+      auditLogs.insert(
+        0,
+        AuditLogEntry(
+          timestamp: _nowStamp(),
+          actorRole: roleLabel(UserRole.staff, username: staff.username),
+          actionType: 'تغيير كلمة مرور عامل/مساعد',
+          details: 'تم تحديث وحفظ كلمة مرور حساب العامل/المساعد (${staff.username}).',
+        ),
+      );
+      _commitAndNotify();
+      return true;
+    } else {
+      if (clientAccount == null) return false;
+      clientAccount.clientPassword = cleanPass;
+      auditLogs.insert(
+        0,
+        AuditLogEntry(
+          timestamp: _nowStamp(),
+          actorRole: roleLabel(UserRole.client, username: clientAccount.meterName),
+          actionType: 'تغيير كلمة مرور العميل',
+          details:
+              'قام العميل (${clientAccount.meterName} — عداد ${clientAccount.meterNumber}) بتغيير كلمة مروره وحفظها.',
+        ),
+      );
+      _commitAndNotify();
+      return true;
+    }
+  }
+
+  bool addStaffAccount({
+    required String username,
+    required String password,
+    required UserRole actor,
+    String? actorUsername,
+  }) {
+    final cleanUser = username.trim();
+    final cleanPass = password.trim();
+    if (cleanUser.isEmpty || cleanPass.isEmpty) return false;
+
+    final exists = staffAccounts.any(
+      (s) => s.username.toLowerCase() == cleanUser.toLowerCase(),
+    );
+    if (exists) return false;
+
+    staffAccounts.add(
+      StaffUserAccount(
+        id: 'staff_${DateTime.now().millisecondsSinceEpoch}',
+        username: cleanUser,
+        password: cleanPass,
+        isActive: true,
+      ),
+    );
     auditLogs.insert(
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(role),
-        actionType: 'تغيير كلمة المرور',
-        details: 'تم تحديث وحفظ كلمة المرور الخاصة بدور (${roleLabel(role)}).',
+        actorRole: roleLabel(actor, username: actorUsername),
+        actionType: 'إضافة عامل أو مساعد',
+        details: 'تم إنشاء حساب عامل/مساعد جديد باسم مستخدم ($cleanUser).',
+      ),
+    );
+    _commitAndNotify();
+    return true;
+  }
+
+  void updateStaffAccount({
+    required StaffUserAccount staff,
+    required String newUsername,
+    required String newPassword,
+    required bool isActive,
+    required UserRole actor,
+    String? actorUsername,
+  }) {
+    final cleanUser = newUsername.trim();
+    final cleanPass = newPassword.trim();
+    if (cleanUser.isNotEmpty) {
+      staff.username = cleanUser;
+    }
+    if (cleanPass.isNotEmpty) {
+      staff.password = cleanPass;
+    }
+    staff.isActive = isActive;
+    auditLogs.insert(
+      0,
+      AuditLogEntry(
+        timestamp: _nowStamp(),
+        actorRole: roleLabel(actor, username: actorUsername),
+        actionType: 'تحديث حساب عامل/مساعد',
+        details:
+            'تم تحديث بيانات العامل/المساعد (${staff.username}) — الحالة: ${staff.isActive ? "نشط" : "موقوف"}.',
       ),
     );
     _commitAndNotify();
   }
 
-  void updateUnitPrice(double newPrice, UserRole actor) {
+  void deleteStaffAccount(
+    StaffUserAccount staff, {
+    required UserRole actor,
+    String? actorUsername,
+  }) {
+    staffAccounts.removeWhere((s) => s.id == staff.id);
+    auditLogs.insert(
+      0,
+      AuditLogEntry(
+        timestamp: _nowStamp(),
+        actorRole: roleLabel(actor, username: actorUsername),
+        actionType: 'حذف عامل أو مساعد',
+        details: 'تم حذف حساب العامل/المساعد (${staff.username}).',
+      ),
+    );
+    _commitAndNotify();
+  }
+
+  void updateUnitPrice(double newPrice, UserRole actor, {String? actorUsername}) {
     if (newPrice <= 0) return;
     final oldPrice = unitPrice;
     unitPrice = newPrice;
@@ -362,7 +595,7 @@ class AppState extends ChangeNotifier {
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'تعديل سعر الوحدة',
         details: 'تغيير سعر الوحدة من $oldPrice إلى $newPrice ر.س.',
       ),
@@ -374,8 +607,9 @@ class AppState extends ChangeNotifier {
     MeterAccount account,
     double prev,
     double curr,
-    UserRole actor,
-  ) {
+    UserRole actor, {
+    String? actorUsername,
+  }) {
     account.previousReading = prev;
     account.currentReading = curr;
     final calculatedDue = account.consumption * unitPrice;
@@ -384,7 +618,7 @@ class AppState extends ChangeNotifier {
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'تحديث بيانات العداد',
         details:
             'العداد ${account.meterNumber} (${account.meterName}): السابقة $prev، الحالية $curr، الاستهلاك ${account.consumption.toStringAsFixed(1)}، المستحق ${calculatedDue.toStringAsFixed(2)} ر.س.',
@@ -400,17 +634,19 @@ class AppState extends ChangeNotifier {
   void recordCashPayment(
     MeterAccount account,
     double amount,
-    UserRole actor,
-  ) {
+    UserRole actor, {
+    String? actorUsername,
+  }) {
     if (amount <= 0) return;
     account.lastPaymentAmount = amount;
     account.lastPaymentDate = _nowStamp().split(' ').first;
     account.remainingBalance = (account.remainingBalance - amount).clamp(0, double.infinity);
+    totalCollectedAmount += amount;
     auditLogs.insert(
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'تسجيل سداد كاش',
         details:
             'استلام مبلغ ${amount.toStringAsFixed(2)} ر.س نقداً للعداد ${account.meterNumber} (${account.meterName}) — المتبقي ${account.remainingBalance.toStringAsFixed(2)} ر.س.',
@@ -436,6 +672,7 @@ class AppState extends ChangeNotifier {
     required String notes,
     required bool addUnpaidToBalance,
     required UserRole actor,
+    String? actorUsername,
   }) {
     final safeMonth = monthNumber.clamp(1, 12);
     final label = formatMonthLabel(safeMonth, year: year);
@@ -470,6 +707,7 @@ class AppState extends ChangeNotifier {
       account.lastPaymentAmount = paidAmount;
       account.lastPaymentDate =
           paymentDate.trim().isEmpty ? _nowStamp().split(' ').first : paymentDate.trim();
+      totalCollectedAmount += paidAmount;
     }
 
     if (addUnpaidToBalance && record.unpaidAmount > 0) {
@@ -480,7 +718,7 @@ class AppState extends ChangeNotifier {
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'إضافة / تحديث شهر ($label)',
         details:
             'العداد ${account.meterNumber} (${account.meterName}) — $label | الاستهلاك: ${record.consumption.toStringAsFixed(1)} م³ | المستحق للشهر: ${record.totalAmount.toStringAsFixed(2)} ر.س | المسدد: ${record.paidAmount.toStringAsFixed(2)} ر.س | المتبقي للشهر: ${record.unpaidAmount.toStringAsFixed(2)} ر.س | الحالة: ${record.isPaid ? "مسدد" : "غير مسدد"}.',
@@ -500,6 +738,7 @@ class AppState extends ChangeNotifier {
     required MonthlyBillingRecord record,
     required bool markPaid,
     required UserRole actor,
+    String? actorUsername,
   }) {
     final previousUnpaid = record.unpaidAmount;
     if (markPaid) {
@@ -514,6 +753,7 @@ class AppState extends ChangeNotifier {
         account.lastPaymentDate = _nowStamp().split(' ').first;
         account.remainingBalance =
             (account.remainingBalance - remainingForMonth).clamp(0, double.infinity);
+        totalCollectedAmount += remainingForMonth;
       }
     } else {
       record.isPaid = false;
@@ -528,7 +768,7 @@ class AppState extends ChangeNotifier {
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'تحديث حالة سداد شهر',
         details:
             'العداد ${account.meterNumber} (${account.meterName}) — ${record.monthLabel}: ${record.isPaid ? "تم السداد" : "غير مسدد"} (الرصيد الكلي المتبقي: ${account.remainingBalance.toStringAsFixed(2)} ر.س).',
@@ -540,6 +780,7 @@ class AppState extends ChangeNotifier {
   void addMeterAccount({
     required String meterNumber,
     required String meterName,
+    String clientPassword = '1111',
     required String contactNumber,
     required bool hasWhatsApp,
     required double prev,
@@ -549,9 +790,11 @@ class AppState extends ChangeNotifier {
     required double balance,
     List<MonthlyBillingRecord>? initialMonths,
     required UserRole actor,
+    String? actorUsername,
   }) {
     final cleanNum = meterNumber.trim();
     final cleanName = meterName.trim();
+    final cleanPass = clientPassword.trim().isEmpty ? '1111' : clientPassword.trim();
     final cleanContact = contactNumber.trim();
     final months = List<MonthlyBillingRecord>.from(initialMonths ?? [])
       ..sort((a, b) {
@@ -559,11 +802,17 @@ class AppState extends ChangeNotifier {
         return a.monthNumber.compareTo(b.monthNumber);
       });
     final extraUnpaid = months.fold<double>(0, (sum, m) => sum + m.unpaidAmount);
+    final initialMonthsPaid = months.fold<double>(0, (sum, m) => sum + m.paidAmount);
+
+    if (lastPaid > 0 || initialMonthsPaid > 0) {
+      totalCollectedAmount += (lastPaid + initialMonthsPaid);
+    }
 
     accounts.add(
       MeterAccount(
         meterNumber: cleanNum,
         meterName: cleanName,
+        clientPassword: cleanPass,
         contactNumber: cleanContact,
         hasWhatsApp: hasWhatsApp,
         previousReading: prev,
@@ -571,7 +820,7 @@ class AppState extends ChangeNotifier {
         lastPaymentAmount: lastPaid,
         lastPaymentDate: lastPaidDate.trim().isEmpty ? 'لم يتم الدفع بعد' : lastPaidDate.trim(),
         remainingBalance: balance + extraUnpaid,
-        inboxNotifications: ['تم فتح حساب العداد رقم $cleanNum باسم $cleanName.'],
+        inboxNotifications: ['تم فتح حساب العداد رقم $cleanNum باسم مستخدم ($cleanName).'],
         monthlyHistory: months,
       ),
     );
@@ -579,24 +828,28 @@ class AppState extends ChangeNotifier {
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'إضافة عداد جديد',
         details:
-            'إضافة العداد رقم $cleanNum — اسم العميل: $cleanName${cleanContact.isNotEmpty ? ' — رقم التواصل: $cleanContact' : ''} (عدد الأشهر المرفقة: ${months.length}).',
+            'إضافة العداد رقم $cleanNum — اسم المستخدم/العميل: $cleanName${cleanContact.isNotEmpty ? ' — رقم التواصل: $cleanContact' : ''} (عدد الأشهر المرفقة: ${months.length}).',
       ),
     );
     _commitAndNotify();
   }
 
-  void deleteMeterAccount(MeterAccount account, UserRole actor) {
+  void deleteMeterAccount(
+    MeterAccount account,
+    UserRole actor, {
+    String? actorUsername,
+  }) {
     accounts.removeWhere((a) => a == account);
     auditLogs.insert(
       0,
       AuditLogEntry(
         timestamp: _nowStamp(),
-        actorRole: roleLabel(actor),
+        actorRole: roleLabel(actor, username: actorUsername),
         actionType: 'حذف عداد',
-        details: 'تم حذف العداد رقم ${account.meterNumber} — اسم العميل: ${account.meterName}.',
+        details: 'تم حذف العداد رقم ${account.meterNumber} — اسم المستخدم/العميل: ${account.meterName}.',
       ),
     );
     _commitAndNotify();
@@ -614,7 +867,10 @@ class AppState extends ChangeNotifier {
     final clean = query.trim();
     try {
       return accounts.firstWhere(
-        (a) => a.meterNumber == clean || a.meterName == clean || a.contactNumber == clean,
+        (a) =>
+            a.meterNumber == clean ||
+            a.meterName.toLowerCase() == clean.toLowerCase() ||
+            a.contactNumber == clean,
       );
     } catch (_) {
       return null;
@@ -633,22 +889,80 @@ class WelcomeAndLoginScreen extends StatefulWidget {
 
 class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
   UserRole selectedRole = UserRole.owner;
+  final TextEditingController usernameController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
   final TextEditingController newPasswordController = TextEditingController();
   bool changePasswordOnLogin = false;
   String? errorMessage;
 
+  @override
+  void initState() {
+    super.initState();
+    appState.addListener(_onStateChanged);
+  }
+
+  @override
+  void dispose() {
+    appState.removeListener(_onStateChanged);
+    usernameController.dispose();
+    passwordController.dispose();
+    newPasswordController.dispose();
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  String _usernameLabelForRole(UserRole role) {
+    switch (role) {
+      case UserRole.owner:
+        return 'اسم مستخدم المالك (افتراضي: owner)';
+      case UserRole.staff:
+        return 'اسم مستخدم العامل أو المساعد';
+      case UserRole.client:
+        return 'اسم العميل / اسم المستخدم (أو رقم العداد)';
+    }
+  }
+
   void _handleLogin() {
-    final currentPass = passwordController.text;
-    if (!appState.verifyPassword(selectedRole, currentPass)) {
+    final uInput = usernameController.text.trim();
+    final pInput = passwordController.text;
+    MeterAccount? matchedClient;
+
+    if (selectedRole == UserRole.client) {
+      matchedClient = appState.findClientByUsernameOrMeter(uInput);
+    }
+
+    final ok = appState.verifyCredentials(
+      role: selectedRole,
+      usernameInput: uInput,
+      passwordInput: pInput,
+      matchedClient: matchedClient,
+    );
+
+    if (!ok) {
       setState(() {
-        errorMessage = 'كلمة المرور غير صحيحة.';
+        errorMessage = selectedRole == UserRole.client
+            ? 'اسم المستخدم (اسم العداد) أو كلمة المرور غير صحيحة.'
+            : 'اسم المستخدم أو كلمة المرور غير صحيحة.';
       });
       return;
     }
 
+    final resolvedUsername = selectedRole == UserRole.owner
+        ? (uInput.isEmpty ? appState.ownerUsername : uInput)
+        : selectedRole == UserRole.staff
+            ? uInput
+            : (matchedClient?.meterName ?? uInput);
+
     if (changePasswordOnLogin && newPasswordController.text.trim().isNotEmpty) {
-      appState.updatePassword(selectedRole, newPasswordController.text);
+      appState.changeAccountPassword(
+        role: selectedRole,
+        newPassword: newPasswordController.text,
+        staffUsername: selectedRole == UserRole.staff ? resolvedUsername : null,
+        clientAccount: selectedRole == UserRole.client ? matchedClient : null,
+      );
     }
 
     setState(() {
@@ -662,7 +976,11 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
       MaterialPageRoute(
         builder: (_) => Directionality(
           textDirection: TextDirection.rtl,
-          child: MainDashboardScreen(role: selectedRole),
+          child: MainDashboardScreen(
+            role: selectedRole,
+            activeUsername: resolvedUsername,
+            clientAccount: matchedClient,
+          ),
         ),
       ),
     );
@@ -714,7 +1032,7 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
                         SegmentedButton<UserRole>(
                           segments: const [
                             ButtonSegment(value: UserRole.owner, label: Text('المالك')),
-                            ButtonSegment(value: UserRole.staff, label: Text('الموظف')),
+                            ButtonSegment(value: UserRole.staff, label: Text('عامل/مساعد')),
                             ButtonSegment(value: UserRole.client, label: Text('العميل')),
                           ],
                           selected: {selectedRole},
@@ -726,6 +1044,15 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
                           },
                         ),
                         const SizedBox(height: 16),
+                        TextField(
+                          controller: usernameController,
+                          decoration: InputDecoration(
+                            labelText: _usernameLabelForRole(selectedRole),
+                            border: const OutlineInputBorder(),
+                            prefixIcon: const Icon(Icons.person),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                         TextField(
                           controller: passwordController,
                           obscureText: true,
@@ -802,7 +1129,15 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
 
 class MainDashboardScreen extends StatefulWidget {
   final UserRole role;
-  const MainDashboardScreen({super.key, required this.role});
+  final String activeUsername;
+  final MeterAccount? clientAccount;
+
+  const MainDashboardScreen({
+    super.key,
+    required this.role,
+    required this.activeUsername,
+    this.clientAccount,
+  });
 
   @override
   State<MainDashboardScreen> createState() => _MainDashboardScreenState();
@@ -830,10 +1165,13 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final tabs = _buildTabsForRole();
+    final safeIndex = currentIndex.clamp(0, tabs.length - 1);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('مشروع الدوادية — ${appState.roleLabel(widget.role)}'),
+        title: Text(
+          'مشروع الدوادية — ${appState.roleLabel(widget.role, username: widget.activeUsername)}',
+        ),
         actions: [
           IconButton(
             tooltip: 'واتساب الجيران',
@@ -851,9 +1189,9 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
           ),
         ],
       ),
-      body: tabs[currentIndex].page,
+      body: tabs[safeIndex].page,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: currentIndex,
+        selectedIndex: safeIndex,
         onDestinationSelected: (idx) => setState(() => currentIndex = idx),
         destinations: tabs
             .map(
@@ -870,18 +1208,34 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
   List<_NavTab> _buildTabsForRole() {
     if (widget.role == UserRole.owner) {
       return [
-        _NavTab('الإعدادات والأسعار', Icons.settings, OwnerSettingsTab(actor: widget.role)),
-        _NavTab('العدادات والسداد', Icons.speed, MetersAndPaymentsTab(actor: widget.role)),
+        _NavTab(
+          'الإعدادات والإيرادات',
+          Icons.analytics,
+          OwnerSettingsTab(actor: widget.role, actorUsername: widget.activeUsername),
+        ),
+        _NavTab(
+          'العدادات والسداد',
+          Icons.speed,
+          MetersAndPaymentsTab(actor: widget.role, actorUsername: widget.activeUsername),
+        ),
         _NavTab('سجل الرقابة', Icons.history, const AuditLogTab()),
       ];
     } else if (widget.role == UserRole.staff) {
       return [
-        _NavTab('العدادات والسداد', Icons.speed, MetersAndPaymentsTab(actor: widget.role)),
+        _NavTab(
+          'العدادات والسداد',
+          Icons.speed,
+          MetersAndPaymentsTab(actor: widget.role, actorUsername: widget.activeUsername),
+        ),
         _NavTab('سجل الرقابة', Icons.history, const AuditLogTab()),
       ];
     } else {
       return [
-        _NavTab('حسابي والإشعارات', Icons.person, const ClientPortalTab()),
+        _NavTab(
+          'حسابي والإشعارات',
+          Icons.person,
+          ClientPortalTab(initialAccount: widget.clientAccount),
+        ),
       ];
     }
   }
@@ -896,7 +1250,13 @@ class _NavTab {
 
 class OwnerSettingsTab extends StatefulWidget {
   final UserRole actor;
-  const OwnerSettingsTab({super.key, required this.actor});
+  final String actorUsername;
+
+  const OwnerSettingsTab({
+    super.key,
+    required this.actor,
+    required this.actorUsername,
+  });
 
   @override
   State<OwnerSettingsTab> createState() => _OwnerSettingsTabState();
@@ -904,8 +1264,9 @@ class OwnerSettingsTab extends StatefulWidget {
 
 class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
   late final TextEditingController priceController;
-  UserRole targetRole = UserRole.staff;
-  final TextEditingController rolePasswordController = TextEditingController();
+  final TextEditingController newStaffUserCtrl = TextEditingController();
+  final TextEditingController newStaffPassCtrl = TextEditingController();
+  final TextEditingController ownerNewPassCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -914,13 +1275,213 @@ class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
   }
 
   @override
+  void dispose() {
+    priceController.dispose();
+    newStaffUserCtrl.dispose();
+    newStaffPassCtrl.dispose();
+    ownerNewPassCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showEditStaffDialog(BuildContext context, StaffUserAccount staff) {
+    final uCtrl = TextEditingController(text: staff.username);
+    final pCtrl = TextEditingController(text: staff.password);
+    bool active = staff.isActive;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (stx, setInner) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: Text('تعديل عامل/مساعد — ${staff.username}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: uCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم المستخدم',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('الحساب نشط'),
+                  value: active,
+                  onChanged: (v) => setInner(() => active = v),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: () {
+                  appState.updateStaffAccount(
+                    staff: staff,
+                    newUsername: uCtrl.text,
+                    newPassword: pCtrl.text,
+                    isActive: active,
+                    actor: widget.actor,
+                    actorUsername: widget.actorUsername,
+                  );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('حفظ التعديل'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final totalBalance =
-        appState.accounts.fold<double>(0, (sum, item) => sum + item.remainingBalance);
+    final isOwner = widget.actor == UserRole.owner;
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (isOwner) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'الإيرادات والعجز (خاص بالمالك فقط)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                  const SizedBox(height: 10),
+                  Text('عدد العدادات: ${appState.totalMetersCount} عداد'),
+                  const SizedBox(height: 6),
+                  Text(
+                    'إجمالي المبلغ إذا سدد الكل: ${appState.expectedTotalIfAllPaid.toStringAsFixed(2)} ر.س',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'المبالغ المستلمة فعلياً (الإيرادات المحصلة): ${appState.totalCollectedAmount.toStringAsFixed(2)} ر.س',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'العجز / المبالغ المتأخرة على السداد: ${appState.overdueOrUnpaidAmount.toStringAsFixed(2)} ر.س',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'العدادات المتأخرة / المستحقة: ${appState.delayedAccountsCount} عداد (${appState.delayedMonthsTotalCount} شهر غير مسدد)',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'إدارة العمال والمساعدين (صلاحيات المالك)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newStaffUserCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم مستخدم العامل أو المساعد',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newStaffPassCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة المرور للعامل أو المساعد',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: () {
+                      final added = appState.addStaffAccount(
+                        username: newStaffUserCtrl.text,
+                        password: newStaffPassCtrl.text,
+                        actor: widget.actor,
+                        actorUsername: widget.actorUsername,
+                      );
+                      if (added) {
+                        newStaffUserCtrl.clear();
+                        newStaffPassCtrl.clear();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('تمت إضافة العامل/المساعد وحفظ الحساب.')),
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('أدخل اسم مستخدم جديد وكلمة مرور غير مكررة.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.person_add),
+                    label: const Text('إضافة عامل أو مساعد'),
+                  ),
+                  const SizedBox(height: 12),
+                  if (appState.staffAccounts.isEmpty)
+                    const Text('لا توجد حسابات عمال أو مساعدين مضافة.')
+                  else
+                    ...appState.staffAccounts.map(
+                      (st) => Card(
+                        margin: const EdgeInsets.only(top: 8),
+                        child: ListTile(
+                          leading: Icon(st.isActive ? Icons.badge : Icons.block),
+                          title: Text('${st.username} (${st.isActive ? "نشط" : "موقوف"})'),
+                          subtitle: Text('كلمة المرور الحالية: ${st.password}'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'تعديل',
+                                icon: const Icon(Icons.edit),
+                                onPressed: () => _showEditStaffDialog(context, st),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () {
+                                  appState.deleteStaffAccount(
+                                    st,
+                                    actor: widget.actor,
+                                    actorUsername: widget.actorUsername,
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -933,7 +1494,6 @@ class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
                 ),
                 const SizedBox(height: 8),
                 Text('سعر الوحدة الحالي: ${appState.unitPrice.toStringAsFixed(2)} ر.س'),
-                Text('إجمالي المتبقي على جميع العدادات: ${totalBalance.toStringAsFixed(2)} ر.س'),
                 const SizedBox(height: 12),
                 TextField(
                   controller: priceController,
@@ -946,9 +1506,13 @@ class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
                 const SizedBox(height: 10),
                 FilledButton(
                   onPressed: () {
-                    final parsed = double.tryParse(priceController.text.trim());
-                    if (parsed != null && parsed > 0) {
-                      appState.updateUnitPrice(parsed, widget.actor);
+                    final parsed = _parseDouble(priceController.text, fallback: -1);
+                    if (parsed > 0) {
+                      appState.updateUnitPrice(
+                        parsed,
+                        widget.actor,
+                        actorUsername: widget.actorUsername,
+                      );
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('تم تحديث سعر الوحدة وحفظه وتوثيقه.')),
                       );
@@ -960,56 +1524,47 @@ class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'إدارة كلمات مرور الأدوار',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<UserRole>(
-                  value: targetRole,
-                  decoration: const InputDecoration(
-                    labelText: 'اختر الدور',
-                    border: OutlineInputBorder(),
+        if (isOwner) ...[
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'تغيير كلمة مرور المالك (${appState.ownerUsername})',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
-                  items: UserRole.values
-                      .map((r) => DropdownMenuItem(value: r, child: Text(appState.roleLabel(r))))
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => targetRole = val);
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: rolePasswordController,
-                  decoration: const InputDecoration(
-                    labelText: 'كلمة المرور الجديدة للدور المختار',
-                    border: OutlineInputBorder(),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ownerNewPassCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة المرور الجديدة للمالك',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: () {
-                    if (rolePasswordController.text.trim().isNotEmpty) {
-                      appState.updatePassword(targetRole, rolePasswordController.text);
-                      rolePasswordController.clear();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم تحديث وحفظ كلمة المرور في الجهاز.')),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: () {
+                      final ok = appState.changeAccountPassword(
+                        role: UserRole.owner,
+                        newPassword: ownerNewPassCtrl.text,
                       );
-                    }
-                  },
-                  child: const Text('تحديث كلمة المرور'),
-                ),
-              ],
+                      if (ok) {
+                        ownerNewPassCtrl.clear();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('تم تحديث وحفظ كلمة مرور المالك.')),
+                        );
+                      }
+                    },
+                    child: const Text('حفظ كلمة مرور المالك'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -1017,7 +1572,13 @@ class _OwnerSettingsTabState extends State<OwnerSettingsTab> {
 
 class MetersAndPaymentsTab extends StatelessWidget {
   final UserRole actor;
-  const MetersAndPaymentsTab({super.key, required this.actor});
+  final String actorUsername;
+
+  const MetersAndPaymentsTab({
+    super.key,
+    required this.actor,
+    required this.actorUsername,
+  });
 
   void _confirmDeleteMeter(BuildContext context, MeterAccount account) {
     showDialog(
@@ -1033,7 +1594,11 @@ class MetersAndPaymentsTab extends StatelessWidget {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
             FilledButton(
               onPressed: () {
-                appState.deleteMeterAccount(account, actor);
+                appState.deleteMeterAccount(
+                  account,
+                  actor,
+                  actorUsername: actorUsername,
+                );
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('تم حذف العداد وتوثيق العملية.')),
@@ -1050,6 +1615,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
   void _showEditMeterDialog(BuildContext context, MeterAccount account) {
     final prevCtrl = TextEditingController(text: account.previousReading.toString());
     final currCtrl = TextEditingController(text: account.currentReading.toString());
+    final passCtrl = TextEditingController(text: account.clientPassword);
 
     showDialog(
       context: context,
@@ -1057,32 +1623,55 @@ class MetersAndPaymentsTab extends StatelessWidget {
         textDirection: TextDirection.rtl,
         child: AlertDialog(
           title: Text('تعديل بيانات العداد رقم ${account.meterNumber} — ${account.meterName}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: prevCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'القراءة السابقة'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: currCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'القراءة الحالية'),
-              ),
-            ],
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: prevCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'القراءة السابقة'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: currCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'القراءة الحالية'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة مرور حساب العميل (${account.meterName})',
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
             FilledButton(
               onPressed: () {
-                final p = double.tryParse(prevCtrl.text.trim());
-                final c = double.tryParse(currCtrl.text.trim());
-                if (p != null && c != null) {
-                  appState.updateMeterReadings(account, p, c, actor);
-                  Navigator.pop(ctx);
+                final p = _parseDouble(prevCtrl.text, fallback: -1);
+                final c = _parseDouble(currCtrl.text, fallback: -1);
+                if (p >= 0 && c >= 0) {
+                  appState.updateMeterReadings(
+                    account,
+                    p,
+                    c,
+                    actor,
+                    actorUsername: actorUsername,
+                  );
                 }
+                if (passCtrl.text.trim().isNotEmpty &&
+                    passCtrl.text.trim() != account.clientPassword) {
+                  appState.changeAccountPassword(
+                    role: UserRole.client,
+                    newPassword: passCtrl.text,
+                    clientAccount: account,
+                  );
+                }
+                Navigator.pop(ctx);
               },
               child: const Text('حفظ وتوثيق'),
             ),
@@ -1110,9 +1699,14 @@ class MetersAndPaymentsTab extends StatelessWidget {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
             FilledButton(
               onPressed: () {
-                final amt = double.tryParse(amountCtrl.text.trim());
-                if (amt != null && amt > 0) {
-                  appState.recordCashPayment(account, amt, actor);
+                final amt = _parseDouble(amountCtrl.text, fallback: 0);
+                if (amt > 0) {
+                  appState.recordCashPayment(
+                    account,
+                    amt,
+                    actor,
+                    actorUsername: actorUsername,
+                  );
                   Navigator.pop(ctx);
                 }
               },
@@ -1146,10 +1740,10 @@ class MetersAndPaymentsTab extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (stx, setInner) {
-          final p = double.tryParse(prevCtrl.text.trim()) ?? 0;
-          final c = double.tryParse(currCtrl.text.trim()) ?? 0;
-          final pr = double.tryParse(priceCtrl.text.trim()) ?? appState.unitPrice;
-          final paid = double.tryParse(paidCtrl.text.trim()) ?? 0;
+          final p = _parseDouble(prevCtrl.text, fallback: 0);
+          final c = _parseDouble(currCtrl.text, fallback: 0);
+          final pr = _parseDouble(priceCtrl.text, fallback: appState.unitPrice);
+          final paid = _parseDouble(paidCtrl.text, fallback: 0);
           final cons = (c - p) < 0 ? 0.0 : (c - p);
           final total = cons * pr;
           final unpaid = (total - paid).clamp(0, double.infinity);
@@ -1329,6 +1923,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
                               notes: rec.notes,
                               addUnpaidToBalance: true,
                               actor: actor,
+                              actorUsername: actorUsername,
                             );
                             setInner(() {});
                           },
@@ -1378,6 +1973,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
                                         record: rec,
                                         markPaid: !rec.isPaid,
                                         actor: actor,
+                                        actorUsername: actorUsername,
                                       );
                                       setInner(() {});
                                     },
@@ -1405,6 +2001,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
   void _showAddMeterDialog(BuildContext context) {
     final numCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
+    final passCtrl = TextEditingController(text: '1111');
     final contactCtrl = TextEditingController();
     final prevCtrl = TextEditingController(text: '0');
     final currCtrl = TextEditingController(text: '0');
@@ -1417,6 +2014,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
     final tempAccount = MeterAccount(
       meterNumber: '',
       meterName: '',
+      clientPassword: '1111',
       hasWhatsApp: true,
       previousReading: 0,
       currentReading: 0,
@@ -1427,9 +2025,9 @@ class MetersAndPaymentsTab extends StatelessWidget {
     );
 
     void recalcBalance() {
-      final p = double.tryParse(prevCtrl.text.trim()) ?? 0;
-      final c = double.tryParse(currCtrl.text.trim()) ?? 0;
-      final paid = double.tryParse(lastPaidCtrl.text.trim()) ?? 0;
+      final p = _parseDouble(prevCtrl.text, fallback: 0);
+      final c = _parseDouble(currCtrl.text, fallback: 0);
+      final paid = _parseDouble(lastPaidCtrl.text, fallback: 0);
       final cons = (c - p) < 0 ? 0.0 : (c - p);
       final due = ((cons * appState.unitPrice) - paid).clamp(0, double.infinity);
       balCtrl.text = due.toStringAsFixed(2);
@@ -1441,7 +2039,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
         builder: (stx, setInner) => Directionality(
           textDirection: TextDirection.rtl,
           child: AlertDialog(
-            title: const Text('أضف عداد'),
+            title: const Text('أضف عداد وحساب عميل'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1458,7 +2056,15 @@ class MetersAndPaymentsTab extends StatelessWidget {
                   TextField(
                     controller: nameCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'اسم العميل',
+                      labelText: 'اسم العداد / اسم المستخدم للعميل',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة مرور العميل (يمكنه تغييرها لاحقاً)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -1567,15 +2173,17 @@ class MetersAndPaymentsTab extends StatelessWidget {
                     appState.addMeterAccount(
                       meterNumber: numCtrl.text,
                       meterName: nameCtrl.text,
+                      clientPassword: passCtrl.text,
                       contactNumber: contactCtrl.text,
                       hasWhatsApp: hasWa,
-                      prev: double.tryParse(prevCtrl.text) ?? 0,
-                      curr: double.tryParse(currCtrl.text) ?? 0,
-                      lastPaid: double.tryParse(lastPaidCtrl.text) ?? 0,
+                      prev: _parseDouble(prevCtrl.text, fallback: 0),
+                      curr: _parseDouble(currCtrl.text, fallback: 0),
+                      lastPaid: _parseDouble(lastPaidCtrl.text, fallback: 0),
                       lastPaidDate: lastDateCtrl.text,
-                      balance: double.tryParse(balCtrl.text) ?? 0,
+                      balance: _parseDouble(balCtrl.text, fallback: 0),
                       initialMonths: draftMonths,
                       actor: actor,
+                      actorUsername: actorUsername,
                     );
                     Navigator.pop(ctx);
                   }
@@ -1621,7 +2229,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                'رقم العداد: ${acc.meterNumber} — ${acc.meterName}',
+                                'رقم العداد: ${acc.meterNumber} — اسم المستخدم: ${acc.meterName}',
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                               ),
                             ),
@@ -1719,7 +2327,8 @@ class AuditLogTab extends StatelessWidget {
 }
 
 class ClientPortalTab extends StatefulWidget {
-  const ClientPortalTab({super.key});
+  final MeterAccount? initialAccount;
+  const ClientPortalTab({super.key, this.initialAccount});
 
   @override
   State<ClientPortalTab> createState() => _ClientPortalTabState();
@@ -1727,12 +2336,15 @@ class ClientPortalTab extends StatefulWidget {
 
 class _ClientPortalTabState extends State<ClientPortalTab> {
   MeterAccount? selectedAccount;
+  final TextEditingController newPassController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     appState.addListener(_onAppStateChanged);
-    if (appState.accounts.isNotEmpty) {
+    if (widget.initialAccount != null && appState.accounts.contains(widget.initialAccount)) {
+      selectedAccount = widget.initialAccount;
+    } else if (appState.accounts.isNotEmpty) {
       selectedAccount = appState.accounts.first;
     }
   }
@@ -1740,6 +2352,7 @@ class _ClientPortalTabState extends State<ClientPortalTab> {
   @override
   void dispose() {
     appState.removeListener(_onAppStateChanged);
+    newPassController.dispose();
     super.dispose();
   }
 
@@ -1765,25 +2378,27 @@ class _ClientPortalTabState extends State<ClientPortalTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        DropdownButtonFormField<MeterAccount>(
-          value: acc,
-          decoration: const InputDecoration(
-            labelText: 'اختر العداد لعرض التفاصيل',
-            border: OutlineInputBorder(),
+        if (widget.initialAccount == null) ...[
+          DropdownButtonFormField<MeterAccount>(
+            value: acc,
+            decoration: const InputDecoration(
+              labelText: 'اختر العداد لعرض التفاصيل',
+              border: OutlineInputBorder(),
+            ),
+            items: appState.accounts
+                .map(
+                  (a) => DropdownMenuItem(
+                    value: a,
+                    child: Text('رقم العداد ${a.meterNumber} — ${a.meterName}'),
+                  ),
+                )
+                .toList(),
+            onChanged: (val) {
+              if (val != null) setState(() => selectedAccount = val);
+            },
           ),
-          items: appState.accounts
-              .map(
-                (a) => DropdownMenuItem(
-                  value: a,
-                  child: Text('رقم العداد ${a.meterNumber} — ${a.meterName}'),
-                ),
-              )
-              .toList(),
-          onChanged: (val) {
-            if (val != null) setState(() => selectedAccount = val);
-          },
-        ),
-        const SizedBox(height: 16),
+          const SizedBox(height: 16),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1791,7 +2406,7 @@ class _ClientPortalTabState extends State<ClientPortalTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'اسم العميل: ${acc.meterName} (رقم العداد: ${acc.meterNumber})',
+                  'اسم المستخدم / العميل: ${acc.meterName} (رقم العداد: ${acc.meterNumber})',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
                 if (acc.contactNumber.isNotEmpty) ...[
@@ -1806,6 +2421,48 @@ class _ClientPortalTabState extends State<ClientPortalTab> {
                 Text(
                   'الرصيد المتبقي: ${acc.remainingBalance.toStringAsFixed(2)} ر.س',
                   style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'تغيير كلمة مرور حساب العميل',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: newPassController,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الجديدة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: () {
+                    final ok = appState.changeAccountPassword(
+                      role: UserRole.client,
+                      newPassword: newPassController.text,
+                      clientAccount: acc,
+                    );
+                    if (ok) {
+                      newPassController.clear();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم تحديث كلمة مرور حسابك وحفظها.')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.key),
+                  label: const Text('حفظ كلمة المرور الجديدة'),
                 ),
               ],
             ),
