@@ -20,7 +20,7 @@ jobs:
       - name: Ensure Android platform files exist
         run: |
           if [ ! -d "android" ]; then
-            flutter create --platforms=android .
+            flutter create --project-name water_system_app --platforms=android .
           fi
 
       - name: Get dependencies
