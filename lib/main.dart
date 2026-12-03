@@ -921,8 +921,7 @@ class AuditLogTab extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.verified_user),
             title: Text('${entry.actionType} — ${entry.actorRole}'),
-            subtitle: Text('${entry.details}
-${entry.timestamp}'),
+            subtitle: Text('${entry.details}\n${entry.timestamp}'),
             isThreeLine: true,
           ),
         );
