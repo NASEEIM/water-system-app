@@ -89,8 +89,8 @@ class StaffUserAccount {
 
 class MonthlyBillingRecord {
   final int year;
-  final int monthNumber; // 1..12
-  final String monthLabel; // مثال: يناير 2026
+  final int monthNumber;
+  final String monthLabel;
   double previousReading;
   double currentReading;
   double unitPriceUsed;
@@ -154,8 +154,8 @@ class MonthlyBillingRecord {
 
 class MeterAccount {
   final String meterNumber;
-  final String meterName; // يُستخدم كاسم مستخدم للعميل عند الدخول
-  String clientPassword; // كلمة مرور خاصة بحساب العميل ويمكنه تغييرها
+  final String meterName;
+  String clientPassword;
   final String contactNumber;
   final bool hasWhatsApp;
   double previousReading;
@@ -261,13 +261,12 @@ class AuditLogEntry {
 }
 
 class AppState extends ChangeNotifier {
-  static const String _storageKey = 'dawadiya_water_system_v11_state';
+  static const String _storageKey = 'dawadiya_water_system_v13_state';
 
   double unitPrice = 3.5;
-  double totalCollectedAmount = 0.0; // إجمالي المبالغ المستلمة فعلياً عبر النظام
+  double totalCollectedAmount = 0.0;
   bool isInitialized = false;
 
-  // بيانات دخول المالك، بالإضافة إلى قائمة العمال/المساعدين
   String ownerUsername = 'owner';
   String ownerPassword = '1234';
   List<StaffUserAccount> staffAccounts = [];
@@ -293,11 +292,10 @@ class AppState extends ChangeNotifier {
         isActive: true,
       ),
     ];
-    // قائمة العدادات تبدأ فارغة بدون أسماء توضيحية
     accounts = [];
     auditLogs = [
       AuditLogEntry(
-        timestamp: '2026-12-03 19:13',
+        timestamp: '2026-12-04 09:48',
         actorRole: 'المالك ($ownerUsername)',
         actionType: 'تهيئة النظام',
         details: 'بدء النظام من عام $kStartYear بقائمة عدادات فارغة وإدارة حسابات العمال والعملاء وتفعيل الحفظ المحلي.',
@@ -305,7 +303,6 @@ class AppState extends ChangeNotifier {
     ];
   }
 
-  // مؤشرات الإيرادات والعجز الخاصة بالمالك فقط
   int get totalMetersCount => accounts.length;
 
   double get overdueOrUnpaidAmount =>
@@ -1059,7 +1056,7 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
                           decoration: const InputDecoration(
                             labelText: 'كلمة المرور',
                             border: OutlineInputBorder(),
-                            prefixIcon: Icon(Icons.lock),
+                            prefixIcon: const Icon(Icons.lock),
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -1081,7 +1078,7 @@ class _WelcomeAndLoginScreenState extends State<WelcomeAndLoginScreen> {
                             decoration: const InputDecoration(
                               labelText: 'كلمة المرور الجديدة',
                               border: OutlineInputBorder(),
-                              prefixIcon: Icon(Icons.key),
+                              prefixIcon: const Icon(Icons.key),
                             ),
                           ),
                         ],
@@ -1641,7 +1638,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
                 const SizedBox(height: 10),
                 TextField(
                   controller: passCtrl,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'كلمة مرور حساب العميل (${account.meterName})',
                   ),
                 ),
@@ -1723,7 +1720,7 @@ class MetersAndPaymentsTab extends StatelessWidget {
     required MeterAccount account,
     required void Function(MonthlyBillingRecord) onSaved,
   }) {
-    int selectedMonth = 1; // 1 = يناير ... 12 = ديسمبر (من بداية سنة 2026)
+    int selectedMonth = 1;
     final prevCtrl = TextEditingController(
       text: account.monthlyHistory.isNotEmpty
           ? account.monthlyHistory.last.currentReading.toString()
