@@ -639,6 +639,7 @@ String arabicNumberToWords(int number) {
   return parts.join(' و');
 }
 
+// [تعديل #5] ضبط أحجام خطوط الفاتورة لتكون واضحة ومتناسقة دون تكسر أو قص
 class OfficialWaterInvoiceSheet extends StatelessWidget {
   final MeterRecord meter;
   final String monthLabel;
@@ -659,25 +660,28 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     Color? textColor,
     Color? bgColor,
     Alignment align = Alignment.center,
-    double fontSize = 10.0,
+    double fontSize = 8.5,
     FontWeight? weight,
-    EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+    EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
   }) {
     return Container(
       alignment: align,
       padding: padding,
       color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        softWrap: true,
-        overflow: TextOverflow.visible,
-        style: TextStyle(
-          fontSize: fontSize,
-          fontWeight:
-              weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
-          color: textColor ??
-              (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          softWrap: true,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight:
+                weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
+            color: textColor ??
+                (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
+          ),
         ),
       ),
     );
@@ -714,18 +718,18 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
       verticalInside: borderSide,
     );
 
-    final fHeader = singlePageCompact ? 8.5 : 10.0;
-    final fBody = singlePageCompact ? 8.5 : 10.0;
+    final fHeader = singlePageCompact ? 7.5 : 8.5;
+    final fBody = singlePageCompact ? 7.8 : 9.0;
     final cellPad = singlePageCompact
-        ? const EdgeInsets.symmetric(horizontal: 2, vertical: 2)
-        : const EdgeInsets.symmetric(horizontal: 4, vertical: 4);
+        ? const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2)
+        : const EdgeInsets.symmetric(horizontal: 3, vertical: 3);
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(singlePageCompact ? 6 : 10),
+      padding: EdgeInsets.all(singlePageCompact ? 5 : 8),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(color: const Color(0xFF1B365D), width: 1.4),
+        border: Border.all(color: const Color(0xFF1B365D), width: 1.3),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -742,7 +746,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     Text(
                       'مشروع مياه الداودية',
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 10.5 : 13,
+                        fontSize: singlePageCompact ? 9.5 : 11.5,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -750,7 +754,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     Text(
                       'الحديدة - القناوص - الداودية',
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 9.0 : 11,
+                        fontSize: singlePageCompact ? 8.0 : 9.5,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -758,7 +762,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     Text(
                       '733448205-783366926',
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 8.5 : 10.5,
+                        fontSize: singlePageCompact ? 7.8 : 9.0,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -771,32 +775,32 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 child: Column(
                   children: [
                     Container(
-                      width: singlePageCompact ? 28 : 42,
-                      height: singlePageCompact ? 28 : 42,
+                      width: singlePageCompact ? 26 : 36,
+                      height: singlePageCompact ? 26 : 36,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: const Color(0xFFE3F2FD),
                         border: Border.all(
                           color: const Color(0xFF1565C0),
-                          width: 1.4,
+                          width: 1.3,
                         ),
                       ),
                       child: Icon(
                         Icons.water_drop,
                         color: const Color(0xFF1565C0),
-                        size: singlePageCompact ? 16 : 24,
+                        size: singlePageCompact ? 15 : 20,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Container(
                       padding: EdgeInsets.symmetric(
-                        horizontal: singlePageCompact ? 8 : 14,
-                        vertical: 2,
+                        horizontal: singlePageCompact ? 6 : 10,
+                        vertical: 1.5,
                       ),
                       decoration: BoxDecoration(
                         border: Border.all(
                           color: const Color(0xFF1B365D),
-                          width: 1.1,
+                          width: 1.0,
                         ),
                         borderRadius: BorderRadius.circular(4),
                         color: const Color(0xFFF0F6FC),
@@ -804,7 +808,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       child: Text(
                         'فاتورة المياه',
                         style: TextStyle(
-                          fontSize: singlePageCompact ? 9.5 : 12,
+                          fontSize: singlePageCompact ? 8.5 : 10.5,
                           fontWeight: FontWeight.bold,
                           color: const Color(0xFF0F2D52),
                         ),
@@ -822,7 +826,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       'Aldawdia Water Project',
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 9.0 : 11.5,
+                        fontSize: singlePageCompact ? 8.2 : 10.0,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -831,7 +835,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       'Alhodidah - Alqanawis - Aldawdia',
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 8.0 : 10,
+                        fontSize: singlePageCompact ? 7.2 : 8.5,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -840,7 +844,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       '733448205-783366926',
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 8.0 : 10,
+                        fontSize: singlePageCompact ? 7.2 : 8.5,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -850,7 +854,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: singlePageCompact ? 3 : 6),
+          SizedBox(height: singlePageCompact ? 3 : 5),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -858,7 +862,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 child: Text(
                   'الرقم : ${meter.receiptSerial.isEmpty ? '-' : meter.receiptSerial}  |  تاريخ الإصدار: $monthLabel',
                   style: TextStyle(
-                    fontSize: singlePageCompact ? 8.5 : 10.5,
+                    fontSize: singlePageCompact ? 7.8 : 9.2,
                     fontWeight: FontWeight.bold,
                     color: const Color(0xFF102A43),
                   ),
@@ -868,7 +872,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 Text(
                   'إنذار فصل الخدمة',
                   style: TextStyle(
-                    fontSize: singlePageCompact ? 8.5 : 10.5,
+                    fontSize: singlePageCompact ? 7.8 : 9.2,
                     fontWeight: FontWeight.bold,
                     color: const Color(0xFFC62828),
                     decoration: TextDecoration.underline,
@@ -947,7 +951,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
           Table(
             border: tableBorder,
             columnWidths: const {
-              0: FlexColumnWidth(1.1),
+              0: FlexColumnWidth(1.15),
               1: FlexColumnWidth(1.1),
               2: FlexColumnWidth(1.0),
               3: FlexColumnWidth(1.0),
@@ -1011,19 +1015,19 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 children: [
                   _cell('المتبقـي عدات السـابقة',
                       isHeader: true,
-                      fontSize: singlePageCompact ? 7.5 : 9.0,
+                      fontSize: singlePageCompact ? 7.0 : 8.0,
                       padding: cellPad),
                   _cell(arrears.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
                   _cell('المحصل',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.collectorName.isEmpty ? '-' : meter.collectorName,
-                      fontSize: singlePageCompact ? 7.5 : 9.0,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('رقم التلفون',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.collectorPhone.isEmpty ? '-' : meter.collectorPhone,
-                      fontSize: singlePageCompact ? 7.5 : 9.0,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('المدفوعات +',
                       isHeader: true,
@@ -1048,7 +1052,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
           Container(
             padding: EdgeInsets.symmetric(
               horizontal: singlePageCompact ? 4 : 6,
-              vertical: singlePageCompact ? 2 : 4,
+              vertical: singlePageCompact ? 2 : 3.5,
             ),
             decoration: BoxDecoration(
               border: Border.all(color: const Color(0xFF2B4C7E), width: 0.85),
@@ -1062,7 +1066,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     Text(
                       'عليكم مبلغ وقدره : ',
                       style: TextStyle(
-                        fontSize: singlePageCompact ? 8.5 : 10.5,
+                        fontSize: singlePageCompact ? 7.8 : 9.0,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF1565C0),
                       ),
@@ -1071,7 +1075,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       child: Text(
                         wordsAmount,
                         style: TextStyle(
-                          fontSize: singlePageCompact ? 8.5 : 10.5,
+                          fontSize: singlePageCompact ? 7.8 : 9.0,
                           fontWeight: FontWeight.bold,
                           color: Colors.black87,
                         ),
@@ -1079,8 +1083,8 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1.5,
+                        horizontal: 5,
+                        vertical: 1,
                       ),
                       decoration: BoxDecoration(
                         border: Border.all(color: const Color(0xFFC62828)),
@@ -1089,7 +1093,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       child: Text(
                         'عليكم: ${balanceDue.toStringAsFixed(0)}',
                         style: TextStyle(
-                          fontSize: singlePageCompact ? 8.5 : 10.5,
+                          fontSize: singlePageCompact ? 7.8 : 9.0,
                           fontWeight: FontWeight.bold,
                           color: const Color(0xFFC62828),
                         ),
@@ -1101,7 +1105,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 Text(
                   'ملاحظات: ${meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع'}',
                   style: TextStyle(
-                    fontSize: singlePageCompact ? 8.0 : 10,
+                    fontSize: singlePageCompact ? 7.4 : 8.5,
                     fontWeight: FontWeight.w600,
                     color: const Color(0xFFC62828),
                   ),
@@ -1116,15 +1120,21 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
               Text(
                 'عدد الدفعات : 1',
                 style: TextStyle(
-                  fontSize: singlePageCompact ? 8.0 : 9.5,
+                  fontSize: singlePageCompact ? 7.2 : 8.2,
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              Text(
-                'تاريخ المركز الرئيسي : 01337573  |  الموظف: مدير المركز',
-                style: TextStyle(
-                  fontSize: singlePageCompact ? 8.0 : 9.5,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'تاريخ المركز الرئيسي : 01337573  |  الموظف: مدير المركز',
+                    style: TextStyle(
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -2000,6 +2010,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  // [تعديل #4] إلغاء السحب لليسار لفتح قائمة الموظف والاكتفاء بالزر العلوي فقط
   Widget _buildLoginScaffold() {
     final isLocked = _store.securityLock.isLocked;
     return Scaffold(
@@ -2038,188 +2049,178 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           ),
         ],
       ),
-      body: GestureDetector(
-        onHorizontalDragEnd: (details) {
-          final v = details.primaryVelocity ?? 0;
-          if (v < -220) {
-            _openEmployeeSwipeLogin();
-          }
-        },
-        child: RoyalBackground(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0E6BA8).withOpacity(0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.water_drop,
-                        size: 46,
-                        color: Color(0xFF0E6BA8),
-                      ),
+      body: RoyalBackground(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E6BA8).withOpacity(0.12),
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'الداودية',
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0A2540),
-                      ),
+                    child: const Icon(
+                      Icons.water_drop,
+                      size: 46,
+                      color: Color(0xFF0E6BA8),
                     ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'مرحبا عزيزي العميل يمكنك ادخال اسم العميل ورقم العداد وكلمة المرور',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        color: Color(0xFF334E68),
-                        fontWeight: FontWeight.w500,
-                      ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'الداودية',
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
                     ),
-                    const SizedBox(height: 20),
-                    Card(
-                      elevation: 3,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (isLocked)
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                margin: const EdgeInsets.only(bottom: 14),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFFEDEA),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: const Color(0xFFB3261E),
-                                  ),
-                                ),
-                                child: Text(
-                                  'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
-                                  style: const TextStyle(
-                                    color: Color(0xFFB3261E),
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'مرحبا عزيزي العميل يمكنك ادخال اسم العميل ورقم العداد وكلمة المرور',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      color: Color(0xFF334E68),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Card(
+                    elevation: 3,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (isLocked)
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              margin: const EdgeInsets.only(bottom: 14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFEDEA),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFB3261E),
                                 ),
                               ),
-                            TextField(
-                              controller: _clientNameCtrl,
-                              enabled: !isLocked,
-                              decoration: const InputDecoration(
-                                labelText: 'اسم العميل',
-                                prefixIcon: Icon(Icons.person_outline),
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            TextField(
-                              controller: _meterNumCtrl,
-                              enabled: !isLocked,
-                              decoration: const InputDecoration(
-                                labelText: 'رقم العداد',
-                                prefixIcon: Icon(Icons.speed_outlined),
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            TextField(
-                              controller: _passCtrl,
-                              enabled: !isLocked,
-                              obscureText: true,
-                              decoration: const InputDecoration(
-                                labelText: 'كلمة المرور',
-                                prefixIcon: Icon(Icons.lock_outline),
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            CheckboxListTile(
-                              value: _changePassAfterAuth,
-                              onChanged: isLocked
-                                  ? null
-                                  : (v) => setState(
-                                        () =>
-                                            _changePassAfterAuth = v ?? false,
-                                      ),
-                              contentPadding: EdgeInsets.zero,
-                              controlAffinity: ListTileControlAffinity.leading,
-                              title: const Text(
-                                'تغيير كلمة المرور بعد التحقق',
-                                style: TextStyle(fontSize: 13.5),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: isLocked
-                                    ? null
-                                    : _openForgotPasswordEmailDialog,
-                                child: const Text(
-                                  'نسيت كلمة المرور؟ تعديل عبر البريد الإلكتروني',
-                                  style: TextStyle(fontSize: 13),
+                              child: Text(
+                                'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                                style: const TextStyle(
+                                  color: Color(0xFFB3261E),
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            SizedBox(
-                              height: 48,
-                              child: FilledButton.icon(
-                                onPressed:
-                                    isLocked ? null : _handleCustomerLogin,
-                                icon: const Icon(Icons.login),
-                                label: const Text(
-                                  'دخول إلى النظام',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
+                          TextField(
+                            controller: _clientNameCtrl,
+                            enabled: !isLocked,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم العميل',
+                              prefixIcon: Icon(Icons.person_outline),
+                              border: OutlineInputBorder(),
                             ),
-                            const SizedBox(height: 10),
-                            const Text(
-                              'اسحب الشاشة لليسار أو اضغط «دخول الموظف» بالأعلى لفتح واجهة الموظف',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: OutlinedButton.icon(
-                        onPressed: _openSupportDialog,
-                        icon: const Icon(Icons.support_agent),
-                        label: const Text(
-                          'الدعم الفني',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
                           ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _meterNumCtrl,
+                            enabled: !isLocked,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم العداد',
+                              prefixIcon: Icon(Icons.speed_outlined),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _passCtrl,
+                            enabled: !isLocked,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'كلمة المرور',
+                              prefixIcon: Icon(Icons.lock_outline),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          CheckboxListTile(
+                            value: _changePassAfterAuth,
+                            onChanged: isLocked
+                                ? null
+                                : (v) => setState(
+                                      () => _changePassAfterAuth = v ?? false,
+                                    ),
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text(
+                              'تغيير كلمة المرور بعد التحقق',
+                              style: TextStyle(fontSize: 13.5),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: isLocked
+                                  ? null
+                                  : _openForgotPasswordEmailDialog,
+                              child: const Text(
+                                'نسيت كلمة المرور؟ تعديل عبر البريد الإلكتروني',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            height: 48,
+                            child: FilledButton.icon(
+                              onPressed: isLocked ? null : _handleCustomerLogin,
+                              icon: const Icon(Icons.login),
+                              label: const Text(
+                                'دخول إلى النظام',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'اضغط على «دخول الموظف» بالأعلى لفتح واجهة الموظف',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      onPressed: _openSupportDialog,
+                      icon: const Icon(Icons.support_agent),
+                      label: const Text(
+                        'الدعم الفني',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -2290,6 +2291,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  // [تعديل #3] حذف زر الخروج الموضح من الشريط العلوي في كل الأقسام (العميل، الموظف، المسؤول)
   Widget _buildMainScaffold() {
     final s = _session!;
     final isClient = s.role == UserRoleType.client;
@@ -2343,11 +2345,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             tooltip: 'الدعم الفني',
             icon: const Icon(Icons.support_agent),
             onPressed: _openSupportDialog,
-          ),
-          IconButton(
-            tooltip: 'تسجيل الخروج',
-            icon: const Icon(Icons.logout),
-            onPressed: _logout,
           ),
         ],
       ),
@@ -3256,6 +3253,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('تم حذف العداد وتوثيقه في سجل الرقابة.');
   }
 
+  // [تعديل #1] حذف حقل البريد الإلكتروني من نافذة إضافة العداد وحساب العميل والفاتورة
   Future<void> _openAddMeterDialog(
     SessionInfo session, {
     required String defaultMonth,
@@ -3269,7 +3267,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final meterUserCtrl = TextEditingController();
     final meterNumCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController(text: '1111');
 
     final receiptSerialCtrl = TextEditingController();
@@ -3292,6 +3289,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final selectedMonths = <String>{defaultMonth};
     bool disconnectionWarning = false;
 
+    const fieldLabelStyle = TextStyle(fontSize: 10.5);
+    const fieldTextStyle = TextStyle(fontSize: 11.5);
+    const fieldPad = EdgeInsets.symmetric(horizontal: 8, vertical: 8);
+
     await showDialog(
       context: context,
       barrierDismissible: false,
@@ -3312,7 +3313,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             meterUsername: meterUserCtrl.text.trim(),
             meterNumber: meterNumCtrl.text.trim(),
             phone: phoneCtrl.text.trim(),
-            email: emailCtrl.text.trim(),
+            email: '',
             password:
                 passCtrl.text.trim().isEmpty ? '1111' : passCtrl.text.trim(),
             previousReading: prevVal,
@@ -3337,7 +3338,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           void refreshDraft() => setLocal(() {});
 
           return AlertDialog(
-            title: const Text('أضف عداد وحساب عميل + الفاتورة'),
+            title: const Text(
+              'أضف عداد وحساب عميل + الفاتورة',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
             content: SizedBox(
               width: 780,
               child: SingleChildScrollView(
@@ -3348,7 +3352,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     const Text(
                       'بيانات العميل والعداد:',
                       style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -3356,9 +3360,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: clientNameCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'اسم المشترك / العميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3367,9 +3374,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: meterNumCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'رقم العداد',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3382,9 +3392,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: meterUserCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'العداد (اسم المستخدم للعميل)',
+                              labelText: 'اسم المستخدم للعميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3393,9 +3406,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: accountNumCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'رقم الحساب',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3408,89 +3424,77 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: phoneCtrl,
+                            style: fieldTextStyle,
                             keyboardType: TextInputType.phone,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'رقم التلفون / الجوال (واتساب)',
+                              labelText: 'رقم التلفون / الجوال',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: emailCtrl,
-                            keyboardType: TextInputType.emailAddress,
-                            onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
-                              labelText: 'البريد الإلكتروني للعميل',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
                         Expanded(
                           child: TextField(
                             controller: passCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'كلمة مرور العميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
                         Expanded(
                           child: TextField(
                             controller: receiptSerialCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'رقم الفاتورة / الإيصال',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
+                        const SizedBox(width: 8),
                         Expanded(
                           child: TextField(
                             controller: zoneCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'المنطقة',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
                         Expanded(
                           child: TextField(
                             controller: squareCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'المربع',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: collectorCtrl,
-                            onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
-                              labelText: 'المحصل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3498,10 +3502,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: TextField(
-                            controller: collectorPhoneCtrl,
+                            controller: collectorCtrl,
+                            style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'رقم تلفون المحصل',
+                              labelText: 'المحصل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3513,25 +3520,49 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: [
                         Expanded(
                           child: TextField(
+                            controller: collectorPhoneCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'تلفون المحصل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
                             controller: prevCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'القراءة السابقة',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
                         Expanded(
                           child: TextField(
                             controller: currCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'القراءة الحالية',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3540,11 +3571,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: unitPriceCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'سعر الوحدة',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3557,11 +3591,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: subFeeCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'رسوم الاشتراك',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3570,24 +3607,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: otherFeeCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'رسوم أخرى',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: arrearsCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
-                              labelText: 'المتأخرات',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -3599,46 +3626,68 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: [
                         Expanded(
                           child: TextField(
-                            controller: paidPeriodCtrl,
+                            controller: arrearsCtrl,
+                            style: fieldTextStyle,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'المدفوعات +',
+                              labelText: 'المتأخرات',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: chosenMonth,
+                          child: TextField(
+                            controller: paidPeriodCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'تاريخ الإصدار / الشهر',
+                              labelText: 'المدفوعات +',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
                               border: OutlineInputBorder(),
                             ),
-                            items: kMonths2026
-                                .map((m) =>
-                                    DropdownMenuItem(value: m, child: Text(m)))
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setLocal(() {
-                                  chosenMonth = v;
-                                  selectedMonths.add(v);
-                                });
-                              }
-                            },
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: chosenMonth,
+                      style: fieldTextStyle.copyWith(color: Colors.black87),
+                      decoration: const InputDecoration(
+                        labelText: 'تاريخ الإصدار / الشهر',
+                        labelStyle: fieldLabelStyle,
+                        contentPadding: fieldPad,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: kMonths2026
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          setLocal(() {
+                            chosenMonth = v;
+                            selectedMonths.add(v);
+                          });
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
                     TextField(
                       controller: noteCtrl,
+                      style: fieldTextStyle,
                       onChanged: (_) => refreshDraft(),
                       decoration: const InputDecoration(
                         labelText: 'الملاحظات',
+                        labelStyle: fieldLabelStyle,
+                        contentPadding: fieldPad,
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -3646,13 +3695,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       value: disconnectionWarning,
                       onChanged: (v) => setLocal(() => disconnectionWarning = v),
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('إظهار إنذار فصل الخدمة على الفاتورة'),
+                      title: const Text(
+                        'إظهار إنذار فصل الخدمة على الفاتورة',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
                     const SizedBox(height: 4),
                     const Text(
                       'الأشهر المرفقة للفاتورة:',
                       style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                     const SizedBox(height: 4),
                     Wrap(
@@ -3660,7 +3712,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: kMonths2026.map((m) {
                         final active = selectedMonths.contains(m);
                         return FilterChip(
-                          label: Text(m, style: const TextStyle(fontSize: 11)),
+                          label: Text(m, style: const TextStyle(fontSize: 10.5)),
                           selected: active,
                           onSelected: (sel) {
                             setLocal(() {
@@ -3678,7 +3730,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     const Text(
                       'معاينة الفاتورة الرسمية (صفحة واحدة A4 — حساب تلقائي):',
                       style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                     ),
                     const SizedBox(height: 8),
                     OfficialWaterInvoiceSheet(
@@ -3724,7 +3776,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     meterUsername: mUser,
                     meterNumber: mNum,
                     phone: phoneCtrl.text.trim(),
-                    email: emailCtrl.text.trim(),
+                    email: '',
                     password: passCtrl.text.trim().isEmpty
                         ? '1111'
                         : passCtrl.text.trim(),
@@ -5114,6 +5166,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  // [تعديل #2] تحسين المساحة والتمرير في سجل الرقابة لتصفح مريح
   Widget _buildAuditTab() {
     final monthScopedLogs = _store.logs.where((e) {
       return _auditMonthFilter == 'الكل' || e.monthKey == _auditMonthFilter;
@@ -5138,154 +5191,159 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final monthLabel =
         _auditMonthFilter == 'الكل' ? 'جميع الشهور' : _auditMonthFilter;
 
-    return Column(
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-          child: Card(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: _auditMonthFilter,
-                    decoration: const InputDecoration(
-                      labelText: 'أرشفة سجل الرقابة حسب الشهر (2026)',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                    ),
-                    items: ['الكل', ...kMonths2026]
-                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _auditMonthFilter = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF0F6FC),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'رقابة تسجيل العدادات ($monthLabel): عدد المسجلة ${addedLogs.length}',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        ...addedLogs.map(
-                          (l) => Text(
-                            '• ${l.details} (${l.actor})',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'رقابة حذف العدادات ($monthLabel): عدد المحذوفة ${deletedLogs.length}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                            color: Color(0xFFB3261E),
-                          ),
-                        ),
-                        ...deletedLogs.map(
-                          (l) => Text(
-                            '• ${l.details} (${l.actor})',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ],
+        Card(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: _auditMonthFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'أرشفة سجل الرقابة حسب الشهر (2026)',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                  items: ['الكل', ...kMonths2026]
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _auditMonthFilter = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F6FC),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ChoiceChip(
-                        label: const Text('الكل'),
-                        selected: _auditSectionFilter == 'الكل',
-                        onSelected: (_) =>
-                            setState(() => _auditSectionFilter = 'الكل'),
+                      Text(
+                        'رقابة تسجيل العدادات ($monthLabel): عدد المسجلة ${addedLogs.length}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 12.5),
                       ),
-                      ChoiceChip(
-                        label: const Text('رقابة تسجيل العدادات'),
-                        selected: _auditSectionFilter == 'تسجيل العدادات',
-                        onSelected: (_) => setState(
-                            () => _auditSectionFilter = 'تسجيل العدادات'),
+                      ...addedLogs.map(
+                        (l) => Text(
+                          '• ${l.details} (${l.actor})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                       ),
-                      ChoiceChip(
-                        label: const Text('رقابة حذف العدادات'),
-                        selected: _auditSectionFilter == 'حذف العدادات',
-                        onSelected: (_) => setState(
-                            () => _auditSectionFilter = 'حذف العدادات'),
+                      const SizedBox(height: 4),
+                      Text(
+                        'رقابة حذف العدادات ($monthLabel): عدد المحذوفة ${deletedLogs.length}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                          color: Color(0xFFB3261E),
+                        ),
                       ),
-                      ChoiceChip(
-                        label: const Text('تعديلات كلمات المرور'),
-                        selected: _auditSectionFilter == 'تعديلات كلمات المرور',
-                        onSelected: (_) => setState(
-                            () => _auditSectionFilter = 'تعديلات كلمات المرور'),
+                      ...deletedLogs.map(
+                        (l) => Text(
+                          '• ${l.details} (${l.actor})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('الكل', style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'الكل',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'الكل'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('رقابة تسجيل العدادات',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'تسجيل العدادات',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'تسجيل العدادات'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('رقابة حذف العدادات',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'حذف العدادات',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'حذف العدادات'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('تعديلات كلمات المرور',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'تعديلات كلمات المرور',
+                      onSelected: (_) => setState(
+                          () => _auditSectionFilter = 'تعديلات كلمات المرور'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-        Expanded(
-          child: displayedEntries.isEmpty
-              ? const Center(child: Text('لا توجد سجلات مطابقة.'))
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 20),
-                  itemCount: displayedEntries.length,
-                  itemBuilder: (ctx, i) {
-                    final item = displayedEntries[i];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+        const SizedBox(height: 6),
+        if (displayedEntries.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('لا توجد سجلات مطابقة.')),
+          )
+        else
+          ...displayedEntries.map(
+            (item) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.title,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                                'الشهر: ${item.monthKey} | المنفّذ: ${item.actor}'),
-                            Text(item.details),
-                            const SizedBox(height: 6),
-                            Text(
-                              item.timestamp,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'الشهر: ${item.monthKey} | المنفّذ: ${item.actor}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.details,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      item.timestamp,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.black54,
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
-        ),
+              ),
+            ),
+          ),
       ],
     );
   }
