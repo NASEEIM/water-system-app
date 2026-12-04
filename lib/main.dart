@@ -195,6 +195,16 @@ class MeterRecord {
   String invoiceNote;
   Map<String, double> customMonthAmounts;
   Map<String, String> monthNotes;
+  String accountNumber;
+  String zoneName;
+  String collectorName;
+  String collectorPhone;
+  double subscriptionFee;
+  double otherFees;
+  double previousArrears;
+  double paidInPeriod;
+  String receiptSerial;
+  bool disconnectionWarning;
 
   MeterRecord({
     required this.id,
@@ -217,6 +227,16 @@ class MeterRecord {
     this.invoiceNote = '',
     Map<String, double>? customMonthAmounts,
     Map<String, String>? monthNotes,
+    this.accountNumber = '1240819',
+    this.zoneName = 'الوسطى',
+    this.collectorName = 'احمد معلم ربيد',
+    this.collectorPhone = '734881230',
+    this.subscriptionFee = 0.0,
+    this.otherFees = 0.0,
+    this.previousArrears = 0.0,
+    this.paidInPeriod = 0.0,
+    this.receiptSerial = '5500',
+    this.disconnectionWarning = false,
   })  : billedMonths = billedMonths ?? ['ديسمبر 2026'],
         paidMonths = paidMonths ?? <String>{},
         createdAt = createdAt ?? formatFullTimestamp(DateTime.now()),
@@ -294,6 +314,16 @@ class MeterRecord {
         'invoiceNote': invoiceNote,
         'customMonthAmounts': customMonthAmounts,
         'monthNotes': monthNotes,
+        'accountNumber': accountNumber,
+        'zoneName': zoneName,
+        'collectorName': collectorName,
+        'collectorPhone': collectorPhone,
+        'subscriptionFee': subscriptionFee,
+        'otherFees': otherFees,
+        'previousArrears': previousArrears,
+        'paidInPeriod': paidInPeriod,
+        'receiptSerial': receiptSerial,
+        'disconnectionWarning': disconnectionWarning,
       };
 
   factory MeterRecord.fromJson(Map<String, dynamic> json) {
@@ -338,6 +368,16 @@ class MeterRecord {
       invoiceNote: (json['invoiceNote'] ?? '').toString(),
       customMonthAmounts: customMap,
       monthNotes: notesMap,
+      accountNumber: (json['accountNumber'] ?? '1240819').toString(),
+      zoneName: (json['zoneName'] ?? 'الوسطى').toString(),
+      collectorName: (json['collectorName'] ?? 'احمد معلم ربيد').toString(),
+      collectorPhone: (json['collectorPhone'] ?? '734881230').toString(),
+      subscriptionFee: (json['subscriptionFee'] ?? 0.0).toDouble(),
+      otherFees: (json['otherFees'] ?? 0.0).toDouble(),
+      previousArrears: (json['previousArrears'] ?? 0.0).toDouble(),
+      paidInPeriod: (json['paidInPeriod'] ?? 0.0).toDouble(),
+      receiptSerial: (json['receiptSerial'] ?? '5500').toString(),
+      disconnectionWarning: json['disconnectionWarning'] == true,
     );
   }
 }
@@ -499,6 +539,520 @@ class DawadiyaStore {
       );
     }
     return s;
+  }
+}
+
+
+String arabicNumberToWords(int number) {
+  if (number == 0) return 'صفر';
+  if (number < 0) return 'سالب ${arabicNumberToWords(-number)}';
+
+  const ones = [
+    '',
+    'واحد',
+    'اثنان',
+    'ثلاثة',
+    'أربعة',
+    'خمسة',
+    'ستة',
+    'سبعة',
+    'ثمانية',
+    'تسعة',
+    'عشرة',
+    'أحد عشر',
+    'اثنا عشر',
+    'ثلاثة عشر',
+    'أربعة عشر',
+    'خمسة عشر',
+    'ستة عشر',
+    'سبعة عشر',
+    'ثمانية عشر',
+    'تسعة عشر',
+  ];
+  const tens = [
+    '',
+    '',
+    'عشرون',
+    'ثلاثون',
+    'أربعون',
+    'خمسون',
+    'ستون',
+    'سبعون',
+    'ثمانون',
+    'تسعون',
+  ];
+  const hundreds = [
+    '',
+    'مائة',
+    'مائتان',
+    'ثلاثمائة',
+    'أربعمائة',
+    'خمسمائة',
+    'ستمائة',
+    'سبعمائة',
+    'ثمانمائة',
+    'تسعمائة',
+  ];
+
+  String underThousand(int n) {
+    final parts = <String>[];
+    final h = n ~/ 100;
+    final rem = n % 100;
+    if (h > 0) parts.add(hundreds[h]);
+    if (rem > 0) {
+      if (rem < 20) {
+        parts.add(ones[rem]);
+      } else {
+        final t = rem ~/ 10;
+        final o = rem % 10;
+        if (o > 0) {
+          parts.add('${ones[o]} و${tens[t]}');
+        } else {
+          parts.add(tens[t]);
+        }
+      }
+    }
+    return parts.join(' و');
+  }
+
+  final parts = <String>[];
+  final thousands = number ~/ 1000;
+  final remainder = number % 1000;
+
+  if (thousands > 0) {
+    if (thousands == 1) {
+      parts.add('ألف');
+    } else if (thousands == 2) {
+      parts.add('ألفان');
+    } else if (thousands >= 3 && thousands <= 10) {
+      parts.add('${underThousand(thousands)} آلاف');
+    } else {
+      parts.add('${underThousand(thousands)} ألف');
+    }
+  }
+  if (remainder > 0) {
+    parts.add(underThousand(remainder));
+  }
+  return parts.join(' و');
+}
+
+class OfficialWaterInvoiceSheet extends StatelessWidget {
+  final MeterRecord meter;
+  final String monthLabel;
+  final double unitPrice;
+
+  const OfficialWaterInvoiceSheet({
+    super.key,
+    required this.meter,
+    required this.monthLabel,
+    required this.unitPrice,
+  });
+
+  Widget _cell(
+    String text, {
+    bool isHeader = false,
+    Color? textColor,
+    Color? bgColor,
+    Alignment align = Alignment.center,
+    double fontSize = 10.5,
+    FontWeight? weight,
+    EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+  }) {
+    return Container(
+      alignment: align,
+      padding: padding,
+      color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        softWrap: true,
+        overflow: TextOverflow.visible,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight:
+              weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
+          color: textColor ??
+              (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final consumption = meter.consumption;
+    final consumptionCost = meter.customMonthAmounts.containsKey(monthLabel)
+        ? meter.customMonthAmounts[monthLabel]!
+        : (consumption * unitPrice);
+    final subFee = meter.subscriptionFee;
+    final otherFee = meter.otherFees;
+    final arrears = meter.previousArrears > 0
+        ? meter.previousArrears
+        : (meter.totalUnpaidAmount > consumptionCost
+            ? meter.totalUnpaidAmount - consumptionCost
+            : 0.0);
+    final grandTotal = consumptionCost + subFee + otherFee + arrears;
+    final paidVal = meter.isMonthPaid(monthLabel)
+        ? grandTotal
+        : meter.paidInPeriod;
+    final balanceDue = (grandTotal - paidVal);
+    final intTotal = balanceDue.round();
+    final wordsAmount =
+        '${arabicNumberToWords(intTotal < 0 ? 0 : intTotal)} ريال يمني لاغير';
+
+    const borderSide = BorderSide(color: Color(0xFF2B4C7E), width: 0.9);
+    const tableBorder = TableBorder(
+      top: borderSide,
+      bottom: borderSide,
+      left: borderSide,
+      right: borderSide,
+      horizontalInside: borderSide,
+      verticalInside: borderSide,
+    );
+
+    return Container(
+      width: 680,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFF1B365D), width: 1.5),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      'مشروع مياه الداودية',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      'الحديدة - القناوص - الداودية',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      '733448205-783366926',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFFE3F2FD),
+                        border: Border.all(
+                          color: const Color(0xFF1565C0),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.water_drop,
+                        color: Color(0xFF1565C0),
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: const Color(0xFF1B365D),
+                          width: 1.2,
+                        ),
+                        borderRadius: BorderRadius.circular(4),
+                        color: const Color(0xFFF0F6FC),
+                      ),
+                      child: const Text(
+                        'فاتورة المياه',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F2D52),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: const [
+                    Text(
+                      'Aldawdia Water Project',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      'Alhodidah - Alqanawis - Aldawdia',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      '733448205-783366926',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF102A43),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'الرقم : ${meter.receiptSerial}    |    تاريخ الإصدار: $monthLabel',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF102A43),
+                ),
+              ),
+              if (meter.disconnectionWarning)
+                const Text(
+                  'إنذار فصل الخدمة',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFC62828),
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Table(
+            border: tableBorder,
+            columnWidths: const {
+              0: FlexColumnWidth(1.2),
+              1: FlexColumnWidth(1.2),
+              2: FlexColumnWidth(2.2),
+              3: FlexColumnWidth(1.3),
+              4: FlexColumnWidth(1.1),
+              5: FlexColumnWidth(1.3),
+              6: FlexColumnWidth(1.4),
+              7: FlexColumnWidth(1.0),
+            },
+            children: [
+              TableRow(
+                children: [
+                  _cell('رقم المشترك', isHeader: true),
+                  _cell(meter.meterNumber),
+                  _cell('اسم المشترك', isHeader: true),
+                  _cell(meter.clientName),
+                  _cell('رقم العداد', isHeader: true),
+                  _cell(meter.meterNumber),
+                  _cell('رقم الحساب', isHeader: true),
+                  _cell(meter.accountNumber),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell('المنطقة', isHeader: true),
+                  _cell(meter.zoneName),
+                  _cell('المربع', isHeader: true),
+                  _cell('${meter.zoneName} ${meter.zoneName}'),
+                  _cell('رقم التلفون', isHeader: true),
+                  _cell(meter.phone.isEmpty ? '0' : meter.phone),
+                  _cell('الحالة', isHeader: true),
+                  _cell(
+                    meter.isMonthPaid(monthLabel) ? 'مسدد' : 'غير مسدد',
+                    textColor: meter.isMonthPaid(monthLabel)
+                        ? const Color(0xFF1B5E20)
+                        : const Color(0xFFC62828),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Table(
+            border: tableBorder,
+            columnWidths: const {
+              0: FlexColumnWidth(1.2),
+              1: FlexColumnWidth(1.2),
+              2: FlexColumnWidth(1.1),
+              3: FlexColumnWidth(1.1),
+              4: FlexColumnWidth(1.3),
+              5: FlexColumnWidth(1.2),
+              6: FlexColumnWidth(1.1),
+              7: FlexColumnWidth(1.1),
+              8: FlexColumnWidth(1.2),
+            },
+            children: [
+              TableRow(
+                children: [
+                  _cell('القراءة السابقة', isHeader: true),
+                  _cell('القراءة الحالية', isHeader: true),
+                  _cell('الاستهلاك', isHeader: true),
+                  _cell('سعر الوحدة', isHeader: true),
+                  _cell('تكلفة الاستهلاك', isHeader: true),
+                  _cell('رسوم الاشتراك', isHeader: true),
+                  _cell('رسوم أخرى', isHeader: true),
+                  _cell('المتأخرات', isHeader: true),
+                  _cell('الإجمالي', isHeader: true),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell(meter.previousReading.toStringAsFixed(2)),
+                  _cell(meter.currentReading.toStringAsFixed(2)),
+                  _cell(consumption.toStringAsFixed(2)),
+                  _cell(unitPrice.toStringAsFixed(0)),
+                  _cell(consumptionCost.toStringAsFixed(0)),
+                  _cell(subFee.toStringAsFixed(0)),
+                  _cell(otherFee.toStringAsFixed(0)),
+                  _cell(arrears.toStringAsFixed(0)),
+                  _cell(
+                    grandTotal.toStringAsFixed(0),
+                    weight: FontWeight.bold,
+                    textColor: const Color(0xFF0F2D52),
+                  ),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell('المتبقـي عـدات السـابقة', isHeader: true, fontSize: 9.5),
+                  _cell(arrears.toStringAsFixed(2)),
+                  _cell('المحصل', isHeader: true),
+                  _cell(meter.collectorName, fontSize: 9.5),
+                  _cell('رقم التلفون', isHeader: true),
+                  _cell(meter.collectorPhone, fontSize: 9.5),
+                  _cell('المدفوعات +', isHeader: true, textColor: const Color(0xFFC62828)),
+                  _cell(paidVal.toStringAsFixed(0)),
+                  _cell(
+                    balanceDue.toStringAsFixed(0),
+                    bgColor: const Color(0xFFFFEBEE),
+                    textColor: const Color(0xFFC62828),
+                    weight: FontWeight.bold,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFF2B4C7E), width: 0.9),
+              color: const Color(0xFFF8FAFC),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'عليكم مبلغ وقدره : ',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1565C0),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        wordsAmount,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0xFFC62828)),
+                        color: const Color(0xFFFFEBEE),
+                      ),
+                      child: Text(
+                        'عليكم: ${balanceDue.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFFC62828),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'ملاحظات: ${meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع'}',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFC62828),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'عدد الدفعات : 1',
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold),
+              ),
+              Text(
+                'تاريخ المركز الرئيسي : 01337573  |  الموظف: مدير المركز',
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1558,7 +2112,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final isClient = s.role == UserRoleType.client;
     final isAdmin = s.role == UserRoleType.admin;
 
-    if (!isAdmin && _navIndex == 2) {
+    if (!isAdmin && !isClient) {
       _navIndex = 0;
     }
 
@@ -1573,21 +2127,22 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               label: 'الملف الشخصي والمحفظة',
             ),
           ]
-        : <NavigationDestination>[
-            const NavigationDestination(
-              icon: Icon(Icons.speed),
-              label: 'العدادات والسداد',
-            ),
-            const NavigationDestination(
-              icon: Icon(Icons.analytics),
-              label: 'الإيرادات والأرشيف',
-            ),
-            if (isAdmin)
-              const NavigationDestination(
-                icon: Icon(Icons.history),
-                label: 'سجل الرقابة',
-              ),
-          ];
+        : isAdmin
+            ? <NavigationDestination>[
+                const NavigationDestination(
+                  icon: Icon(Icons.speed),
+                  label: 'العدادات والسداد',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.analytics),
+                  label: 'الإيرادات والأرشيف',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.history),
+                  label: 'سجل الرقابة',
+                ),
+              ]
+            : const <NavigationDestination>[];
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -1596,13 +2151,20 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         foregroundColor: Colors.white,
         title: Text(
           'الداودية — ${isAdmin ? 'المسؤول' : (isClient ? s.displayName : 'موظف: ${s.displayName}')}',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          softWrap: true,
+          overflow: TextOverflow.visible,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
         ),
         actions: [
           IconButton(
             tooltip: 'الدعم الفني',
             icon: const Icon(Icons.support_agent),
             onPressed: _openSupportDialog,
+          ),
+          IconButton(
+            tooltip: 'تسجيل الخروج',
+            icon: const Icon(Icons.logout),
+            onPressed: _logout,
           ),
         ],
       ),
@@ -1611,11 +2173,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             ? _buildClientMainBody(s.clientMeter)
             : _buildAdminStaffBody(s),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _navIndex.clamp(0, navDestinations.length - 1),
-        onDestinationSelected: (idx) => setState(() => _navIndex = idx),
-        destinations: navDestinations,
-      ),
+      bottomNavigationBar: navDestinations.length < 2
+          ? null
+          : NavigationBar(
+              selectedIndex: _navIndex.clamp(0, navDestinations.length - 1),
+              onDestinationSelected: (idx) => setState(() => _navIndex = idx),
+              destinations: navDestinations,
+            ),
     );
   }
 
@@ -1717,15 +2281,30 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   children: meter.billedMonths.map((m) {
                     final paid = meter.isMonthPaid(m);
                     final note = meter.monthNotes[m];
-                    return Chip(
+                    return ActionChip(
                       label: Text(
                         '$m: ${paid ? 'مسدد' : 'غير مسدد'} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
                       ),
                       backgroundColor: paid
                           ? Colors.green.withOpacity(0.15)
                           : Colors.orange.withOpacity(0.18),
+                      onPressed: () => _openOfficialInvoiceDialog(meter, m),
                     );
                   }).toList(),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => _openOfficialInvoiceDialog(
+                      meter,
+                      meter.billedMonths.isNotEmpty
+                          ? meter.billedMonths.last
+                          : 'ديسمبر 2026',
+                    ),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text('عرض الفاتورة الرسمية القابلة للتعديل والطباعة'),
+                  ),
                 ),
               ],
             ),
@@ -1986,14 +2565,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Widget _buildAdminStaffBody(SessionInfo session) {
+    if (session.role != UserRoleType.admin) {
+      return _buildMetersAndPaymentsTab(session);
+    }
     if (_navIndex == 0) {
       return _buildMetersAndPaymentsTab(session);
     } else if (_navIndex == 1) {
       return _buildRevenueArchiveTab(session);
-    } else if (session.role == UserRoleType.admin) {
-      return _buildAuditTab();
     } else {
-      return _buildMetersAndPaymentsTab(session);
+      return _buildAuditTab();
     }
   }
 
@@ -2159,6 +2739,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   icon: const Icon(Icons.edit, size: 18),
                                   label: const Text('تعديل العداد / الأشهر'),
                                 ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _openOfficialInvoiceDialog(
+                                    m,
+                                    activeMonth,
+                                    canEdit: true,
+                                  ),
+                                  icon: const Icon(Icons.receipt_long, size: 18),
+                                  label: const Text('الفاتورة الرسمية'),
+                                ),
                                 FilledButton.icon(
                                   onPressed: () => _handlePaymentAction(
                                     session,
@@ -2197,6 +2786,234 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
         ),
       ],
+    );
+  }
+
+
+  Future<void> _openOfficialInvoiceDialog(
+    MeterRecord meter,
+    String monthLabel, {
+    bool canEdit = false,
+  }) async {
+    final serialCtrl = TextEditingController(text: meter.receiptSerial);
+    final accCtrl = TextEditingController(text: meter.accountNumber);
+    final zoneCtrl = TextEditingController(text: meter.zoneName);
+    final collectorCtrl = TextEditingController(text: meter.collectorName);
+    final collectorPhoneCtrl =
+        TextEditingController(text: meter.collectorPhone);
+    final subFeeCtrl =
+        TextEditingController(text: meter.subscriptionFee.toStringAsFixed(0));
+    final otherFeeCtrl =
+        TextEditingController(text: meter.otherFees.toStringAsFixed(0));
+    final arrearsCtrl =
+        TextEditingController(text: meter.previousArrears.toStringAsFixed(0));
+    final paidPeriodCtrl =
+        TextEditingController(text: meter.paidInPeriod.toStringAsFixed(0));
+    final noteCtrl = TextEditingController(text: meter.invoiceNote);
+    bool warning = meter.disconnectionWarning;
+    bool editMode = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'فاتورة المياه الرسمية — الداودية',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+              if (canEdit)
+                TextButton.icon(
+                  onPressed: () => setLocal(() => editMode = !editMode),
+                  icon: Icon(editMode ? Icons.visibility : Icons.edit, size: 18),
+                  label: Text(editMode ? 'معاينة الفاتورة' : 'تعديل الحقول'),
+                ),
+            ],
+          ),
+          content: SizedBox(
+            width: 720,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canEdit && editMode) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: serialCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الفاتورة / الإيصال',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: accCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الحساب',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: zoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'المنطقة / المربع',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: collectorCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المحصل',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: subFeeCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم الاشتراك',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: otherFeeCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم أخرى',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: arrearsCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'المتأخرات',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: collectorPhoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم تلفون المحصل',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: paidPeriodCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'المدفوعات +',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: noteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'الملاحظات أسفل الفاتورة',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    SwitchListTile(
+                      value: warning,
+                      onChanged: (v) => setLocal(() => warning = v),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('إظهار عبارة: إنذار فصل الخدمة'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        meter.receiptSerial = serialCtrl.text.trim().isEmpty
+                            ? meter.receiptSerial
+                            : serialCtrl.text.trim();
+                        meter.accountNumber = accCtrl.text.trim().isEmpty
+                            ? meter.accountNumber
+                            : accCtrl.text.trim();
+                        meter.zoneName = zoneCtrl.text.trim().isEmpty
+                            ? meter.zoneName
+                            : zoneCtrl.text.trim();
+                        meter.collectorName = collectorCtrl.text.trim();
+                        meter.collectorPhone = collectorPhoneCtrl.text.trim();
+                        meter.subscriptionFee =
+                            double.tryParse(subFeeCtrl.text.trim()) ?? 0;
+                        meter.otherFees =
+                            double.tryParse(otherFeeCtrl.text.trim()) ?? 0;
+                        meter.previousArrears =
+                            double.tryParse(arrearsCtrl.text.trim()) ?? 0;
+                        meter.paidInPeriod =
+                            double.tryParse(paidPeriodCtrl.text.trim()) ?? 0;
+                        meter.invoiceNote = noteCtrl.text.trim();
+                        meter.disconnectionWarning = warning;
+                        await _saveStore();
+                        setLocal(() => editMode = false);
+                        _showSnack('تم حفظ وتحديث بيانات الفاتورة الرسمية.');
+                      },
+                      icon: const Icon(Icons.save),
+                      label: const Text('حفظ التعديلات على الفاتورة'),
+                    ),
+                    const Divider(height: 20),
+                  ],
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: OfficialWaterInvoiceSheet(
+                      meter: meter,
+                      monthLabel: monthLabel,
+                      unitPrice: _store.defaultUnitPrice,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -3097,81 +3914,128 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: _revenueSpecificMonth,
-                        decoration: const InputDecoration(
-                          labelText: 'الشهر (2026)',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                        ),
-                        items: kMonths2026
-                            .map((m) =>
-                                DropdownMenuItem(value: m, child: Text(m)))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(() => _revenueSpecificMonth = v);
-                          }
-                        },
-                      ),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  value: _revenueSpecificMonth,
+                  decoration: const InputDecoration(
+                    labelText: 'الشهر (2026)',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: _revenueCategoryFilter,
-                        decoration: const InputDecoration(
-                          labelText: 'الصنف / الفلترة',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                        ),
-                        items: categories
-                            .map((c) => DropdownMenuItem(
-                                  value: c,
-                                  child: Text(c, overflow: TextOverflow.ellipsis),
-                                ))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(() => _revenueCategoryFilter = v);
-                          }
-                        },
-                      ),
+                  ),
+                  items: kMonths2026
+                      .map((m) => DropdownMenuItem(
+                            value: m,
+                            child: Text(
+                              m,
+                              softWrap: true,
+                              overflow: TextOverflow.visible,
+                              style: const TextStyle(fontSize: 13.5),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _revenueSpecificMonth = v);
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  menuMaxHeight: 480,
+                  value: _revenueCategoryFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'الصنف / الفلترة',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
                     ),
-                  ],
+                  ),
+                  selectedItemBuilder: (context) {
+                    return categories
+                        .map((c) => Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                c,
+                                softWrap: true,
+                                overflow: TextOverflow.visible,
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ))
+                        .toList();
+                  },
+                  items: categories
+                      .map((c) => DropdownMenuItem(
+                            value: c,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 5),
+                              child: Text(
+                                c,
+                                softWrap: true,
+                                overflow: TextOverflow.visible,
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _revenueCategoryFilter = v);
+                    }
+                  },
                 ),
                 const SizedBox(height: 14),
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'مجموع عدد العدادات المسجلة')
-                  Text('مجموع عدد العدادات المسجلة بالنظام: $totalMetersCount'),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد العدادات المسجلة بالنظام: $totalMetersCount',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                    ),
+                  ),
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'الحسابات المسددة')
-                  Text(
-                    'مجموع عدد الحسابات المسددة ($_revenueSpecificMonth): ${paidMetersForMonth.length}',
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد الحسابات المسددة ($_revenueSpecificMonth): ${paidMetersForMonth.length}',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                    ),
                   ),
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'العدادات التي لم تدفع') ...[
-                  Text(
-                    'مجموع عدد العدادات التي لم تدفع ($_revenueSpecificMonth): ${unpaidMetersForMonth.length}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFFB3261E),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد العدادات التي لم تدفع ($_revenueSpecificMonth): ${unpaidMetersForMonth.length}',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
                     ),
                   ),
                   if (unpaidMetersForMonth.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     ...unpaidMetersForMonth.map(
-                      (u) => Text(
-                        '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.amountForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
-                        style: const TextStyle(fontSize: 13),
+                      (u) => Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.amountForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
+                          softWrap: true,
+                          overflow: TextOverflow.visible,
+                          style: const TextStyle(fontSize: 13),
+                        ),
                       ),
                     ),
                   ],
@@ -3179,27 +4043,45 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'مجموع الدخل لهذا الشهر') ...[
                   const Divider(height: 18),
-                  Text(
-                    'مجموع الدخل لهذا الشهر ($_revenueSpecificMonth): ${monthIncome.toStringAsFixed(2)} ر.س',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع الدخل لهذا الشهر ($_revenueSpecificMonth): ${monthIncome.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'مجموع المتبقي لهذا الشهر')
-                  Text(
-                    'مجموع المتبقي لهذا الشهر ($_revenueSpecificMonth): ${monthRemaining.toStringAsFixed(2)} ر.س',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'مجموع المتبقي لهذا الشهر ($_revenueSpecificMonth): ${monthRemaining.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
                 const SizedBox(height: 10),
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment<bool>(
                       value: false,
-                      label: Text('شهر منفصل'),
+                      label: Text(
+                        'شهر منفصل',
+                        softWrap: true,
+                        overflow: TextOverflow.visible,
+                      ),
                     ),
                     ButtonSegment<bool>(
                       value: true,
-                      label: Text('جميع الشهور'),
+                      label: Text(
+                        'جميع الشهور',
+                        softWrap: true,
+                        overflow: TextOverflow.visible,
+                      ),
                     ),
                   ],
                   selected: {_revenueAllMonths},
@@ -3210,17 +4092,27 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 const SizedBox(height: 10),
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'مجموع المشروع بالكامل')
-                  Text(
-                    'مجموع المشروع بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalBilled.toStringAsFixed(2)} ر.س',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع المشروع بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalBilled.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                 if (_revenueCategoryFilter == 'جميع الأصناف' ||
                     _revenueCategoryFilter == 'مجموع المتأخرات بالكامل')
-                  Text(
-                    'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.س',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFFB3261E),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
                     ),
                   ),
               ],
