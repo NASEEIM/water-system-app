@@ -99,7 +99,7 @@ class PasswordSecurityUtil {
 
   static String hashPassword(String plainPassword) {
     final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-    final salt = _fnv1a64Hex('salt_$now_${plainPassword.length}');
+    final salt = _fnv1a64Hex('salt_\$now_\${plainPassword.length}');
     final digest = _stretchDigest(plainPassword, salt, 600);
     return '$_hashPrefix$salt\$$digest';
   }
