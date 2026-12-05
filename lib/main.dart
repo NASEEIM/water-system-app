@@ -3439,7 +3439,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   Widget _buildAdminStaffBody(SessionInfo session) {
     if (session.role != UserRoleType.admin) {
-      return _buildMetersAndPaymentsTab(session);
+      return _buildStaffWorkspace(session);
     }
     if (_navIndex == 0) {
       return _buildMetersAndPaymentsTab(session);
@@ -3475,6 +3475,32 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               padding: const EdgeInsets.all(12),
               child: Column(
                 children: [
+                  if (session.role == UserRoleType.staff && session.staffAccount != null) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'الموظف: ${session.displayName} • الوظيفة: ${staffJobRoleLabel(session.staffAccount!.jobRole)}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Color(0xFF0A2540),
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _logout,
+                          icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                          label: const Text(
+                            'خروج',
+                            style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                  ],
                   Row(
                     children: [
                       Expanded(
@@ -5157,14 +5183,49 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'أرشيف الحسابات والإيرادات — الداودية',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0A2540),
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'أرشيف الحسابات والإيرادات — الداودية',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0A2540),
+                        ),
+                      ),
+                    ),
+                    if (isAdmin)
+                      TextButton.icon(
+                        onPressed: _logout,
+                        icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                        label: const Text(
+                          'خروج',
+                          style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                  ],
                 ),
+                if (isAdmin) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _openAdminControlCenterDialog,
+                        icon: const Icon(Icons.admin_panel_settings, size: 18),
+                        label: const Text('مركز تحكم المسؤول والأمان'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _openMaintenanceSystemDialog(session),
+                        icon: const Icon(Icons.build_circle_outlined, size: 18),
+                        label: const Text('نظام الصيانة والقطع والفواتير'),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
@@ -6029,6 +6090,1207 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
             ),
           ),
+      ],
+    );
+  }
+
+
+  Widget _buildStaffWorkspace(SessionInfo session) {
+    final staff = session.staffAccount;
+    if (staff == null) {
+      return _buildMetersAndPaymentsTab(session);
+    }
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          color: const Color(0xFFEAF2F8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${staff.name} (${staff.username}) • ${staffJobRoleLabel(staff.jobRole)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xFF0A2540),
+                  ),
+                ),
+              ),
+              if (staff.canManageMaintenance || staff.jobRole == StaffJobRole.maintenance)
+                TextButton.icon(
+                  onPressed: () => _openMaintenanceSystemDialog(session),
+                  icon: const Icon(Icons.build, size: 18),
+                  label: const Text('الصيانة'),
+                ),
+              TextButton.icon(
+                onPressed: _logout,
+                icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                label: const Text(
+                  'خروج',
+                  style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: _buildMetersAndPaymentsTab(session)),
+      ],
+    );
+  }
+
+  Future<void> _openMaintenanceSystemDialog(SessionInfo session) async {
+    int subTab = _maintenanceSubTab;
+    String searchQ = _maintenanceSearchQuery;
+    final meterCtrl = TextEditingController();
+    final clientCtrl = TextEditingController();
+    final zoneCtrl = TextEditingController();
+    final squareCtrl = TextEditingController();
+    final faultCtrl = TextEditingController(text: 'عطل عداد / تسرب');
+    final descCtrl = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filteredReqs = _store.maintenanceRequests.where((r) {
+            final q = searchQ.trim().toLowerCase();
+            if (q.isEmpty) return true;
+            return r.meterNumber.toLowerCase().contains(q) ||
+                r.clientName.toLowerCase().contains(q) ||
+                r.faultReason.toLowerCase().contains(q) ||
+                r.status.toLowerCase().contains(q);
+          }).toList();
+
+          double totalPartsCost = 0;
+          for (final p in _store.maintenanceSpareParts) {
+            totalPartsCost += p.totalCost;
+          }
+          double totalWagesCost = 0;
+          for (final w in _store.maintenanceWages) {
+            totalWagesCost += w.totalCost;
+          }
+          double totalInvoicesCost = 0;
+          for (final inv in _store.maintenanceInvoices) {
+            totalInvoicesCost += inv.grandTotal;
+          }
+
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.build_circle_outlined, color: Color(0xFF0A2540)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'نظام الصيانة وقطع الغيار والأجور والفواتير',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 760,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<int>(
+                      segments: const [
+                        ButtonSegment<int>(value: 0, label: Text('الطلبات')),
+                        ButtonSegment<int>(value: 1, label: Text('قطع وأجور')),
+                        ButtonSegment<int>(value: 2, label: Text('الفواتير')),
+                      ],
+                      selected: {subTab},
+                      onSelectionChanged: (s) {
+                        setLocal(() {
+                          subTab = s.first;
+                          _maintenanceSubTab = subTab;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    if (subTab == 0) ...[
+                      TextField(
+                        decoration: const InputDecoration(
+                          labelText: 'بحث برقم العداد أو اسم العميل أو الحالة',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (v) {
+                          setLocal(() {
+                            searchQ = v;
+                            _maintenanceSearchQuery = v;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'إضافة طلب صيانة جديد:',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: meterCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'رقم العداد',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: clientCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'اسم العميل',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: zoneCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'المنطقة',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: squareCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'المربع',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: faultCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'سبب العطل',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: descCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'وصف المشكلة',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final mNum = meterCtrl.text.trim();
+                          final desc = descCtrl.text.trim();
+                          if (mNum.isEmpty || desc.isEmpty) {
+                            _showSnack('يرجى إدخال رقم العداد ووصف المشكلة.', isError: true);
+                            return;
+                          }
+                          MeterRecord? matched;
+                          for (final m in _store.meters) {
+                            if (m.meterNumber.trim() == mNum) {
+                              matched = m;
+                              break;
+                            }
+                          }
+                          final req = MaintenanceRequestRecord(
+                            id: 'MNT-${DateTime.now().microsecondsSinceEpoch}',
+                            meterNumber: mNum,
+                            clientName: clientCtrl.text.trim().isNotEmpty
+                                ? clientCtrl.text.trim()
+                                : (matched?.clientName ?? 'غير محدد'),
+                            zoneName: zoneCtrl.text.trim().isNotEmpty
+                                ? zoneCtrl.text.trim()
+                                : (matched?.zoneName ?? ''),
+                            squareName: squareCtrl.text.trim().isNotEmpty
+                                ? squareCtrl.text.trim()
+                                : (matched?.squareName ?? ''),
+                            faultReason: faultCtrl.text.trim().isEmpty
+                                ? 'صيانة عامة'
+                                : faultCtrl.text.trim(),
+                            problemDescription: desc,
+                            status: 'جديد',
+                            assignedTechUsername:
+                                session.role == UserRoleType.staff ? session.username : '',
+                            assignedTechName:
+                                session.role == UserRoleType.staff ? session.displayName : '',
+                            createdAt: formatFullTimestamp(DateTime.now()),
+                          );
+                          _store.maintenanceRequests.insert(0, req);
+                          _addLog(
+                            category: 'general',
+                            monthKey: _selectedMonthFilter,
+                            title: 'إنشاء طلب صيانة (${req.id}) — ${_actorLabel(session)}',
+                            details:
+                                'تم فتح طلب صيانة للعداد ${req.meterNumber} (${req.clientName}) — السبب: ${req.faultReason}.',
+                            actor: _actorLabel(session),
+                          );
+                          meterCtrl.clear();
+                          clientCtrl.clear();
+                          zoneCtrl.clear();
+                          squareCtrl.clear();
+                          descCtrl.clear();
+                          await _saveStore();
+                          setLocal(() {});
+                          _showSnack('تم تسجيل طلب الصيانة بنجاح.');
+                        },
+                        icon: const Icon(Icons.add_task),
+                        label: const Text('تسجيل طلب الصيانة'),
+                      ),
+                      const Divider(height: 20),
+                      Text(
+                        'طلبات الصيانة المسجلة (${filteredReqs.length}):',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      if (filteredReqs.isEmpty)
+                        const Text('لا توجد طلبات صيانة مطابقة حالياً.')
+                      else
+                        ...filteredReqs.map((r) => Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${r.id} • عداد: ${r.meterNumber} (${r.clientName})',
+                                      style: const TextStyle(fontWeight: FontWeight.bold),
+                                    ),
+                                    Text('السبب: ${r.faultReason} | الحالة: ${r.status}'),
+                                    Text('الوصف: ${r.problemDescription}'),
+                                    if (r.assignedTechName.isNotEmpty)
+                                      Text('الفني المكلّف: ${r.assignedTechName}'),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      children: [
+                                        for (final stLabel in ['جديد', 'جاري التنفيذ', 'مكتمل'])
+                                          ChoiceChip(
+                                            label: Text(stLabel, style: const TextStyle(fontSize: 11.5)),
+                                            selected: r.status == stLabel,
+                                            onSelected: (_) async {
+                                              r.status = stLabel;
+                                              if (stLabel == 'مكتمل') {
+                                                r.completedAt = formatFullTimestamp(DateTime.now());
+                                              }
+                                              await _saveStore();
+                                              setLocal(() {});
+                                            },
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )),
+                    ] else if (subTab == 1) ...[
+                      Text(
+                        'إجمالي قطع الغيار: ${totalPartsCost.toStringAsFixed(2)} ر.س | إجمالي الأجور: ${totalWagesCost.toStringAsFixed(2)} ر.س',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 10),
+                      _MaintenancePartsAndWagesForm(
+                        requests: _store.maintenanceRequests,
+                        staffAccounts: _store.staffAccounts,
+                        session: session,
+                        onSavePart: (part) async {
+                          _store.maintenanceSpareParts.insert(0, part);
+                          await _saveStore();
+                          setLocal(() {});
+                        },
+                        onSaveWage: (wage) async {
+                          _store.maintenanceWages.insert(0, wage);
+                          await _saveStore();
+                          setLocal(() {});
+                        },
+                      ),
+                      const Divider(height: 18),
+                      const Text('سجل قطع الغيار:', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ..._store.maintenanceSpareParts.map(
+                        (p) => Text(
+                          '• [${p.requestId}] ${p.partName} × ${p.quantity} = ${p.totalCost.toStringAsFixed(2)} ر.س (${p.recordedAt})',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text('سجل أجور الفنيين:', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ..._store.maintenanceWages.map(
+                        (w) => Text(
+                          '• [${w.requestId}] ${w.technicianName}: أجر ${w.wageAmount.toStringAsFixed(2)} + إضافي ${w.extraExpenses.toStringAsFixed(2)} = ${w.totalCost.toStringAsFixed(2)} ر.س',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ] else ...[
+                      Text(
+                        'إجمالي فواتير الصيانة الصادرة: ${totalInvoicesCost.toStringAsFixed(2)} ر.س',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 10),
+                      _MaintenanceInvoiceCreator(
+                        requests: _store.maintenanceRequests,
+                        spareParts: _store.maintenanceSpareParts,
+                        wages: _store.maintenanceWages,
+                        onCreateInvoice: (inv) async {
+                          _store.maintenanceInvoices.insert(0, inv);
+                          _addLog(
+                            category: 'general',
+                            monthKey: _selectedMonthFilter,
+                            title: 'إصدار فاتورة صيانة (${inv.id})',
+                            details:
+                                'فاتورة صيانة للطلب ${inv.requestId} (عداد ${inv.meterNumber}) بإجمالي ${inv.grandTotal.toStringAsFixed(2)} ر.س.',
+                            actor: _actorLabel(session),
+                          );
+                          await _saveStore();
+                          setLocal(() {});
+                          _showSnack('تم إصدار وحفظ فاتورة الصيانة.');
+                        },
+                      ),
+                      const Divider(height: 18),
+                      ..._store.maintenanceInvoices.map(
+                        (inv) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            title: Text('${inv.id} • عداد ${inv.meterNumber}'),
+                            subtitle: Text(
+                              'قطع: ${inv.partsCost.toStringAsFixed(2)} | أجور: ${inv.laborCost.toStringAsFixed(2)} | إضافات: ${inv.extraCost.toStringAsFixed(2)}\n${inv.workSummary}',
+                            ),
+                            trailing: Text(
+                              '${inv.grandTotal.toStringAsFixed(2)} ر.س',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openAdminControlCenterDialog() async {
+    if (_session?.role != UserRoleType.admin) return;
+    final verified = await _verifyAdminIdentityDialog(
+      reason: 'الدخول إلى مركز تحكم المسؤول والأمان',
+    );
+    if (!verified || !mounted) return;
+
+    String activeSection = _adminActiveModule;
+    final dispNameCtrl = TextEditingController(text: _store.adminDisplayName);
+    final adminUserCtrl = TextEditingController(text: _store.adminUsername);
+    final adminEmailCtrl = TextEditingController(text: _store.adminEmail);
+    final adminPassCtrl = TextEditingController();
+    final pinCtrl = TextEditingController(text: _store.adminTwoFactorPin);
+    bool twoFaEnabled = _store.adminTwoFactorEnabled;
+
+    final staffNameCtrl = TextEditingController();
+    final staffEmpNoCtrl = TextEditingController();
+    final staffUserCtrl = TextEditingController();
+    final staffPassCtrl = TextEditingController();
+    StaffJobRole staffRole = StaffJobRole.collector;
+    bool canManageMeters = true;
+    bool canRecordPayments = true;
+    bool canViewArchive = true;
+    bool canManageMaintenance = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.shield, color: Color(0xFF0A2540)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'مركز تحكم المسؤول (الأمان، الموظفون، النسخ الاحتياطي)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 780,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('حساب المسؤول'),
+                        selected: activeSection == 'profile',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'profile';
+                          _adminActiveModule = 'profile';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('الأمان والجلسات (2FA)'),
+                        selected: activeSection == 'security',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'security';
+                          _adminActiveModule = 'security';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('الموظفون والصلاحيات'),
+                        selected: activeSection == 'staff',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'staff';
+                          _adminActiveModule = 'staff';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('النسخ الاحتياطي'),
+                        selected: activeSection == 'backup',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'backup';
+                          _adminActiveModule = 'backup';
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (activeSection == 'profile' || activeSection == 'dashboard') ...[
+                    TextField(
+                      controller: dispNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'الاسم الظاهر للمسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminUserCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم مستخدم المسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminEmailCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'البريد الإلكتروني للمسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminPassCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'كلمة مرور جديدة للمسؤول (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final u = adminUserCtrl.text.trim();
+                        if (!isValidAdminUsername(u)) {
+                          _showSnack('اسم مستخدم المسؤول غير صالح.', isError: true);
+                          return;
+                        }
+                        _store.adminDisplayName = dispNameCtrl.text.trim().isEmpty
+                            ? 'المسؤول العام'
+                            : dispNameCtrl.text.trim();
+                        _store.adminUsername = u;
+                        _store.adminEmail = adminEmailCtrl.text.trim();
+                        final np = adminPassCtrl.text.trim();
+                        if (np.isNotEmpty) {
+                          if (!isStrongPassword(np)) {
+                            _showSnack(
+                              'كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على حرف ورقم.',
+                              isError: true,
+                            );
+                            return;
+                          }
+                          _store.adminPassword = PasswordSecurityUtil.hashPassword(np);
+                          adminPassCtrl.clear();
+                        }
+                        _addSecurityEvent(
+                          eventType: 'تحديث بيانات المسؤول',
+                          description: 'تم تحديث بيانات حساب المسؤول وحفظها.',
+                        );
+                        await _saveStore();
+                        setLocal(() {});
+                        _showSnack('تم حفظ بيانات حساب المسؤول بنجاح.');
+                      },
+                      icon: const Icon(Icons.save),
+                      label: const Text('حفظ بيانات المسؤول'),
+                    ),
+                  ] else if (activeSection == 'security') ...[
+                    SwitchListTile(
+                      value: twoFaEnabled,
+                      onChanged: (v) => setLocal(() => twoFaEnabled = v),
+                      title: const Text('تفعيل التحقق بخطوتين (2FA) لحساب المسؤول'),
+                    ),
+                    TextField(
+                      controller: pinCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'رمز التحقق بخطوتين (PIN)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () async {
+                              _store.adminTwoFactorEnabled = twoFaEnabled;
+                              if (pinCtrl.text.trim().isNotEmpty) {
+                                _store.adminTwoFactorPin = pinCtrl.text.trim();
+                              }
+                              _addSecurityEvent(
+                                eventType: 'إعدادات التحقق بخطوتين',
+                                description:
+                                    'تم تحديث حالة 2FA إلى: ${twoFaEnabled ? 'مفعّل' : 'معطّل'}.',
+                              );
+                              await _saveStore();
+                              _showSnack('تم حفظ إعدادات الأمان (2FA).');
+                            },
+                            child: const Text('حفظ إعدادات 2FA'),
+                          ),
+                        ),
+                        if (_store.securityLock.isLocked) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () async {
+                              _store.securityLock.failedAttempts = 0;
+                              _store.securityLock.lockedUntil = null;
+                              _addSecurityEvent(
+                                eventType: 'فك الحظر المؤقت',
+                                description: 'قام المسؤول بفك الحظر المؤقت عن تسجيل الدخول.',
+                              );
+                              await _saveStore();
+                              setLocal(() {});
+                              _showSnack('تم فك الحظر المؤقت بنجاح.');
+                            },
+                            child: const Text('فك الحظر الآن'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const Divider(height: 18),
+                    const Text('الجلسات المسجلة:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ..._store.adminSessions.take(8).map(
+                          (s) => ListTile(
+                            dense: true,
+                            title: Text('${s.deviceLabel} (${s.isActive ? 'نشطة' : 'منتهية'})'),
+                            subtitle: Text('دخول: ${s.loginTime} • آخر نشاط: ${s.lastActivity}'),
+                            trailing: s.isActive
+                                ? TextButton(
+                                    onPressed: () async {
+                                      s.isActive = false;
+                                      await _saveStore();
+                                      setLocal(() {});
+                                    },
+                                    child: const Text('إنهاء'),
+                                  )
+                                : null,
+                          ),
+                        ),
+                    const Divider(height: 14),
+                    const Text('سجل الأحداث الأمنية:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ..._store.securityEvents.take(10).map(
+                          (ev) => Text(
+                            '• [${ev.eventType}] ${ev.description} (${ev.timestamp})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                  ] else if (activeSection == 'staff') ...[
+                    TextField(
+                      controller: staffNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم الموظف',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: staffEmpNoCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الموظف',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<StaffJobRole>(
+                            value: staffRole,
+                            decoration: const InputDecoration(
+                              labelText: 'الوظيفة',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: StaffJobRole.values
+                                .map((r) => DropdownMenuItem(
+                                      value: r,
+                                      child: Text(staffJobRoleLabel(r)),
+                                    ))
+                                .toList(),
+                            onChanged: (r) {
+                              if (r != null) {
+                                setLocal(() {
+                                  staffRole = r;
+                                  canManageMaintenance = r == StaffJobRole.maintenance;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: staffUserCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المستخدم',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: staffPassCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'كلمة المرور',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    CheckboxListTile(
+                      value: canManageMeters,
+                      onChanged: (v) => setLocal(() => canManageMeters = v ?? true),
+                      dense: true,
+                      title: const Text('صلاحية إدارة العدادات'),
+                    ),
+                    CheckboxListTile(
+                      value: canRecordPayments,
+                      onChanged: (v) => setLocal(() => canRecordPayments = v ?? true),
+                      dense: true,
+                      title: const Text('صلاحية تسجيل السداد'),
+                    ),
+                    CheckboxListTile(
+                      value: canViewArchive,
+                      onChanged: (v) => setLocal(() => canViewArchive = v ?? true),
+                      dense: true,
+                      title: const Text('صلاحية عرض الأرشيف'),
+                    ),
+                    CheckboxListTile(
+                      value: canManageMaintenance,
+                      onChanged: (v) => setLocal(() => canManageMaintenance = v ?? false),
+                      dense: true,
+                      title: const Text('صلاحية إدارة الصيانة'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final nm = staffNameCtrl.text.trim();
+                        final empNo = staffEmpNoCtrl.text.trim();
+                        final u = staffUserCtrl.text.trim();
+                        final p = staffPassCtrl.text.trim();
+                        if (nm.isEmpty || empNo.isEmpty || !isValidMultilingualUsername(u) || p.isEmpty) {
+                          _showSnack('أدخل جميع بيانات الموظف بشكل صحيح.', isError: true);
+                          return;
+                        }
+                        _store.staffAccounts.add(
+                          StaffAccount(
+                            name: nm,
+                            employeeNumber: empNo,
+                            username: u,
+                            password: PasswordSecurityUtil.hashPassword(p),
+                            jobRole: staffRole,
+                            isActive: true,
+                            canManageMeters: canManageMeters,
+                            canRecordPayments: canRecordPayments,
+                            canViewArchive: canViewArchive,
+                            canManageMaintenance: canManageMaintenance,
+                          ),
+                        );
+                        _addLog(
+                          category: 'general',
+                          monthKey: _selectedMonthFilter,
+                          title: 'إضافة موظف بصلاحيات (${staffJobRoleLabel(staffRole)})',
+                          details: 'تمت إضافة الموظف $nm ($u) بوظيفة ${staffJobRoleLabel(staffRole)}.',
+                          actor: 'المسؤول',
+                        );
+                        staffNameCtrl.clear();
+                        staffEmpNoCtrl.clear();
+                        staffUserCtrl.clear();
+                        staffPassCtrl.clear();
+                        await _saveStore();
+                        setLocal(() {});
+                        _showSnack('تمت إضافة الموظف وحفظ صلاحياته.');
+                      },
+                      icon: const Icon(Icons.person_add),
+                      label: const Text('إضافة موظف'),
+                    ),
+                    const Divider(height: 16),
+                    ..._store.staffAccounts.map(
+                      (st) => SwitchListTile(
+                        value: st.isActive,
+                        onChanged: (val) async {
+                          st.isActive = val;
+                          await _saveStore();
+                          setLocal(() {});
+                        },
+                        title: Text('${st.name} • ${staffJobRoleLabel(st.jobRole)}'),
+                        subtitle: Text('المستخدم: ${st.username} • صيانة: ${st.canManageMaintenance ? 'نعم' : 'لا'}'),
+                      ),
+                    ),
+                  ] else ...[
+                    const Text(
+                      'تصدير واستعادة نسخة احتياطية JSON لكامل بيانات النظام:',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      onPressed: () {
+                        final jsonStr = const JsonEncoder.withIndent('  ').convert(_store.toJson());
+                        showDialog(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('النسخة الاحتياطية (JSON)'),
+                            content: SizedBox(
+                              width: 600,
+                              child: SingleChildScrollView(child: SelectableText(jsonStr)),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx),
+                                child: const Text('إغلاق'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.download),
+                      label: const Text('عرض / تصدير نسخة احتياطية JSON'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final restoreCtrl = TextEditingController();
+                        await showDialog(
+                          context: context,
+                          builder: (rCtx) => AlertDialog(
+                            title: const Text('استعادة نسخة احتياطية JSON'),
+                            content: TextField(
+                              controller: restoreCtrl,
+                              maxLines: 8,
+                              decoration: const InputDecoration(
+                                labelText: 'الصق محتوى JSON هنا',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(rCtx),
+                                child: const Text('إلغاء'),
+                              ),
+                              FilledButton(
+                                onPressed: () async {
+                                  try {
+                                    final decoded = jsonDecode(restoreCtrl.text.trim()) as Map<String, dynamic>;
+                                    _store = DawadiyaStore.fromJson(decoded);
+                                    _addLog(
+                                      category: 'general',
+                                      monthKey: _selectedMonthFilter,
+                                      title: 'استعادة نسخة احتياطية — المسؤول',
+                                      details: 'تمت استعادة بيانات النظام من نسخة احتياطية JSON.',
+                                      actor: 'المسؤول',
+                                    );
+                                    await _saveStore();
+                                    if (rCtx.mounted) Navigator.pop(rCtx);
+                                    setLocal(() {});
+                                    _showSnack('تمت استعادة النسخة الاحتياطية بنجاح.');
+                                  } catch (_) {
+                                    _showSnack('صيغة JSON غير صحيحة.', isError: true);
+                                  }
+                                },
+                                child: const Text('استعادة'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.restore),
+                      label: const Text('استعادة من نسخة JSON'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MaintenancePartsAndWagesForm extends StatefulWidget {
+  final List<MaintenanceRequestRecord> requests;
+  final List<StaffAccount> staffAccounts;
+  final SessionInfo session;
+  final Future<void> Function(MaintenanceSparePart part) onSavePart;
+  final Future<void> Function(MaintenanceWageRecord wage) onSaveWage;
+
+  const _MaintenancePartsAndWagesForm({
+    required this.requests,
+    required this.staffAccounts,
+    required this.session,
+    required this.onSavePart,
+    required this.onSaveWage,
+  });
+
+  @override
+  State<_MaintenancePartsAndWagesForm> createState() =>
+      _MaintenancePartsAndWagesFormState();
+}
+
+class _MaintenancePartsAndWagesFormState
+    extends State<_MaintenancePartsAndWagesForm> {
+  String? _selectedReqId;
+  final _partNameCtrl = TextEditingController();
+  final _qtyCtrl = TextEditingController(text: '1');
+  final _unitCostCtrl = TextEditingController();
+  final _wageCtrl = TextEditingController();
+  final _extraCtrl = TextEditingController(text: '0');
+  final _wageNotesCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.requests.isNotEmpty) {
+      _selectedReqId = widget.requests.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    _partNameCtrl.dispose();
+    _qtyCtrl.dispose();
+    _unitCostCtrl.dispose();
+    _wageCtrl.dispose();
+    _extraCtrl.dispose();
+    _wageNotesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.requests.isEmpty) {
+      return const Text('أضف طلب صيانة أولاً لتسجيل قطع الغيار أو الأجور.');
+    }
+    final reqId = _selectedReqId ?? widget.requests.first.id;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          value: reqId,
+          decoration: const InputDecoration(
+            labelText: 'اختر طلب الصيانة',
+            border: OutlineInputBorder(),
+          ),
+          items: widget.requests
+              .map((r) => DropdownMenuItem(
+                    value: r.id,
+                    child: Text('${r.id} — عداد ${r.meterNumber} (${r.clientName})'),
+                  ))
+              .toList(),
+          onChanged: (v) => setState(() => _selectedReqId = v),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: TextField(
+                controller: _partNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اسم قطعة الغيار',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                controller: _qtyCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'الكمية',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                controller: _unitCostCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'السعر',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        OutlinedButton(
+          onPressed: () async {
+            final name = _partNameCtrl.text.trim();
+            final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
+            final cost = double.tryParse(_unitCostCtrl.text.trim()) ?? 0;
+            if (name.isEmpty || qty <= 0 || cost < 0) return;
+            await widget.onSavePart(
+              MaintenanceSparePart(
+                id: 'PRT-${DateTime.now().microsecondsSinceEpoch}',
+                requestId: reqId,
+                partName: name,
+                quantity: qty,
+                unitCost: cost,
+                recordedAt: formatFullTimestamp(DateTime.now()),
+              ),
+            );
+            _partNameCtrl.clear();
+            _unitCostCtrl.clear();
+          },
+          child: const Text('+ إضافة قطعة غيار'),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _wageCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'أجر الفني',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _extraCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'مصاريف إضافية',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _wageNotesCtrl,
+          decoration: const InputDecoration(
+            labelText: 'ملاحظات الأجر (اختياري)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        FilledButton(
+          onPressed: () async {
+            final w = double.tryParse(_wageCtrl.text.trim()) ?? 0;
+            final ex = double.tryParse(_extraCtrl.text.trim()) ?? 0;
+            if (w <= 0 && ex <= 0) return;
+            await widget.onSaveWage(
+              MaintenanceWageRecord(
+                id: 'WAG-${DateTime.now().microsecondsSinceEpoch}',
+                requestId: reqId,
+                technicianUsername: widget.session.username,
+                technicianName: widget.session.displayName,
+                wageAmount: w,
+                extraExpenses: ex,
+                notes: _wageNotesCtrl.text.trim(),
+                recordedAt: formatFullTimestamp(DateTime.now()),
+              ),
+            );
+            _wageCtrl.clear();
+            _wageNotesCtrl.clear();
+          },
+          child: const Text('+ تسجيل أجر الفني'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MaintenanceInvoiceCreator extends StatefulWidget {
+  final List<MaintenanceRequestRecord> requests;
+  final List<MaintenanceSparePart> spareParts;
+  final List<MaintenanceWageRecord> wages;
+  final Future<void> Function(MaintenanceInvoiceRecord inv) onCreateInvoice;
+
+  const _MaintenanceInvoiceCreator({
+    required this.requests,
+    required this.spareParts,
+    required this.wages,
+    required this.onCreateInvoice,
+  });
+
+  @override
+  State<_MaintenanceInvoiceCreator> createState() =>
+      _MaintenanceInvoiceCreatorState();
+}
+
+class _MaintenanceInvoiceCreatorState extends State<_MaintenanceInvoiceCreator> {
+  String? _selectedReqId;
+  final _extraCtrl = TextEditingController(text: '0');
+  final _summaryCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.requests.isNotEmpty) {
+      _selectedReqId = widget.requests.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    _extraCtrl.dispose();
+    _summaryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.requests.isEmpty) {
+      return const Text('لا توجد طلبات صيانة لإصدار فاتورة لها.');
+    }
+    final reqId = _selectedReqId ?? widget.requests.first.id;
+    final req = widget.requests.firstWhere(
+      (r) => r.id == reqId,
+      orElse: () => widget.requests.first,
+    );
+    double partsSum = 0;
+    for (final p in widget.spareParts.where((x) => x.requestId == reqId)) {
+      partsSum += p.totalCost;
+    }
+    double laborSum = 0;
+    for (final w in widget.wages.where((x) => x.requestId == reqId)) {
+      laborSum += w.totalCost;
+    }
+    final extra = double.tryParse(_extraCtrl.text.trim()) ?? 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          value: reqId,
+          decoration: const InputDecoration(
+            labelText: 'اختر طلب الصيانة للفاتورة',
+            border: OutlineInputBorder(),
+          ),
+          items: widget.requests
+              .map((r) => DropdownMenuItem(
+                    value: r.id,
+                    child: Text('${r.id} — عداد ${r.meterNumber}'),
+                  ))
+              .toList(),
+          onChanged: (v) => setState(() => _selectedReqId = v),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'قطع الغيار: ${partsSum.toStringAsFixed(2)} | الأجور: ${laborSum.toStringAsFixed(2)} | الإجمالي: ${(partsSum + laborSum + extra).toStringAsFixed(2)} ر.س',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _extraCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'رسوم إضافية على الفاتورة',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _summaryCtrl,
+          decoration: const InputDecoration(
+            labelText: 'ملخص الأعمال المنفذة',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: () async {
+            await widget.onCreateInvoice(
+              MaintenanceInvoiceRecord(
+                id: 'INV-MNT-${DateTime.now().microsecondsSinceEpoch}',
+                requestId: reqId,
+                meterNumber: req.meterNumber,
+                workSummary: _summaryCtrl.text.trim().isEmpty
+                    ? req.faultReason
+                    : _summaryCtrl.text.trim(),
+                partsCost: partsSum,
+                laborCost: laborSum,
+                extraCost: extra,
+                createdAt: formatFullTimestamp(DateTime.now()),
+              ),
+            );
+            _summaryCtrl.clear();
+          },
+          icon: const Icon(Icons.receipt_long),
+          label: const Text('إصدار وحفظ فاتورة الصيانة'),
+        ),
       ],
     );
   }
