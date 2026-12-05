@@ -210,40 +210,25 @@ class SupportAndAiConfig {
   }
 }
 
-enum StaffJobRole { collector, maintenance }
-
-String staffJobRoleLabel(StaffJobRole role) {
-  switch (role) {
-    case StaffJobRole.collector:
-      return 'محصّل';
-    case StaffJobRole.maintenance:
-      return 'موظف صيانة';
-  }
-}
-
 class StaffAccount {
   String name;
   String employeeNumber;
   String username;
   String password;
-  StaffJobRole jobRole;
   bool isActive;
   bool canManageMeters;
   bool canRecordPayments;
   bool canViewArchive;
-  bool canManageMaintenance;
 
   StaffAccount({
     required this.name,
     required this.employeeNumber,
     required this.username,
     required this.password,
-    this.jobRole = StaffJobRole.collector,
     this.isActive = true,
     this.canManageMeters = true,
     this.canRecordPayments = true,
     this.canViewArchive = true,
-    this.canManageMaintenance = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -251,38 +236,26 @@ class StaffAccount {
         'employeeNumber': employeeNumber,
         'username': username,
         'password': password,
-        'jobRole': jobRole.name,
         'isActive': isActive,
         'canManageMeters': canManageMeters,
         'canRecordPayments': canRecordPayments,
         'canViewArchive': canViewArchive,
-        'canManageMaintenance': canManageMaintenance,
       };
 
   factory StaffAccount.fromJson(Map<String, dynamic> json) {
-    final roleStr = (json['jobRole'] ?? 'collector').toString();
-    final role = roleStr == 'maintenance'
-        ? StaffJobRole.maintenance
-        : StaffJobRole.collector;
     return StaffAccount(
       name: (json['name'] ?? json['username'] ?? '').toString(),
       employeeNumber: (json['employeeNumber'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       password: (json['password'] ?? '').toString(),
-      jobRole: role,
       isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
-      canManageMeters: json['canManageMeters'] is bool
-          ? json['canManageMeters'] as bool
-          : (role == StaffJobRole.collector),
+      canManageMeters:
+          json['canManageMeters'] is bool ? json['canManageMeters'] as bool : true,
       canRecordPayments: json['canRecordPayments'] is bool
           ? json['canRecordPayments'] as bool
-          : (role == StaffJobRole.collector),
-      canViewArchive: json['canViewArchive'] is bool
-          ? json['canViewArchive'] as bool
-          : (role == StaffJobRole.collector),
-      canManageMaintenance: json['canManageMaintenance'] is bool
-          ? json['canManageMaintenance'] as bool
-          : (role == StaffJobRole.maintenance),
+          : true,
+      canViewArchive:
+          json['canViewArchive'] is bool ? json['canViewArchive'] as bool : true,
     );
   }
 }
@@ -353,197 +326,46 @@ class SecurityEventLog {
       );
 }
 
-class MaintenanceSparePart {
+class MaintenanceExpense {
   final String id;
-  final String requestId;
-  final String partName;
-  final int quantity;
-  final double unitCost;
-  final String recordedAt;
-
-  MaintenanceSparePart({
-    required this.id,
-    required this.requestId,
-    required this.partName,
-    required this.quantity,
-    required this.unitCost,
-    required this.recordedAt,
-  });
-
-  double get totalCost => quantity * unitCost;
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'requestId': requestId,
-        'partName': partName,
-        'quantity': quantity,
-        'unitCost': unitCost,
-        'recordedAt': recordedAt,
-      };
-
-  factory MaintenanceSparePart.fromJson(Map<String, dynamic> json) =>
-      MaintenanceSparePart(
-        id: (json['id'] ?? '').toString(),
-        requestId: (json['requestId'] ?? '').toString(),
-        partName: (json['partName'] ?? '').toString(),
-        quantity: (json['quantity'] ?? 1) as int,
-        unitCost: (json['unitCost'] ?? 0).toDouble(),
-        recordedAt: (json['recordedAt'] ?? '').toString(),
-      );
-}
-
-class MaintenanceWageRecord {
-  final String id;
-  final String requestId;
-  final String technicianUsername;
-  final String technicianName;
-  final double wageAmount;
-  final double extraExpenses;
-  final String notes;
-  final String recordedAt;
-
-  MaintenanceWageRecord({
-    required this.id,
-    required this.requestId,
-    required this.technicianUsername,
-    required this.technicianName,
-    required this.wageAmount,
-    this.extraExpenses = 0,
-    this.notes = '',
-    required this.recordedAt,
-  });
-
-  double get totalCost => wageAmount + extraExpenses;
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'requestId': requestId,
-        'technicianUsername': technicianUsername,
-        'technicianName': technicianName,
-        'wageAmount': wageAmount,
-        'extraExpenses': extraExpenses,
-        'notes': notes,
-        'recordedAt': recordedAt,
-      };
-
-  factory MaintenanceWageRecord.fromJson(Map<String, dynamic> json) =>
-      MaintenanceWageRecord(
-        id: (json['id'] ?? '').toString(),
-        requestId: (json['requestId'] ?? '').toString(),
-        technicianUsername: (json['technicianUsername'] ?? '').toString(),
-        technicianName: (json['technicianName'] ?? '').toString(),
-        wageAmount: (json['wageAmount'] ?? 0).toDouble(),
-        extraExpenses: (json['extraExpenses'] ?? 0).toDouble(),
-        notes: (json['notes'] ?? '').toString(),
-        recordedAt: (json['recordedAt'] ?? '').toString(),
-      );
-}
-
-class MaintenanceInvoiceRecord {
-  final String id;
-  final String requestId;
-  final String meterNumber;
-  final String workSummary;
-  final double partsCost;
-  final double laborCost;
-  final double extraCost;
+  String itemName; // ما الذي تمت صيانته
+  String notes;
+  String performedBy; // من نفّذ الصيانة (اختياري)
+  double amount;
+  String monthKey; // الشهر المحاسبي (مثل: ديسمبر 2026)
   final String createdAt;
 
-  MaintenanceInvoiceRecord({
+  MaintenanceExpense({
     required this.id,
-    required this.requestId,
-    required this.meterNumber,
-    required this.workSummary,
-    required this.partsCost,
-    required this.laborCost,
-    required this.extraCost,
+    required this.itemName,
+    required this.amount,
+    required this.monthKey,
     required this.createdAt,
-  });
-
-  double get grandTotal => partsCost + laborCost + extraCost;
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'requestId': requestId,
-        'meterNumber': meterNumber,
-        'workSummary': workSummary,
-        'partsCost': partsCost,
-        'laborCost': laborCost,
-        'extraCost': extraCost,
-        'createdAt': createdAt,
-      };
-
-  factory MaintenanceInvoiceRecord.fromJson(Map<String, dynamic> json) =>
-      MaintenanceInvoiceRecord(
-        id: (json['id'] ?? '').toString(),
-        requestId: (json['requestId'] ?? '').toString(),
-        meterNumber: (json['meterNumber'] ?? '').toString(),
-        workSummary: (json['workSummary'] ?? '').toString(),
-        partsCost: (json['partsCost'] ?? 0).toDouble(),
-        laborCost: (json['laborCost'] ?? 0).toDouble(),
-        extraCost: (json['extraCost'] ?? 0).toDouble(),
-        createdAt: (json['createdAt'] ?? '').toString(),
-      );
-}
-
-class MaintenanceRequestRecord {
-  final String id;
-  String meterNumber;
-  String clientName;
-  String zoneName;
-  String squareName;
-  String faultReason;
-  String problemDescription;
-  String status; // 'جديد', 'جاري التنفيذ', 'مكتمل'
-  String assignedTechUsername;
-  String assignedTechName;
-  String createdAt;
-  String completedAt;
-
-  MaintenanceRequestRecord({
-    required this.id,
-    required this.meterNumber,
-    this.clientName = '',
-    this.zoneName = '',
-    this.squareName = '',
-    required this.faultReason,
-    required this.problemDescription,
-    this.status = 'جديد',
-    this.assignedTechUsername = '',
-    this.assignedTechName = '',
-    required this.createdAt,
-    this.completedAt = '',
+    this.notes = '',
+    this.performedBy = '',
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'meterNumber': meterNumber,
-        'clientName': clientName,
-        'zoneName': zoneName,
-        'squareName': squareName,
-        'faultReason': faultReason,
-        'problemDescription': problemDescription,
-        'status': status,
-        'assignedTechUsername': assignedTechUsername,
-        'assignedTechName': assignedTechName,
+        'itemName': itemName,
+        'notes': notes,
+        'performedBy': performedBy,
+        'amount': amount,
+        'monthKey': monthKey,
         'createdAt': createdAt,
-        'completedAt': completedAt,
       };
 
-  factory MaintenanceRequestRecord.fromJson(Map<String, dynamic> json) =>
-      MaintenanceRequestRecord(
+  factory MaintenanceExpense.fromJson(Map<String, dynamic> json) =>
+      MaintenanceExpense(
         id: (json['id'] ?? '').toString(),
-        meterNumber: (json['meterNumber'] ?? '').toString(),
-        clientName: (json['clientName'] ?? '').toString(),
-        zoneName: (json['zoneName'] ?? '').toString(),
-        squareName: (json['squareName'] ?? '').toString(),
-        faultReason: (json['faultReason'] ?? '').toString(),
-        problemDescription: (json['problemDescription'] ?? '').toString(),
-        status: (json['status'] ?? 'جديد').toString(),
-        assignedTechUsername: (json['assignedTechUsername'] ?? '').toString(),
-        assignedTechName: (json['assignedTechName'] ?? '').toString(),
+        itemName: (json['itemName'] ?? '').toString(),
+        notes: (json['notes'] ?? '').toString(),
+        performedBy: (json['performedBy'] ?? '').toString(),
+        amount: (json['amount'] is num)
+            ? (json['amount'] as num).toDouble()
+            : (double.tryParse((json['amount'] ?? '0').toString()) ?? 0),
+        monthKey: (json['monthKey'] ?? '').toString(),
         createdAt: (json['createdAt'] ?? '').toString(),
-        completedAt: (json['completedAt'] ?? '').toString(),
       );
 }
 
@@ -853,10 +675,7 @@ class DawadiyaStore {
   List<DepositReceiptSubmission> depositSubmissions = [];
   List<AdminLoginSession> adminSessions = [];
   List<SecurityEventLog> securityEvents = [];
-  List<MaintenanceRequestRecord> maintenanceRequests = [];
-  List<MaintenanceInvoiceRecord> maintenanceInvoices = [];
-  List<MaintenanceSparePart> maintenanceSpareParts = [];
-  List<MaintenanceWageRecord> maintenanceWages = [];
+  List<MaintenanceExpense> maintenanceExpenses = [];
   SupportAndAiConfig supportConfig = const SupportAndAiConfig();
   SecurityLockState securityLock = SecurityLockState();
 
@@ -883,13 +702,8 @@ class DawadiyaStore {
         'depositSubmissions': depositSubmissions.map((e) => e.toJson()).toList(),
         'adminSessions': adminSessions.map((e) => e.toJson()).toList(),
         'securityEvents': securityEvents.map((e) => e.toJson()).toList(),
-        'maintenanceRequests':
-            maintenanceRequests.map((e) => e.toJson()).toList(),
-        'maintenanceInvoices':
-            maintenanceInvoices.map((e) => e.toJson()).toList(),
-        'maintenanceSpareParts':
-            maintenanceSpareParts.map((e) => e.toJson()).toList(),
-        'maintenanceWages': maintenanceWages.map((e) => e.toJson()).toList(),
+        'maintenanceExpenses':
+            maintenanceExpenses.map((e) => e.toJson()).toList(),
         'supportConfig': supportConfig.toJson(),
         'securityLock': securityLock.toJson(),
       };
@@ -920,6 +734,9 @@ class DawadiyaStore {
     s.customPaymentAccount = (json['customPaymentAccount'] ?? '').toString();
     if (json['staffAccounts'] is List) {
       s.staffAccounts = (json['staffAccounts'] as List)
+          .where((e) =>
+              e is Map &&
+              (e['jobRole'] ?? 'collector').toString() != 'maintenance')
           .map((e) => StaffAccount.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     }
@@ -949,28 +766,9 @@ class DawadiyaStore {
           .map((e) => SecurityEventLog.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     }
-    if (json['maintenanceRequests'] is List) {
-      s.maintenanceRequests = (json['maintenanceRequests'] as List)
-          .map((e) =>
-              MaintenanceRequestRecord.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    }
-    if (json['maintenanceInvoices'] is List) {
-      s.maintenanceInvoices = (json['maintenanceInvoices'] as List)
-          .map((e) =>
-              MaintenanceInvoiceRecord.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    }
-    if (json['maintenanceSpareParts'] is List) {
-      s.maintenanceSpareParts = (json['maintenanceSpareParts'] as List)
-          .map((e) =>
-              MaintenanceSparePart.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    }
-    if (json['maintenanceWages'] is List) {
-      s.maintenanceWages = (json['maintenanceWages'] as List)
-          .map((e) =>
-              MaintenanceWageRecord.fromJson(Map<String, dynamic>.from(e)))
+    if (json['maintenanceExpenses'] is List) {
+      s.maintenanceExpenses = (json['maintenanceExpenses'] as List)
+          .map((e) => MaintenanceExpense.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     }
     if (json['supportConfig'] is Map) {
@@ -1762,10 +1560,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   String _auditSectionFilter = 'الكل';
 
   // Admin Profile Control Center active view:
-  // 'dashboard' (Operational), 'profile', 'security', 'staff', 'maintenance', 'settings', 'permissions', 'backup', 'notifications'
+  // 'dashboard' (Operational), 'profile', 'security', 'staff', 'settings', 'permissions', 'backup', 'notifications'
   String _adminActiveModule = 'dashboard';
-  int _maintenanceSubTab = 0;
-  String _maintenanceSearchQuery = '';
   void initState() {
     super.initState();
     _loadStore();
@@ -2119,7 +1915,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Icon(Icons.badge_outlined, color: Color(0xFF0E6BA8)),
                     SizedBox(width: 8),
                     Text(
-                      'دخول الموظف (محصّل / فني صيانة)',
+                      'دخول الموظف (محصّل)',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -2251,9 +2047,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           _addLog(
                             category: 'staff_ops',
                             monthKey: _selectedMonthFilter,
-                            title: 'تسجيل دخول موظف (${staffJobRoleLabel(matchedStaff.jobRole)})',
+                            title: 'تسجيل دخول موظف (محصّل)',
                             details:
-                                'دخول الموظف: ${matchedStaff.name} (${matchedStaff.username}) بوظيفة ${staffJobRoleLabel(matchedStaff.jobRole)}.',
+                                'دخول الموظف: ${matchedStaff.name} (${matchedStaff.username}) بوظيفة محصّل.',
                             actor: 'موظف: ${matchedStaff.name}',
                           );
                           await _saveStore(persistOnly: true);
@@ -2272,7 +2068,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             _navIndex = 0;
                           });
                           _showSnack(
-                            'مرحبا ${_session!.displayName} (${staffJobRoleLabel(matchedStaff.jobRole)}) ${utcGreeting()}',
+                            'مرحبا ${_session!.displayName} (محصّل) ${utcGreeting()}',
                           );
                         },
                   icon: const Icon(Icons.login),
@@ -3481,7 +3277,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            'الموظف: ${session.displayName} • الوظيفة: ${staffJobRoleLabel(session.staffAccount!.jobRole)}',
+                            'الموظف: ${session.displayName} • الوظيفة: محصّل',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
@@ -5143,6 +4939,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       }
     }
 
+    double monthExpenses = 0;
+    double allExpenses = 0;
+    for (final e in _store.maintenanceExpenses) {
+      allExpenses += e.amount;
+      if (e.monthKey == _revenueSpecificMonth) monthExpenses += e.amount;
+    }
+    final double scopeExpenses = _revenueAllMonths ? allExpenses : monthExpenses;
+    final double monthNet = monthIncome - monthExpenses;
+
     double projectTotalBilled = 0;
     double projectTotalArrears = 0;
     if (_revenueAllMonths) {
@@ -5170,6 +4975,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       'مجموع المتبقي لهذا الشهر',
       'مجموع المشروع بالكامل',
       'مجموع المتأخرات بالكامل',
+      'مصروفات الصيانة',
+      'صافي الدخل بعد المصروفات',
     ];
 
     return ListView(
@@ -5219,9 +5026,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         label: const Text('مركز تحكم المسؤول والأمان'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _openMaintenanceSystemDialog(session),
+                        onPressed: _openMaintenanceExpensesDialog,
                         icon: const Icon(Icons.build_circle_outlined, size: 18),
-                        label: const Text('نظام الصيانة والقطع والفواتير'),
+                        label: const Text('مصروفات الصيانة'),
                       ),
                     ],
                   ),
@@ -5377,6 +5184,35 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'مصروفات الصيانة'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'مصروفات الصيانة ($_revenueSpecificMonth): ${monthExpenses.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'صافي الدخل بعد المصروفات'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'صافي الدخل بعد خصم المصروفات ($_revenueSpecificMonth): ${monthNet.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: monthNet >= 0
+                            ? const Color(0xFF1B5E20)
+                            : const Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 10),
                 SegmentedButton<bool>(
                   segments: const [
@@ -5420,6 +5256,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
                       'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'مصروفات الصيانة'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'إجمالي مصروفات الصيانة (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${scopeExpenses.toStringAsFixed(2)} ر.س',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(
@@ -6110,7 +5961,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${staff.name} (${staff.username}) • ${staffJobRoleLabel(staff.jobRole)}',
+                  '${staff.name} (${staff.username}) • محصّل',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
@@ -6118,12 +5969,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ),
                 ),
               ),
-              if (staff.canManageMaintenance || staff.jobRole == StaffJobRole.maintenance)
-                TextButton.icon(
-                  onPressed: () => _openMaintenanceSystemDialog(session),
-                  icon: const Icon(Icons.build, size: 18),
-                  label: const Text('الصيانة'),
-                ),
               TextButton.icon(
                 onPressed: _logout,
                 icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
@@ -6140,40 +5985,135 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Future<void> _openMaintenanceSystemDialog(SessionInfo session) async {
-    int subTab = _maintenanceSubTab;
-    String searchQ = _maintenanceSearchQuery;
-    final meterCtrl = TextEditingController();
-    final clientCtrl = TextEditingController();
-    final zoneCtrl = TextEditingController();
-    final squareCtrl = TextEditingController();
-    final faultCtrl = TextEditingController(text: 'عطل عداد / تسرب');
-    final descCtrl = TextEditingController();
+  Future<void> _openMaintenanceExpensesDialog() async {
+    // قسم خاص بالمسؤول فقط
+    if (_session?.role != UserRoleType.admin) return;
+
+    final titleCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    final performerCtrl = TextEditingController();
+    final nowIdx = DateTime.now().month - 1;
+    String formMonth = (DateTime.now().year == 2026 && nowIdx < kMonths2026.length)
+        ? kMonths2026[nowIdx]
+        : kMonths2026.last;
+    String filterMonth = 'جميع الشهور';
+    String? editingId;
 
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
-          final filteredReqs = _store.maintenanceRequests.where((r) {
-            final q = searchQ.trim().toLowerCase();
-            if (q.isEmpty) return true;
-            return r.meterNumber.toLowerCase().contains(q) ||
-                r.clientName.toLowerCase().contains(q) ||
-                r.faultReason.toLowerCase().contains(q) ||
-                r.status.toLowerCase().contains(q);
-          }).toList();
+          final filtered = _store.maintenanceExpenses
+              .where((e) => filterMonth == 'جميع الشهور' || e.monthKey == filterMonth)
+              .toList();
+          double filteredTotal = 0;
+          for (final e in filtered) {
+            filteredTotal += e.amount;
+          }
+          double allTotal = 0;
+          for (final e in _store.maintenanceExpenses) {
+            allTotal += e.amount;
+          }
 
-          double totalPartsCost = 0;
-          for (final p in _store.maintenanceSpareParts) {
-            totalPartsCost += p.totalCost;
+          void resetForm() {
+            titleCtrl.clear();
+            amountCtrl.clear();
+            notesCtrl.clear();
+            performerCtrl.clear();
+            editingId = null;
           }
-          double totalWagesCost = 0;
-          for (final w in _store.maintenanceWages) {
-            totalWagesCost += w.totalCost;
+
+          Future<void> saveExpense() async {
+            final title = titleCtrl.text.trim();
+            final amount =
+                double.tryParse(amountCtrl.text.trim().replaceAll(',', '.'));
+            if (title.isEmpty) {
+              _showSnack('اكتب ما الذي تمت صيانته.', isError: true);
+              return;
+            }
+            if (amount == null || amount <= 0) {
+              _showSnack('أدخل مبلغاً صحيحاً أكبر من صفر.', isError: true);
+              return;
+            }
+            if (editingId == null) {
+              final exp = MaintenanceExpense(
+                id: 'EXP-${DateTime.now().microsecondsSinceEpoch}',
+                itemName: title,
+                notes: notesCtrl.text.trim(),
+                performedBy: performerCtrl.text.trim(),
+                amount: amount,
+                monthKey: formMonth,
+                createdAt: formatFullTimestamp(DateTime.now()),
+              );
+              _store.maintenanceExpenses.insert(0, exp);
+              _addLog(
+                category: 'general',
+                monthKey: formMonth,
+                title: 'إضافة مصروف صيانة (${exp.id})',
+                details:
+                    'تمت إضافة صيانة "${exp.itemName}" بمبلغ ${exp.amount.toStringAsFixed(2)} ر.س لشهر ${exp.monthKey}.',
+                actor: 'المسؤول',
+              );
+              _showSnack('تمت إضافة مصروف الصيانة.');
+            } else {
+              final idx =
+                  _store.maintenanceExpenses.indexWhere((e) => e.id == editingId);
+              if (idx >= 0) {
+                final e = _store.maintenanceExpenses[idx];
+                e.itemName = title;
+                e.notes = notesCtrl.text.trim();
+                e.performedBy = performerCtrl.text.trim();
+                e.amount = amount;
+                e.monthKey = formMonth;
+                _addLog(
+                  category: 'general',
+                  monthKey: formMonth,
+                  title: 'تعديل مصروف صيانة (${e.id})',
+                  details:
+                      'تم تعديل صيانة "${e.itemName}" إلى مبلغ ${e.amount.toStringAsFixed(2)} ر.س لشهر ${e.monthKey}.',
+                  actor: 'المسؤول',
+                );
+                _showSnack('تم حفظ التعديل.');
+              }
+            }
+            resetForm();
+            await _saveStore();
+            setLocal(() {});
           }
-          double totalInvoicesCost = 0;
-          for (final inv in _store.maintenanceInvoices) {
-            totalInvoicesCost += inv.grandTotal;
+
+          Future<void> deleteExpense(MaintenanceExpense e) async {
+            final ok = await showDialog<bool>(
+              context: ctx,
+              builder: (c2) => AlertDialog(
+                title: const Text('حذف مصروف الصيانة'),
+                content: Text(
+                    'هل تريد حذف "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س؟'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(c2, false),
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(c2, true),
+                    child: const Text('حذف'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true) return;
+            _store.maintenanceExpenses.removeWhere((x) => x.id == e.id);
+            if (editingId == e.id) resetForm();
+            _addLog(
+              category: 'general',
+              monthKey: e.monthKey,
+              title: 'حذف مصروف صيانة (${e.id})',
+              details:
+                  'تم حذف صيانة "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س.',
+              actor: 'المسؤول',
+            );
+            await _saveStore();
+            setLocal(() {});
           }
 
           return AlertDialog(
@@ -6183,303 +6123,213 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'نظام الصيانة وقطع الغيار والأجور والفواتير',
-                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                    'مصروفات الصيانة',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
             ),
             content: SizedBox(
-              width: 760,
+              width: double.maxFinite,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment<int>(value: 0, label: Text('الطلبات')),
-                        ButtonSegment<int>(value: 1, label: Text('قطع وأجور')),
-                        ButtonSegment<int>(value: 2, label: Text('الفواتير')),
-                      ],
-                      selected: {subTab},
-                      onSelectionChanged: (s) {
-                        setLocal(() {
-                          subTab = s.first;
-                          _maintenanceSubTab = subTab;
-                        });
-                      },
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF2F8),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'إجمالي المصروفات (${filterMonth == 'جميع الشهور' ? 'جميع الشهور' : filterMonth}): ${filteredTotal.toStringAsFixed(2)} ر.س',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFB3261E),
+                            ),
+                          ),
+                          if (filterMonth != 'جميع الشهور')
+                            Text(
+                              'إجمالي مصروفات المشروع بالكامل: ${allTotal.toStringAsFixed(2)} ر.س',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
-                    if (subTab == 0) ...[
-                      TextField(
-                        decoration: const InputDecoration(
-                          labelText: 'بحث برقم العداد أو اسم العميل أو الحالة',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (v) {
-                          setLocal(() {
-                            searchQ = v;
-                            _maintenanceSearchQuery = v;
-                          });
-                        },
+                    Text(
+                      editingId == null ? 'إضافة صيانة جديدة:' : 'تعديل الصيانة:',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ما الذي تمت صيانته؟ (مثال: مضخة، عداد، خط مياه)',
+                        border: OutlineInputBorder(),
                       ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'إضافة طلب صيانة جديد:',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'المبلغ (ر.س)',
+                        border: OutlineInputBorder(),
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: meterCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'رقم العداد',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: formMonth,
+                      decoration: const InputDecoration(
+                        labelText: 'الشهر المحاسبي',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: kMonths2026
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => formMonth = v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: performerCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم من نفّذ الصيانة (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظات / تفاصيل (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: saveExpense,
+                            icon: Icon(editingId == null ? Icons.add : Icons.save),
+                            label: Text(
+                                editingId == null ? 'إضافة المصروف' : 'حفظ التعديل'),
                           ),
+                        ),
+                        if (editingId != null) ...[
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: clientCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'اسم العميل',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
+                          OutlinedButton(
+                            onPressed: () => setLocal(resetForm),
+                            child: const Text('إلغاء'),
                           ),
                         ],
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: filterMonth,
+                      decoration: const InputDecoration(
+                        labelText: 'عرض مصروفات شهر',
+                        border: OutlineInputBorder(),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: zoneCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'المنطقة',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: squareCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'المربع',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: faultCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'سبب العطل',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: descCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'وصف المشكلة',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton.icon(
-                        onPressed: () async {
-                          final mNum = meterCtrl.text.trim();
-                          final desc = descCtrl.text.trim();
-                          if (mNum.isEmpty || desc.isEmpty) {
-                            _showSnack('يرجى إدخال رقم العداد ووصف المشكلة.', isError: true);
-                            return;
-                          }
-                          MeterRecord? matched;
-                          for (final m in _store.meters) {
-                            if (m.meterNumber.trim() == mNum) {
-                              matched = m;
-                              break;
-                            }
-                          }
-                          final req = MaintenanceRequestRecord(
-                            id: 'MNT-${DateTime.now().microsecondsSinceEpoch}',
-                            meterNumber: mNum,
-                            clientName: clientCtrl.text.trim().isNotEmpty
-                                ? clientCtrl.text.trim()
-                                : (matched?.clientName ?? 'غير محدد'),
-                            zoneName: zoneCtrl.text.trim().isNotEmpty
-                                ? zoneCtrl.text.trim()
-                                : (matched?.zoneName ?? ''),
-                            squareName: squareCtrl.text.trim().isNotEmpty
-                                ? squareCtrl.text.trim()
-                                : (matched?.squareName ?? ''),
-                            faultReason: faultCtrl.text.trim().isEmpty
-                                ? 'صيانة عامة'
-                                : faultCtrl.text.trim(),
-                            problemDescription: desc,
-                            status: 'جديد',
-                            assignedTechUsername:
-                                session.role == UserRoleType.staff ? session.username : '',
-                            assignedTechName:
-                                session.role == UserRoleType.staff ? session.displayName : '',
-                            createdAt: formatFullTimestamp(DateTime.now()),
-                          );
-                          _store.maintenanceRequests.insert(0, req);
-                          _addLog(
-                            category: 'general',
-                            monthKey: _selectedMonthFilter,
-                            title: 'إنشاء طلب صيانة (${req.id}) — ${_actorLabel(session)}',
-                            details:
-                                'تم فتح طلب صيانة للعداد ${req.meterNumber} (${req.clientName}) — السبب: ${req.faultReason}.',
-                            actor: _actorLabel(session),
-                          );
-                          meterCtrl.clear();
-                          clientCtrl.clear();
-                          zoneCtrl.clear();
-                          squareCtrl.clear();
-                          descCtrl.clear();
-                          await _saveStore();
-                          setLocal(() {});
-                          _showSnack('تم تسجيل طلب الصيانة بنجاح.');
-                        },
-                        icon: const Icon(Icons.add_task),
-                        label: const Text('تسجيل طلب الصيانة'),
-                      ),
-                      const Divider(height: 20),
-                      Text(
-                        'طلبات الصيانة المسجلة (${filteredReqs.length}):',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      if (filteredReqs.isEmpty)
-                        const Text('لا توجد طلبات صيانة مطابقة حالياً.')
-                      else
-                        ...filteredReqs.map((r) => Card(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              child: Padding(
-                                padding: const EdgeInsets.all(10),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                      items: ['جميع الشهور', ...kMonths2026]
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => filterMonth = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    if (filtered.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('لا توجد مصروفات صيانة مسجلة.'),
+                      )
+                    else
+                      ...filtered.map(
+                        (e) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    Text(
-                                      '${r.id} • عداد: ${r.meterNumber} (${r.clientName})',
-                                      style: const TextStyle(fontWeight: FontWeight.bold),
+                                    Expanded(
+                                      child: Text(
+                                        e.itemName,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold),
+                                      ),
                                     ),
-                                    Text('السبب: ${r.faultReason} | الحالة: ${r.status}'),
-                                    Text('الوصف: ${r.problemDescription}'),
-                                    if (r.assignedTechName.isNotEmpty)
-                                      Text('الفني المكلّف: ${r.assignedTechName}'),
-                                    const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 6,
-                                      children: [
-                                        for (final stLabel in ['جديد', 'جاري التنفيذ', 'مكتمل'])
-                                          ChoiceChip(
-                                            label: Text(stLabel, style: const TextStyle(fontSize: 11.5)),
-                                            selected: r.status == stLabel,
-                                            onSelected: (_) async {
-                                              r.status = stLabel;
-                                              if (stLabel == 'مكتمل') {
-                                                r.completedAt = formatFullTimestamp(DateTime.now());
-                                              }
-                                              await _saveStore();
-                                              setLocal(() {});
-                                            },
-                                          ),
-                                      ],
+                                    Text(
+                                      '${e.amount.toStringAsFixed(2)} ر.س',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFFB3261E),
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            )),
-                    ] else if (subTab == 1) ...[
-                      Text(
-                        'إجمالي قطع الغيار: ${totalPartsCost.toStringAsFixed(2)} ر.س | إجمالي الأجور: ${totalWagesCost.toStringAsFixed(2)} ر.س',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 10),
-                      _MaintenancePartsAndWagesForm(
-                        requests: _store.maintenanceRequests,
-                        staffAccounts: _store.staffAccounts,
-                        session: session,
-                        onSavePart: (part) async {
-                          _store.maintenanceSpareParts.insert(0, part);
-                          await _saveStore();
-                          setLocal(() {});
-                        },
-                        onSaveWage: (wage) async {
-                          _store.maintenanceWages.insert(0, wage);
-                          await _saveStore();
-                          setLocal(() {});
-                        },
-                      ),
-                      const Divider(height: 18),
-                      const Text('سجل قطع الغيار:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ..._store.maintenanceSpareParts.map(
-                        (p) => Text(
-                          '• [${p.requestId}] ${p.partName} × ${p.quantity} = ${p.totalCost.toStringAsFixed(2)} ر.س (${p.recordedAt})',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      const Text('سجل أجور الفنيين:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ..._store.maintenanceWages.map(
-                        (w) => Text(
-                          '• [${w.requestId}] ${w.technicianName}: أجر ${w.wageAmount.toStringAsFixed(2)} + إضافي ${w.extraExpenses.toStringAsFixed(2)} = ${w.totalCost.toStringAsFixed(2)} ر.س',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ] else ...[
-                      Text(
-                        'إجمالي فواتير الصيانة الصادرة: ${totalInvoicesCost.toStringAsFixed(2)} ر.س',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 10),
-                      _MaintenanceInvoiceCreator(
-                        requests: _store.maintenanceRequests,
-                        spareParts: _store.maintenanceSpareParts,
-                        wages: _store.maintenanceWages,
-                        onCreateInvoice: (inv) async {
-                          _store.maintenanceInvoices.insert(0, inv);
-                          _addLog(
-                            category: 'general',
-                            monthKey: _selectedMonthFilter,
-                            title: 'إصدار فاتورة صيانة (${inv.id})',
-                            details:
-                                'فاتورة صيانة للطلب ${inv.requestId} (عداد ${inv.meterNumber}) بإجمالي ${inv.grandTotal.toStringAsFixed(2)} ر.س.',
-                            actor: _actorLabel(session),
-                          );
-                          await _saveStore();
-                          setLocal(() {});
-                          _showSnack('تم إصدار وحفظ فاتورة الصيانة.');
-                        },
-                      ),
-                      const Divider(height: 18),
-                      ..._store.maintenanceInvoices.map(
-                        (inv) => Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Text('${inv.id} • عداد ${inv.meterNumber}'),
-                            subtitle: Text(
-                              'قطع: ${inv.partsCost.toStringAsFixed(2)} | أجور: ${inv.laborCost.toStringAsFixed(2)} | إضافات: ${inv.extraCost.toStringAsFixed(2)}\n${inv.workSummary}',
-                            ),
-                            trailing: Text(
-                              '${inv.grandTotal.toStringAsFixed(2)} ر.س',
-                              style: const TextStyle(fontWeight: FontWeight.bold),
+                                Text('الشهر: ${e.monthKey}',
+                                    style: const TextStyle(fontSize: 12.5)),
+                                if (e.performedBy.isNotEmpty)
+                                  Text('المنفّذ: ${e.performedBy}',
+                                      style: const TextStyle(fontSize: 12.5)),
+                                if (e.notes.isNotEmpty)
+                                  Text(e.notes,
+                                      style: const TextStyle(
+                                          fontSize: 12.5, color: Colors.black87)),
+                                Text(e.createdAt,
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Colors.black54)),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'تعديل',
+                                      icon: const Icon(Icons.edit, size: 20),
+                                      onPressed: () {
+                                        setLocal(() {
+                                          editingId = e.id;
+                                          titleCtrl.text = e.itemName;
+                                          amountCtrl.text = e.amount.toString();
+                                          notesCtrl.text = e.notes;
+                                          performerCtrl.text = e.performedBy;
+                                          formMonth = kMonths2026.contains(e.monthKey)
+                                              ? e.monthKey
+                                              : formMonth;
+                                        });
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: 'حذف',
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 20,
+                                        color: Color(0xFFB3261E),
+                                      ),
+                                      onPressed: () => deleteExpense(e),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -6515,11 +6365,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final staffEmpNoCtrl = TextEditingController();
     final staffUserCtrl = TextEditingController();
     final staffPassCtrl = TextEditingController();
-    StaffJobRole staffRole = StaffJobRole.collector;
     bool canManageMeters = true;
     bool canRecordPayments = true;
     bool canViewArchive = true;
-    bool canManageMaintenance = false;
 
     await showDialog(
       context: context,
@@ -6753,30 +6601,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<StaffJobRole>(
-                            value: staffRole,
-                            decoration: const InputDecoration(
-                              labelText: 'الوظيفة',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: StaffJobRole.values
-                                .map((r) => DropdownMenuItem(
-                                      value: r,
-                                      child: Text(staffJobRoleLabel(r)),
-                                    ))
-                                .toList(),
-                            onChanged: (r) {
-                              if (r != null) {
-                                setLocal(() {
-                                  staffRole = r;
-                                  canManageMaintenance = r == StaffJobRole.maintenance;
-                                });
-                              }
-                            },
-                          ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -6821,12 +6645,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       dense: true,
                       title: const Text('صلاحية عرض الأرشيف'),
                     ),
-                    CheckboxListTile(
-                      value: canManageMaintenance,
-                      onChanged: (v) => setLocal(() => canManageMaintenance = v ?? false),
-                      dense: true,
-                      title: const Text('صلاحية إدارة الصيانة'),
-                    ),
                     FilledButton.icon(
                       onPressed: () async {
                         final nm = staffNameCtrl.text.trim();
@@ -6843,19 +6661,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             employeeNumber: empNo,
                             username: u,
                             password: PasswordSecurityUtil.hashPassword(p),
-                            jobRole: staffRole,
                             isActive: true,
                             canManageMeters: canManageMeters,
                             canRecordPayments: canRecordPayments,
                             canViewArchive: canViewArchive,
-                            canManageMaintenance: canManageMaintenance,
                           ),
                         );
                         _addLog(
                           category: 'general',
                           monthKey: _selectedMonthFilter,
-                          title: 'إضافة موظف بصلاحيات (${staffJobRoleLabel(staffRole)})',
-                          details: 'تمت إضافة الموظف $nm ($u) بوظيفة ${staffJobRoleLabel(staffRole)}.',
+                          title: 'إضافة موظف بصلاحيات (محصّل)',
+                          details: 'تمت إضافة الموظف $nm ($u) بوظيفة محصّل.',
                           actor: 'المسؤول',
                         );
                         staffNameCtrl.clear();
@@ -6878,8 +6694,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           await _saveStore();
                           setLocal(() {});
                         },
-                        title: Text('${st.name} • ${staffJobRoleLabel(st.jobRole)}'),
-                        subtitle: Text('المستخدم: ${st.username} • صيانة: ${st.canManageMaintenance ? 'نعم' : 'لا'}'),
+                        title: Text('${st.name} • محصّل'),
+                        subtitle: Text('المستخدم: ${st.username}'),
                       ),
                     ),
                   ] else ...[
@@ -6978,320 +6794,3 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 }
 
-class _MaintenancePartsAndWagesForm extends StatefulWidget {
-  final List<MaintenanceRequestRecord> requests;
-  final List<StaffAccount> staffAccounts;
-  final SessionInfo session;
-  final Future<void> Function(MaintenanceSparePart part) onSavePart;
-  final Future<void> Function(MaintenanceWageRecord wage) onSaveWage;
-
-  const _MaintenancePartsAndWagesForm({
-    required this.requests,
-    required this.staffAccounts,
-    required this.session,
-    required this.onSavePart,
-    required this.onSaveWage,
-  });
-
-  @override
-  State<_MaintenancePartsAndWagesForm> createState() =>
-      _MaintenancePartsAndWagesFormState();
-}
-
-class _MaintenancePartsAndWagesFormState
-    extends State<_MaintenancePartsAndWagesForm> {
-  String? _selectedReqId;
-  final _partNameCtrl = TextEditingController();
-  final _qtyCtrl = TextEditingController(text: '1');
-  final _unitCostCtrl = TextEditingController();
-  final _wageCtrl = TextEditingController();
-  final _extraCtrl = TextEditingController(text: '0');
-  final _wageNotesCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.requests.isNotEmpty) {
-      _selectedReqId = widget.requests.first.id;
-    }
-  }
-
-  @override
-  void dispose() {
-    _partNameCtrl.dispose();
-    _qtyCtrl.dispose();
-    _unitCostCtrl.dispose();
-    _wageCtrl.dispose();
-    _extraCtrl.dispose();
-    _wageNotesCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.requests.isEmpty) {
-      return const Text('أضف طلب صيانة أولاً لتسجيل قطع الغيار أو الأجور.');
-    }
-    final reqId = _selectedReqId ?? widget.requests.first.id;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownButtonFormField<String>(
-          value: reqId,
-          decoration: const InputDecoration(
-            labelText: 'اختر طلب الصيانة',
-            border: OutlineInputBorder(),
-          ),
-          items: widget.requests
-              .map((r) => DropdownMenuItem(
-                    value: r.id,
-                    child: Text('${r.id} — عداد ${r.meterNumber} (${r.clientName})'),
-                  ))
-              .toList(),
-          onChanged: (v) => setState(() => _selectedReqId = v),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: TextField(
-                controller: _partNameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'اسم قطعة الغيار',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: TextField(
-                controller: _qtyCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'الكمية',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: TextField(
-                controller: _unitCostCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'السعر',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        OutlinedButton(
-          onPressed: () async {
-            final name = _partNameCtrl.text.trim();
-            final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
-            final cost = double.tryParse(_unitCostCtrl.text.trim()) ?? 0;
-            if (name.isEmpty || qty <= 0 || cost < 0) return;
-            await widget.onSavePart(
-              MaintenanceSparePart(
-                id: 'PRT-${DateTime.now().microsecondsSinceEpoch}',
-                requestId: reqId,
-                partName: name,
-                quantity: qty,
-                unitCost: cost,
-                recordedAt: formatFullTimestamp(DateTime.now()),
-              ),
-            );
-            _partNameCtrl.clear();
-            _unitCostCtrl.clear();
-          },
-          child: const Text('+ إضافة قطعة غيار'),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _wageCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'أجر الفني',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _extraCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'مصاريف إضافية',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _wageNotesCtrl,
-          decoration: const InputDecoration(
-            labelText: 'ملاحظات الأجر (اختياري)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 6),
-        FilledButton(
-          onPressed: () async {
-            final w = double.tryParse(_wageCtrl.text.trim()) ?? 0;
-            final ex = double.tryParse(_extraCtrl.text.trim()) ?? 0;
-            if (w <= 0 && ex <= 0) return;
-            await widget.onSaveWage(
-              MaintenanceWageRecord(
-                id: 'WAG-${DateTime.now().microsecondsSinceEpoch}',
-                requestId: reqId,
-                technicianUsername: widget.session.username,
-                technicianName: widget.session.displayName,
-                wageAmount: w,
-                extraExpenses: ex,
-                notes: _wageNotesCtrl.text.trim(),
-                recordedAt: formatFullTimestamp(DateTime.now()),
-              ),
-            );
-            _wageCtrl.clear();
-            _wageNotesCtrl.clear();
-          },
-          child: const Text('+ تسجيل أجر الفني'),
-        ),
-      ],
-    );
-  }
-}
-
-class _MaintenanceInvoiceCreator extends StatefulWidget {
-  final List<MaintenanceRequestRecord> requests;
-  final List<MaintenanceSparePart> spareParts;
-  final List<MaintenanceWageRecord> wages;
-  final Future<void> Function(MaintenanceInvoiceRecord inv) onCreateInvoice;
-
-  const _MaintenanceInvoiceCreator({
-    required this.requests,
-    required this.spareParts,
-    required this.wages,
-    required this.onCreateInvoice,
-  });
-
-  @override
-  State<_MaintenanceInvoiceCreator> createState() =>
-      _MaintenanceInvoiceCreatorState();
-}
-
-class _MaintenanceInvoiceCreatorState extends State<_MaintenanceInvoiceCreator> {
-  String? _selectedReqId;
-  final _extraCtrl = TextEditingController(text: '0');
-  final _summaryCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.requests.isNotEmpty) {
-      _selectedReqId = widget.requests.first.id;
-    }
-  }
-
-  @override
-  void dispose() {
-    _extraCtrl.dispose();
-    _summaryCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.requests.isEmpty) {
-      return const Text('لا توجد طلبات صيانة لإصدار فاتورة لها.');
-    }
-    final reqId = _selectedReqId ?? widget.requests.first.id;
-    final req = widget.requests.firstWhere(
-      (r) => r.id == reqId,
-      orElse: () => widget.requests.first,
-    );
-    double partsSum = 0;
-    for (final p in widget.spareParts.where((x) => x.requestId == reqId)) {
-      partsSum += p.totalCost;
-    }
-    double laborSum = 0;
-    for (final w in widget.wages.where((x) => x.requestId == reqId)) {
-      laborSum += w.totalCost;
-    }
-    final extra = double.tryParse(_extraCtrl.text.trim()) ?? 0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownButtonFormField<String>(
-          value: reqId,
-          decoration: const InputDecoration(
-            labelText: 'اختر طلب الصيانة للفاتورة',
-            border: OutlineInputBorder(),
-          ),
-          items: widget.requests
-              .map((r) => DropdownMenuItem(
-                    value: r.id,
-                    child: Text('${r.id} — عداد ${r.meterNumber}'),
-                  ))
-              .toList(),
-          onChanged: (v) => setState(() => _selectedReqId = v),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'قطع الغيار: ${partsSum.toStringAsFixed(2)} | الأجور: ${laborSum.toStringAsFixed(2)} | الإجمالي: ${(partsSum + laborSum + extra).toStringAsFixed(2)} ر.س',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _extraCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'رسوم إضافية على الفاتورة',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _summaryCtrl,
-          decoration: const InputDecoration(
-            labelText: 'ملخص الأعمال المنفذة',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          onPressed: () async {
-            await widget.onCreateInvoice(
-              MaintenanceInvoiceRecord(
-                id: 'INV-MNT-${DateTime.now().microsecondsSinceEpoch}',
-                requestId: reqId,
-                meterNumber: req.meterNumber,
-                workSummary: _summaryCtrl.text.trim().isEmpty
-                    ? req.faultReason
-                    : _summaryCtrl.text.trim(),
-                partsCost: partsSum,
-                laborCost: laborSum,
-                extraCost: extra,
-                createdAt: formatFullTimestamp(DateTime.now()),
-              ),
-            );
-            _summaryCtrl.clear();
-          },
-          icon: const Icon(Icons.receipt_long),
-          label: const Text('إصدار وحفظ فاتورة الصيانة'),
-        ),
-      ],
-    );
-  }
-}
