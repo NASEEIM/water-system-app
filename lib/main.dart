@@ -50,8 +50,73 @@ String utcGreeting() {
 
 bool isValidMultilingualUsername(String input) {
   final trimmed = input.trim();
-  if (trimmed.isEmpty) return false;
-  return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF_.-]+$').hasMatch(trimmed);
+  if (trimmed.isEmpty || trimmed.length > 64) return false;
+  if (trimmed.contains(' ')) return false;
+  return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
+}
+
+bool isValidAdminUsername(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty || trimmed.length > 64) return false;
+  if (trimmed.contains(' ')) return false;
+  return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
+}
+
+bool isStrongPassword(String password) {
+  if (password.length < 8) return false;
+  final hasLetter = RegExp(r'[a-zA-Z\u0600-\u06FF]').hasMatch(password);
+  final hasDigit = RegExp(r'[0-9]').hasMatch(password);
+  return hasLetter && hasDigit;
+}
+
+class PasswordSecurityUtil {
+  static const String _hashPrefix = 'DAWADIYA_PBKDF2_V1\$';
+
+  static String _fnv1a64Hex(String input) {
+    BigInt hash = BigInt.parse('cbf29ce484222325', radix: 16);
+    final BigInt prime = BigInt.parse('100000001b3', radix: 16);
+    final BigInt mask = BigInt.parse('ffffffffffffffff', radix: 16);
+    final bytes = utf8.encode(input);
+    for (final b in bytes) {
+      hash = ((hash ^ BigInt.from(b)) * prime) & mask;
+    }
+    return hash.toRadixString(16).padLeft(16, '0');
+  }
+
+  static String _stretchDigest(String password, String salt, int rounds) {
+    String acc = '$salt:$password:dawadiya_2026_pepper';
+    for (int i = 0; i < rounds; i++) {
+      final h1 = _fnv1a64Hex('$i|$acc|$salt');
+      final h2 = _fnv1a64Hex('$salt|$h1|$password|$i');
+      final h3 = _fnv1a64Hex('$h2|$acc|$i');
+      final h4 = _fnv1a64Hex('$password|$h3|$h1');
+      acc = '$h1$h2$h3$h4';
+    }
+    return acc;
+  }
+
+  static bool isHashed(String stored) => stored.startsWith(_hashPrefix);
+
+  static String hashPassword(String plainPassword) {
+    final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final salt = _fnv1a64Hex('salt_$now_${plainPassword.length}');
+    final digest = _stretchDigest(plainPassword, salt, 600);
+    return '$_hashPrefix$salt\$$digest';
+  }
+
+  static bool verifyPassword(String plainPassword, String stored) {
+    if (stored.isEmpty) return false;
+    if (!isHashed(stored)) {
+      return plainPassword == stored;
+    }
+    final rest = stored.substring(_hashPrefix.length);
+    final idx = rest.indexOf('\$');
+    if (idx <= 0) return false;
+    final salt = rest.substring(0, idx);
+    final expectedDigest = rest.substring(idx + 1);
+    final actualDigest = _stretchDigest(plainPassword, salt, 600);
+    return actualDigest == expectedDigest;
+  }
 }
 
 class DepositReceiptSubmission {
@@ -145,17 +210,40 @@ class SupportAndAiConfig {
   }
 }
 
+enum StaffJobRole { collector, maintenance }
+
+String staffJobRoleLabel(StaffJobRole role) {
+  switch (role) {
+    case StaffJobRole.collector:
+      return 'محصّل';
+    case StaffJobRole.maintenance:
+      return 'موظف صيانة';
+  }
+}
+
 class StaffAccount {
-  final String name;
-  final String employeeNumber;
-  final String username;
+  String name;
+  String employeeNumber;
+  String username;
   String password;
+  StaffJobRole jobRole;
+  bool isActive;
+  bool canManageMeters;
+  bool canRecordPayments;
+  bool canViewArchive;
+  bool canManageMaintenance;
 
   StaffAccount({
     required this.name,
     required this.employeeNumber,
     required this.username,
     required this.password,
+    this.jobRole = StaffJobRole.collector,
+    this.isActive = true,
+    this.canManageMeters = true,
+    this.canRecordPayments = true,
+    this.canViewArchive = true,
+    this.canManageMaintenance = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -163,13 +251,299 @@ class StaffAccount {
         'employeeNumber': employeeNumber,
         'username': username,
         'password': password,
+        'jobRole': jobRole.name,
+        'isActive': isActive,
+        'canManageMeters': canManageMeters,
+        'canRecordPayments': canRecordPayments,
+        'canViewArchive': canViewArchive,
+        'canManageMaintenance': canManageMaintenance,
       };
 
-  factory StaffAccount.fromJson(Map<String, dynamic> json) => StaffAccount(
-        name: (json['name'] ?? json['username'] ?? '').toString(),
-        employeeNumber: (json['employeeNumber'] ?? '').toString(),
-        username: (json['username'] ?? '').toString(),
-        password: (json['password'] ?? '').toString(),
+  factory StaffAccount.fromJson(Map<String, dynamic> json) {
+    final roleStr = (json['jobRole'] ?? 'collector').toString();
+    final role = roleStr == 'maintenance'
+        ? StaffJobRole.maintenance
+        : StaffJobRole.collector;
+    return StaffAccount(
+      name: (json['name'] ?? json['username'] ?? '').toString(),
+      employeeNumber: (json['employeeNumber'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      password: (json['password'] ?? '').toString(),
+      jobRole: role,
+      isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+      canManageMeters: json['canManageMeters'] is bool
+          ? json['canManageMeters'] as bool
+          : (role == StaffJobRole.collector),
+      canRecordPayments: json['canRecordPayments'] is bool
+          ? json['canRecordPayments'] as bool
+          : (role == StaffJobRole.collector),
+      canViewArchive: json['canViewArchive'] is bool
+          ? json['canViewArchive'] as bool
+          : (role == StaffJobRole.collector),
+      canManageMaintenance: json['canManageMaintenance'] is bool
+          ? json['canManageMaintenance'] as bool
+          : (role == StaffJobRole.maintenance),
+    );
+  }
+}
+
+class AdminLoginSession {
+  final String sessionId;
+  final String deviceLabel;
+  final String loginTime;
+  String lastActivity;
+  bool isActive;
+
+  AdminLoginSession({
+    required this.sessionId,
+    required this.deviceLabel,
+    required this.loginTime,
+    required this.lastActivity,
+    this.isActive = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'sessionId': sessionId,
+        'deviceLabel': deviceLabel,
+        'loginTime': loginTime,
+        'lastActivity': lastActivity,
+        'isActive': isActive,
+      };
+
+  factory AdminLoginSession.fromJson(Map<String, dynamic> json) =>
+      AdminLoginSession(
+        sessionId: (json['sessionId'] ?? '').toString(),
+        deviceLabel: (json['deviceLabel'] ?? 'جهاز المسؤول').toString(),
+        loginTime: (json['loginTime'] ?? '').toString(),
+        lastActivity: (json['lastActivity'] ?? '').toString(),
+        isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+      );
+}
+
+class SecurityEventLog {
+  final String id;
+  final String eventType;
+  final String description;
+  final String deviceInfo;
+  final String timestamp;
+
+  SecurityEventLog({
+    required this.id,
+    required this.eventType,
+    required this.description,
+    required this.deviceInfo,
+    required this.timestamp,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'eventType': eventType,
+        'description': description,
+        'deviceInfo': deviceInfo,
+        'timestamp': timestamp,
+      };
+
+  factory SecurityEventLog.fromJson(Map<String, dynamic> json) =>
+      SecurityEventLog(
+        id: (json['id'] ?? '').toString(),
+        eventType: (json['eventType'] ?? '').toString(),
+        description: (json['description'] ?? '').toString(),
+        deviceInfo: (json['deviceInfo'] ?? '').toString(),
+        timestamp: (json['timestamp'] ?? '').toString(),
+      );
+}
+
+class MaintenanceSparePart {
+  final String id;
+  final String requestId;
+  final String partName;
+  final int quantity;
+  final double unitCost;
+  final String recordedAt;
+
+  MaintenanceSparePart({
+    required this.id,
+    required this.requestId,
+    required this.partName,
+    required this.quantity,
+    required this.unitCost,
+    required this.recordedAt,
+  });
+
+  double get totalCost => quantity * unitCost;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'requestId': requestId,
+        'partName': partName,
+        'quantity': quantity,
+        'unitCost': unitCost,
+        'recordedAt': recordedAt,
+      };
+
+  factory MaintenanceSparePart.fromJson(Map<String, dynamic> json) =>
+      MaintenanceSparePart(
+        id: (json['id'] ?? '').toString(),
+        requestId: (json['requestId'] ?? '').toString(),
+        partName: (json['partName'] ?? '').toString(),
+        quantity: (json['quantity'] ?? 1) as int,
+        unitCost: (json['unitCost'] ?? 0).toDouble(),
+        recordedAt: (json['recordedAt'] ?? '').toString(),
+      );
+}
+
+class MaintenanceWageRecord {
+  final String id;
+  final String requestId;
+  final String technicianUsername;
+  final String technicianName;
+  final double wageAmount;
+  final double extraExpenses;
+  final String notes;
+  final String recordedAt;
+
+  MaintenanceWageRecord({
+    required this.id,
+    required this.requestId,
+    required this.technicianUsername,
+    required this.technicianName,
+    required this.wageAmount,
+    this.extraExpenses = 0,
+    this.notes = '',
+    required this.recordedAt,
+  });
+
+  double get totalCost => wageAmount + extraExpenses;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'requestId': requestId,
+        'technicianUsername': technicianUsername,
+        'technicianName': technicianName,
+        'wageAmount': wageAmount,
+        'extraExpenses': extraExpenses,
+        'notes': notes,
+        'recordedAt': recordedAt,
+      };
+
+  factory MaintenanceWageRecord.fromJson(Map<String, dynamic> json) =>
+      MaintenanceWageRecord(
+        id: (json['id'] ?? '').toString(),
+        requestId: (json['requestId'] ?? '').toString(),
+        technicianUsername: (json['technicianUsername'] ?? '').toString(),
+        technicianName: (json['technicianName'] ?? '').toString(),
+        wageAmount: (json['wageAmount'] ?? 0).toDouble(),
+        extraExpenses: (json['extraExpenses'] ?? 0).toDouble(),
+        notes: (json['notes'] ?? '').toString(),
+        recordedAt: (json['recordedAt'] ?? '').toString(),
+      );
+}
+
+class MaintenanceInvoiceRecord {
+  final String id;
+  final String requestId;
+  final String meterNumber;
+  final String workSummary;
+  final double partsCost;
+  final double laborCost;
+  final double extraCost;
+  final String createdAt;
+
+  MaintenanceInvoiceRecord({
+    required this.id,
+    required this.requestId,
+    required this.meterNumber,
+    required this.workSummary,
+    required this.partsCost,
+    required this.laborCost,
+    required this.extraCost,
+    required this.createdAt,
+  });
+
+  double get grandTotal => partsCost + laborCost + extraCost;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'requestId': requestId,
+        'meterNumber': meterNumber,
+        'workSummary': workSummary,
+        'partsCost': partsCost,
+        'laborCost': laborCost,
+        'extraCost': extraCost,
+        'createdAt': createdAt,
+      };
+
+  factory MaintenanceInvoiceRecord.fromJson(Map<String, dynamic> json) =>
+      MaintenanceInvoiceRecord(
+        id: (json['id'] ?? '').toString(),
+        requestId: (json['requestId'] ?? '').toString(),
+        meterNumber: (json['meterNumber'] ?? '').toString(),
+        workSummary: (json['workSummary'] ?? '').toString(),
+        partsCost: (json['partsCost'] ?? 0).toDouble(),
+        laborCost: (json['laborCost'] ?? 0).toDouble(),
+        extraCost: (json['extraCost'] ?? 0).toDouble(),
+        createdAt: (json['createdAt'] ?? '').toString(),
+      );
+}
+
+class MaintenanceRequestRecord {
+  final String id;
+  String meterNumber;
+  String clientName;
+  String zoneName;
+  String squareName;
+  String faultReason;
+  String problemDescription;
+  String status; // 'جديد', 'جاري التنفيذ', 'مكتمل'
+  String assignedTechUsername;
+  String assignedTechName;
+  String createdAt;
+  String completedAt;
+
+  MaintenanceRequestRecord({
+    required this.id,
+    required this.meterNumber,
+    this.clientName = '',
+    this.zoneName = '',
+    this.squareName = '',
+    required this.faultReason,
+    required this.problemDescription,
+    this.status = 'جديد',
+    this.assignedTechUsername = '',
+    this.assignedTechName = '',
+    required this.createdAt,
+    this.completedAt = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'meterNumber': meterNumber,
+        'clientName': clientName,
+        'zoneName': zoneName,
+        'squareName': squareName,
+        'faultReason': faultReason,
+        'problemDescription': problemDescription,
+        'status': status,
+        'assignedTechUsername': assignedTechUsername,
+        'assignedTechName': assignedTechName,
+        'createdAt': createdAt,
+        'completedAt': completedAt,
+      };
+
+  factory MaintenanceRequestRecord.fromJson(Map<String, dynamic> json) =>
+      MaintenanceRequestRecord(
+        id: (json['id'] ?? '').toString(),
+        meterNumber: (json['meterNumber'] ?? '').toString(),
+        clientName: (json['clientName'] ?? '').toString(),
+        zoneName: (json['zoneName'] ?? '').toString(),
+        squareName: (json['squareName'] ?? '').toString(),
+        faultReason: (json['faultReason'] ?? '').toString(),
+        problemDescription: (json['problemDescription'] ?? '').toString(),
+        status: (json['status'] ?? 'جديد').toString(),
+        assignedTechUsername: (json['assignedTechUsername'] ?? '').toString(),
+        assignedTechName: (json['assignedTechName'] ?? '').toString(),
+        createdAt: (json['createdAt'] ?? '').toString(),
+        completedAt: (json['completedAt'] ?? '').toString(),
       );
 }
 
@@ -464,8 +838,11 @@ class SecurityLockState {
 
 class DawadiyaStore {
   String adminUsername = 'admin';
+  String adminDisplayName = 'المسؤول العام';
   String adminPassword;
   String adminEmail;
+  bool adminTwoFactorEnabled = false;
+  String adminTwoFactorPin = '2026';
   double defaultUnitPrice = 3.5;
   String kuraimiAccount = '';
   String jaibWalletAccount = '';
@@ -474,19 +851,28 @@ class DawadiyaStore {
   List<MeterRecord> meters = [];
   List<AuditLogEntry> logs = [];
   List<DepositReceiptSubmission> depositSubmissions = [];
+  List<AdminLoginSession> adminSessions = [];
+  List<SecurityEventLog> securityEvents = [];
+  List<MaintenanceRequestRecord> maintenanceRequests = [];
+  List<MaintenanceInvoiceRecord> maintenanceInvoices = [];
+  List<MaintenanceSparePart> maintenanceSpareParts = [];
+  List<MaintenanceWageRecord> maintenanceWages = [];
   SupportAndAiConfig supportConfig = const SupportAndAiConfig();
   SecurityLockState securityLock = SecurityLockState();
 
   DawadiyaStore({
     String? adminPassword,
     String? adminEmail,
-  })  : adminPassword = adminPassword ?? '1234',
+  })  : adminPassword = adminPassword ?? PasswordSecurityUtil.hashPassword('1234'),
         adminEmail = adminEmail ?? '';
 
   Map<String, dynamic> toJson() => {
         'adminUsername': adminUsername,
+        'adminDisplayName': adminDisplayName,
         'adminPassword': adminPassword,
         'adminEmail': adminEmail,
+        'adminTwoFactorEnabled': adminTwoFactorEnabled,
+        'adminTwoFactorPin': adminTwoFactorPin,
         'defaultUnitPrice': defaultUnitPrice,
         'kuraimiAccount': kuraimiAccount,
         'jaibWalletAccount': jaibWalletAccount,
@@ -495,18 +881,39 @@ class DawadiyaStore {
         'meters': meters.map((e) => e.toJson()).toList(),
         'logs': logs.map((e) => e.toJson()).toList(),
         'depositSubmissions': depositSubmissions.map((e) => e.toJson()).toList(),
+        'adminSessions': adminSessions.map((e) => e.toJson()).toList(),
+        'securityEvents': securityEvents.map((e) => e.toJson()).toList(),
+        'maintenanceRequests':
+            maintenanceRequests.map((e) => e.toJson()).toList(),
+        'maintenanceInvoices':
+            maintenanceInvoices.map((e) => e.toJson()).toList(),
+        'maintenanceSpareParts':
+            maintenanceSpareParts.map((e) => e.toJson()).toList(),
+        'maintenanceWages': maintenanceWages.map((e) => e.toJson()).toList(),
         'supportConfig': supportConfig.toJson(),
         'securityLock': securityLock.toJson(),
       };
 
   factory DawadiyaStore.fromJson(Map<String, dynamic> json) {
+    final rawPass =
+        (json['adminPassword'] ?? json['ownerPassword'] ?? '1234').toString();
+    final hashedPass = PasswordSecurityUtil.isHashed(rawPass)
+        ? rawPass
+        : PasswordSecurityUtil.hashPassword(rawPass);
+
     final s = DawadiyaStore(
-      adminPassword: (json['adminPassword'] ?? json['ownerPassword'] ?? '1234')
-          .toString(),
+      adminPassword: hashedPass,
       adminEmail: (json['adminEmail'] ?? '').toString(),
     );
     s.adminUsername =
         (json['adminUsername'] ?? json['ownerUsername'] ?? 'admin').toString();
+    s.adminDisplayName =
+        (json['adminDisplayName'] ?? 'المسؤول العام').toString();
+    s.adminTwoFactorEnabled = json['adminTwoFactorEnabled'] is bool
+        ? json['adminTwoFactorEnabled'] as bool
+        : false;
+    s.adminTwoFactorPin =
+        (json['adminTwoFactorPin'] ?? '2026').toString();
     s.defaultUnitPrice = (json['defaultUnitPrice'] ?? 3.5).toDouble();
     s.kuraimiAccount = (json['kuraimiAccount'] ?? '').toString();
     s.jaibWalletAccount = (json['jaibWalletAccount'] ?? '').toString();
@@ -530,6 +937,40 @@ class DawadiyaStore {
       s.depositSubmissions = (json['depositSubmissions'] as List)
           .map((e) =>
               DepositReceiptSubmission.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['adminSessions'] is List) {
+      s.adminSessions = (json['adminSessions'] as List)
+          .map((e) => AdminLoginSession.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['securityEvents'] is List) {
+      s.securityEvents = (json['securityEvents'] as List)
+          .map((e) => SecurityEventLog.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['maintenanceRequests'] is List) {
+      s.maintenanceRequests = (json['maintenanceRequests'] as List)
+          .map((e) =>
+              MaintenanceRequestRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['maintenanceInvoices'] is List) {
+      s.maintenanceInvoices = (json['maintenanceInvoices'] as List)
+          .map((e) =>
+              MaintenanceInvoiceRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['maintenanceSpareParts'] is List) {
+      s.maintenanceSpareParts = (json['maintenanceSpareParts'] as List)
+          .map((e) =>
+              MaintenanceSparePart.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['maintenanceWages'] is List) {
+      s.maintenanceWages = (json['maintenanceWages'] as List)
+          .map((e) =>
+              MaintenanceWageRecord.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     }
     if (json['supportConfig'] is Map) {
@@ -1277,12 +1718,16 @@ class SessionInfo {
   final UserRoleType role;
   final String displayName;
   final String username;
+  final String sessionId;
+  final StaffAccount? staffAccount;
   final MeterRecord? clientMeter;
 
   const SessionInfo({
     required this.role,
     required this.displayName,
     required this.username,
+    this.sessionId = '',
+    this.staffAccount,
     this.clientMeter,
   });
 }
@@ -1316,7 +1761,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   String _auditMonthFilter = 'الكل';
   String _auditSectionFilter = 'الكل';
 
-  @override
+  // Admin Profile Control Center active view:
+  // 'dashboard' (Operational), 'profile', 'security', 'staff', 'maintenance', 'settings', 'permissions', 'backup', 'notifications'
+  String _adminActiveModule = 'dashboard';
+  int _maintenanceSubTab = 0;
+  String _maintenanceSearchQuery = '';
   void initState() {
     super.initState();
     _loadStore();
@@ -1517,6 +1966,117 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('مرحبا ${session.displayName} ${utcGreeting()}');
   }
 
+  void _addSecurityEvent({
+    required String eventType,
+    required String description,
+    String deviceInfo = 'الجهاز الحالي (Android)',
+  }) {
+    _store.securityEvents.insert(
+      0,
+      SecurityEventLog(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        eventType: eventType,
+        description: description,
+        deviceInfo: deviceInfo,
+        timestamp: formatFullTimestamp(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<bool> _verifyAdminIdentityDialog({String reason = 'تأكيد هوية المسؤول'}) async {
+    final passCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.verified_user, color: Color(0xFF0A2540)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  reason,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'لأمان حساب المسؤول، يرجى إدخال كلمة المرور الحالية للمتابعة.',
+                style: TextStyle(fontSize: 13, color: Colors.black87),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة مرور المسؤول الحالية',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (_store.adminTwoFactorEnabled) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'رمز التحقق بخطوتين (2FA)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  err!,
+                  style: const TextStyle(
+                    color: Color(0xFFB3261E),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final passOk = PasswordSecurityUtil.verifyPassword(
+                  passCtrl.text,
+                  _store.adminPassword,
+                );
+                final pinOk = !_store.adminTwoFactorEnabled ||
+                    pinCtrl.text.trim() == _store.adminTwoFactorPin.trim();
+                if (!passOk || !pinOk) {
+                  setLocal(() {
+                    err = !passOk
+                        ? 'كلمة مرور المسؤول غير صحيحة.'
+                        : 'رمز التحقق بخطوتين (2FA) غير صحيح.';
+                  });
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('تأكيد الهوية'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
   Future<void> _openEmployeeSwipeLogin() async {
     await _loadStore();
     if (!mounted) return;
@@ -1559,7 +2119,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Icon(Icons.badge_outlined, color: Color(0xFF0E6BA8)),
                     SizedBox(width: 8),
                     Text(
-                      'دخول الموظف',
+                      'دخول الموظف (محصّل / فني صيانة)',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -1570,7 +2130,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'أدخل اسم المستخدم (عربي أو إنجليزي أو كلاهما مع أرقام) وكلمة المرور.',
+                  'أدخل اسم المستخدم (عربي أو إنجليزي أو كلاهما مع أرقام ورموز) وكلمة المرور.',
                   style: TextStyle(fontSize: 12.5, color: Colors.black54),
                 ),
                 const SizedBox(height: 14),
@@ -1651,14 +2211,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               submitting = false;
                               errorMsg = _store.securityLock.isLocked
                                   ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
-                                  : 'يرجى إدخال اسم مستخدم صحيح (عربي/إنجليزي/أرقام) وكلمة المرور.';
+                                  : 'يرجى إدخال اسم مستخدم صحيح وكلمة المرور.';
                             });
                             return;
                           }
 
                           StaffAccount? matchedStaff;
                           for (final st in _store.staffAccounts) {
-                            if (st.username.trim() == u && st.password == p) {
+                            if (st.username.trim() == u &&
+                                PasswordSecurityUtil.verifyPassword(
+                                    p, st.password)) {
                               matchedStaff = st;
                               break;
                             }
@@ -1675,8 +2237,25 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             return;
                           }
 
+                          if (!matchedStaff.isActive) {
+                            setLocal(() {
+                              submitting = false;
+                              errorMsg =
+                                  'تم إيقاف حساب هذا الموظف مؤقتاً من قبل المسؤول.';
+                            });
+                            return;
+                          }
+
                           _store.securityLock.failedAttempts = 0;
                           _store.securityLock.lockedUntil = null;
+                          _addLog(
+                            category: 'staff_ops',
+                            monthKey: _selectedMonthFilter,
+                            title: 'تسجيل دخول موظف (${staffJobRoleLabel(matchedStaff.jobRole)})',
+                            details:
+                                'دخول الموظف: ${matchedStaff.name} (${matchedStaff.username}) بوظيفة ${staffJobRoleLabel(matchedStaff.jobRole)}.',
+                            actor: 'موظف: ${matchedStaff.name}',
+                          );
                           await _saveStore(persistOnly: true);
 
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -1688,11 +2267,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   ? matchedStaff.name.trim()
                                   : matchedStaff.username.trim(),
                               username: matchedStaff.username.trim(),
+                              staffAccount: matchedStaff,
                             );
                             _navIndex = 0;
                           });
                           _showSnack(
-                            'مرحبا ${_session!.displayName} ${utcGreeting()}',
+                            'مرحبا ${_session!.displayName} (${staffJobRoleLabel(matchedStaff.jobRole)}) ${utcGreeting()}',
                           );
                         },
                   icon: const Icon(Icons.login),
@@ -1720,6 +2300,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
+    final twoFactorCtrl = TextEditingController();
     String? errMsg;
 
     await showDialog(
@@ -1728,52 +2309,75 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         builder: (ctx, setLocal) {
           final isLockedNow = _store.securityLock.isLocked;
           return AlertDialog(
-            title: const Text('دخول المسؤول'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
+            title: const Row(
               children: [
-                if (isLockedNow)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      'تم حظر جميع محاولات الدخول مؤقتاً. المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                Icon(Icons.admin_panel_settings, color: Color(0xFF0A2540)),
+                SizedBox(width: 8),
+                Text('دخول المسؤول'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isLockedNow)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        'تم حظر جميع محاولات الدخول مؤقتاً. المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                        style: const TextStyle(
+                          color: Color(0xFFB3261E),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  TextField(
+                    controller: userCtrl,
+                    enabled: !isLockedNow,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم الخاص بالمسؤول',
+                      hintText: 'يدعم العربية والإنجليزية والأرقام و @ # _ -',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    enabled: !isLockedNow,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة المرور الخاصة بالمسؤول',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (_store.adminTwoFactorEnabled) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: twoFactorCtrl,
+                      enabled: !isLockedNow,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'رمز التحقق بخطوتين (2FA)',
+                        prefixIcon: Icon(Icons.phonelink_lock),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  if (errMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errMsg!,
                       style: const TextStyle(
                         color: Color(0xFFB3261E),
                         fontWeight: FontWeight.bold,
                         fontSize: 12.5,
                       ),
                     ),
-                  ),
-                TextField(
-                  controller: userCtrl,
-                  enabled: !isLockedNow,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم المستخدم الخاص بالمسؤول',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: passCtrl,
-                  enabled: !isLockedNow,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'كلمة المرور الخاصة بالمسؤول',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (errMsg != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    errMsg!,
-                    style: const TextStyle(
-                      color: Color(0xFFB3261E),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12.5,
-                    ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
             actions: [
               TextButton(
@@ -1786,28 +2390,77 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     : () async {
                         final u = userCtrl.text.trim();
                         final p = passCtrl.text;
-                        if (u == _store.adminUsername.trim() &&
-                            p == _store.adminPassword) {
+                        final usernameMatch = u == _store.adminUsername.trim();
+                        final passwordMatch =
+                            PasswordSecurityUtil.verifyPassword(
+                                p, _store.adminPassword);
+                        final twoFactorMatch = !_store.adminTwoFactorEnabled ||
+                            twoFactorCtrl.text.trim() ==
+                                _store.adminTwoFactorPin.trim();
+
+                        if (usernameMatch && passwordMatch && twoFactorMatch) {
                           _store.securityLock.failedAttempts = 0;
                           _store.securityLock.lockedUntil = null;
+                          final nowStr = formatFullTimestamp(DateTime.now());
+                          final newSessionId =
+                              'ADM-${DateTime.now().microsecondsSinceEpoch}';
+                          _store.adminSessions.insert(
+                            0,
+                            AdminLoginSession(
+                              sessionId: newSessionId,
+                              deviceLabel: 'جهاز المسؤول الحالي (Android)',
+                              loginTime: nowStr,
+                              lastActivity: nowStr,
+                              isActive: true,
+                            ),
+                          );
+                          _addSecurityEvent(
+                            eventType: 'تسجيل دخول ناجح',
+                            description:
+                                'تم تسجيل دخول المسؤول (${_store.adminUsername}) بنجاح.',
+                          );
+                          _addLog(
+                            category: 'admin_ops',
+                            monthKey: _selectedMonthFilter,
+                            title: 'تسجيل دخول المسؤول',
+                            details:
+                                'تسجيل دخول المسؤول (${_store.adminUsername}) وبدء جلسة آمنة.',
+                            actor: 'المسؤول',
+                          );
                           await _saveStore(persistOnly: true);
                           if (ctx.mounted) Navigator.pop(ctx);
                           if (!mounted) return;
                           setState(() {
                             _session = SessionInfo(
                               role: UserRoleType.admin,
-                              displayName: 'المسؤول',
+                              displayName: _store.adminDisplayName,
                               username: _store.adminUsername,
+                              sessionId: newSessionId,
                             );
+                            _adminActiveModule = 'dashboard';
                             _navIndex = 0;
                           });
-                          _showSnack('مرحبا المسؤول ${utcGreeting()}');
+                          _showSnack(
+                              'مرحبا ${_store.adminDisplayName} ${utcGreeting()}');
                         } else {
+                          _addSecurityEvent(
+                            eventType: 'محاولة دخول فاشلة',
+                            description:
+                                'محاولة دخول فاشلة لحساب المسؤول باسم: "$u".',
+                          );
                           await _recordFailedAttempt('مسؤول: $u');
                           setLocal(() {
-                            errMsg = _store.securityLock.isLocked
-                                ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
-                                : 'اسم المستخدم أو كلمة المرور الخاصة بالمسؤول غير صحيحة.';
+                            if (_store.securityLock.isLocked) {
+                              errMsg =
+                                  'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}';
+                            } else if (usernameMatch &&
+                                passwordMatch &&
+                                !twoFactorMatch) {
+                              errMsg = 'رمز التحقق بخطوتين (2FA) غير صحيح.';
+                            } else {
+                              errMsg =
+                                  'اسم المستخدم أو كلمة المرور الخاصة بالمسؤول غير صحيحة.';
+                            }
                           });
                         }
                       },
@@ -1973,9 +2626,41 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     return 'موظف: ${session.displayName}';
   }
 
-  void _logout() {
+  Future<void> _logout() async {
+    final current = _session;
+    if (current != null && current.role == UserRoleType.admin) {
+      for (final s in _store.adminSessions) {
+        if (s.sessionId == current.sessionId) {
+          s.isActive = false;
+          s.lastActivity = formatFullTimestamp(DateTime.now());
+        }
+      }
+      _addSecurityEvent(
+        eventType: 'تسجيل خروج',
+        description: 'تم تسجيل خروج المسؤول (${current.username}) من الجلسة.',
+      );
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'تسجيل خروج المسؤول',
+        details: 'قام المسؤول (${current.username}) بتسجيل الخروج من النظام.',
+        actor: 'المسؤول',
+      );
+      await _saveStore(persistOnly: true);
+    } else if (current != null && current.role == UserRoleType.staff) {
+      _addLog(
+        category: 'staff_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'تسجيل خروج موظف',
+        details: 'قام الموظف (${current.displayName}) بتسجيل الخروج.',
+        actor: 'موظف: ${current.displayName}',
+      );
+      await _saveStore(persistOnly: true);
+    }
+    if (!mounted) return;
     setState(() {
       _session = null;
+      _adminActiveModule = 'dashboard';
       _navIndex = 0;
       _passCtrl.clear();
     });
