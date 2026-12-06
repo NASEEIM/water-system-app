@@ -29,13 +29,17 @@ Map<String, dynamic> applyInvoicePayment({
   required InvoiceSurchargeRecord invoice,
   required num paymentInRiyals,
   required String collectorName,
+  PaymentMethod method = PaymentMethod.cash,
+  String referenceCode = 'PAY-AUTO',
   String? note,
 }) {
   final int paymentHalalas = riyalsToHalalas(paymentInRiyals);
   final PaymentRecord paymentRecord = DawadiyaServices.billing.recordPayment(
-    invoice,
-    paymentHalalas,
-    collectedBy: collectorName,
+    invoice: invoice,
+    paidAmountHalalas: paymentHalalas,
+    method: method,
+    staffId: collectorName,
+    referenceCode: referenceCode,
     note: note,
   );
   final int remainingHalalas =
@@ -48,6 +52,7 @@ Map<String, dynamic> applyInvoicePayment({
     'remainingText': halalasToRiyalsText(remainingHalalas),
   };
 }
+
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
