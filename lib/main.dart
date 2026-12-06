@@ -973,25 +973,35 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final consumption = meter.consumption;
-    final consumptionCost = meter.customMonthAmounts.containsKey(monthLabel)
-        ? meter.customMonthAmounts[monthLabel]!
-        : (consumption * unitPrice);
-    final subFee = meter.subscriptionFee;
-    final otherFee = meter.otherFees;
-    final arrears = meter.previousArrears > 0
-        ? meter.previousArrears
-        : (meter.totalUnpaidAmount > consumptionCost
-            ? meter.totalUnpaidAmount - consumptionCost
-            : 0.0);
-    final grandTotal = consumptionCost + subFee + otherFee + arrears;
-    final paidVal =
-        meter.isMonthPaid(monthLabel) ? grandTotal : meter.paidInPeriod;
-    final balanceDue = grandTotal - paidVal;
-    final intTotal = balanceDue.round();
-    final wordsAmount =
-        '${arabicNumberToWords(intTotal < 0 ? 0 : intTotal)} ريال يمني لاغير';
+        final consumption = meter.consumption;
+    final int consumptionCostHalalas = meter.customMonthAmounts.containsKey(monthLabel)
+        ? riyalsToHalalas(meter.customMonthAmounts[monthLabel]!)
+        : riyalsToHalalas(consumption * unitPrice);
+    final int subFeeHalalas = riyalsToHalalas(meter.subscriptionFee);
+    final int otherFeeHalalas = riyalsToHalalas(meter.otherFees);
+    final int arrearsHalalas = meter.previousArrears > 0
+        ? riyalsToHalalas(meter.previousArrears)
+        : ((riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas) > 0
+            ? (riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas)
+            : 0);
+    final int grandTotalHalalas =
+        consumptionCostHalalas + subFeeHalalas + otherFeeHalalas + arrearsHalalas;
+    final int paidValHalalas = meter.isMonthPaid(monthLabel)
+        ? grandTotalHalalas
+        : riyalsToHalalas(meter.paidInPeriod);
+    final int balanceDueHalalas = grandTotalHalalas - paidValHalalas;
 
+    final consumptionCost = double.parse(halalasToRiyalsText(consumptionCostHalalas));
+    final subFee = double.parse(halalasToRiyalsText(subFeeHalalas));
+    final otherFee = double.parse(halalasToRiyalsText(otherFeeHalalas));
+    final arrears = double.parse(halalasToRiyalsText(arrearsHalalas));
+    final grandTotal = double.parse(halalasToRiyalsText(grandTotalHalalas));
+    final paidVal = double.parse(halalasToRiyalsText(paidValHalalas));
+    final balanceDue = double.parse(halalasToRiyalsText(balanceDueHalalas));
+    final intTotal = (balanceDueHalalas / 100).round();
+       final wordsAmount =
+    '${arabicNumberToWords(intTotal)} ريال يمني لاغير';
+ 
     const borderSide = BorderSide(color: Color(0xFF2B4C7E), width: 0.85);
     const tableBorder = TableBorder(
       top: borderSide,
