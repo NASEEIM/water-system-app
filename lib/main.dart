@@ -26,7 +26,7 @@ String halalasToRiyalsText(int halalas) {
 }
 
 Map<String, dynamic> applyInvoicePayment({
-  required InvoiceSurchargeRecord invoice,
+  required InvoiceLedgerRecord invoice,
   required num paymentInRiyals,
   required String collectorName,
   PaymentMethod method = PaymentMethod.cash,
