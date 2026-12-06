@@ -4988,42 +4988,57 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         )
         .toList();
 
-    double monthIncome = 0;
-    double monthRemaining = 0;
+        int monthIncomeHalalas = 0;
+    int monthRemainingHalalas = 0;
     for (final m in _store.meters) {
-      final amt = m.amountForMonth(_revenueSpecificMonth);
+      final int amtHalalas = riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
       if (m.isMonthPaid(_revenueSpecificMonth)) {
-        monthIncome += amt;
+        monthIncomeHalalas += amtHalalas;
       } else if (m.billedMonths.contains(_revenueSpecificMonth)) {
-        monthRemaining += amt;
+        monthRemainingHalalas += amtHalalas;
       }
     }
+    final double monthIncome = double.parse(halalasToRiyalsText(monthIncomeHalalas));
+    final double monthRemaining = double.parse(halalasToRiyalsText(monthRemainingHalalas));
 
-    double monthExpenses = 0;
-    double allExpenses = 0;
+    int monthExpensesHalalas = 0;
+    int allExpensesHalalas = 0;
     for (final e in _store.maintenanceExpenses) {
-      allExpenses += e.amount;
-      if (e.monthKey == _revenueSpecificMonth) monthExpenses += e.amount;
+      final int expHalalas = riyalsToHalalas(e.amount);
+      allExpensesHalalas += expHalalas;
+      if (e.monthKey == _revenueSpecificMonth) monthExpensesHalalas += expHalalas;
     }
-    final double scopeExpenses = _revenueAllMonths ? allExpenses : monthExpenses;
-    final double monthNet = monthIncome - monthExpenses;
+    final double monthExpenses = double.parse(halalasToRiyalsText(monthExpensesHalalas));
+    final double allExpenses = double.parse(halalasToRiyalsText(allExpensesHalalas));
 
-    double projectTotalBilled = 0;
-    double projectTotalArrears = 0;
+    final int scopeExpensesHalalas =
+        _revenueAllMonths ? allExpensesHalalas : monthExpensesHalalas;
+    final int monthNetHalalas = monthIncomeHalalas - monthExpensesHalalas;
+    final double scopeExpenses = double.parse(halalasToRiyalsText(scopeExpensesHalalas));
+    final double monthNet = double.parse(halalasToRiyalsText(monthNetHalalas));
+
+    int projectTotalBilledHalalas = 0;
+    int projectTotalArrearsHalalas = 0;
     if (_revenueAllMonths) {
       for (final m in _store.meters) {
-        projectTotalBilled += m.totalBilledAmount;
-        projectTotalArrears += m.totalUnpaidAmount;
+        projectTotalBilledHalalas += riyalsToHalalas(m.totalBilledAmount);
+        projectTotalArrearsHalalas += riyalsToHalalas(m.totalUnpaidAmount);
       }
     } else {
       for (final m in _store.meters) {
-        final amt = m.amountForMonth(_revenueSpecificMonth);
-        projectTotalBilled += amt;
+        final int amtHalalas = riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
+        projectTotalBilledHalalas += amtHalalas;
         if (m.billedMonths.contains(_revenueSpecificMonth) &&
             !m.isMonthPaid(_revenueSpecificMonth)) {
-          projectTotalArrears += amt;
+          projectTotalArrearsHalalas += amtHalalas;
         }
       }
+    }
+    final double projectTotalBilled =
+        double.parse(halalasToRiyalsText(projectTotalBilledHalalas));
+    final double projectTotalArrears =
+        double.parse(halalasToRiyalsText(projectTotalArrearsHalalas));
+
     }
 
     const categories = [
