@@ -1594,7 +1594,7 @@ class DawadiyaControllerScreen extends StatefulWidget {
 }
 
 class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
-  static const String _storageKey = 'dawadiya_system_store_v2026_v19';
+  static const String _storageKey = 'dawadiya_system_store_v2026_v20';
   DawadiyaStore _store = DawadiyaStore();
   bool _loading = true;
   SessionInfo? _session;
@@ -5038,8 +5038,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         double.parse(halalasToRiyalsText(projectTotalBilledHalalas));
     final double projectTotalArrears =
         double.parse(halalasToRiyalsText(projectTotalArrearsHalalas));
-
-    }
 
     const categories = [
       'جميع الأصناف',
