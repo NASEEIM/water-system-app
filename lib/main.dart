@@ -8,6 +8,23 @@ import 'permissions_and_meters.dart';
 import 'auth_security.dart';
 import 'storage_sync.dart';
 
+class DawadiyaServices {
+  static final BillingLedgerService billing = BillingLedgerService();
+  static final MetersRegistryService meters = MetersRegistryService();
+  static final AuthSecurityService auth = AuthSecurityService();
+  static final BackendStorageSyncService sync = BackendStorageSyncService(
+    apiBaseUrl: 'https://api.example.com',
+  );
+}
+
+int riyalsToHalalas(num amountInRiyals) {
+  return (amountInRiyals * 100).round();
+}
+
+String halalasToRiyalsText(int halalas) {
+  return (halalas / 100).toStringAsFixed(2);
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const DawadiyaApp());
