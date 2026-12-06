@@ -573,6 +573,26 @@ class MeterRecord {
   List<String> get unpaidMonths =>
       billedMonths.where((m) => !paidMonths.contains(m)).toList();
 
+  Map<String, dynamic> historyEntryForMonth(String month, double defaultUnitPrice) {
+    final prev = monthPreviousReadings[month] ?? previousReading;
+    final curr = monthCurrentReadings[month] ?? currentReading;
+    final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
+    final amount = amountForMonth(month);
+    final isPaid = isMonthPaid(month);
+    final note = monthNotes[month] ?? '';
+    return {
+      'month': month,
+      'previousReading': prev,
+      'currentReading': curr,
+      'consumption': cons,
+      'amount': amount,
+      'isPaid': isPaid,
+      'note': note,
+      'unitPrice': tariffPerUnit > 0 ? tariffPerUnit : defaultUnitPrice,
+    };
+  }
+
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'clientName': clientName,
@@ -2534,6 +2554,130 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  void _openMeterMonthsHistoryDialog(MeterRecord meter, {bool allowInvoiceOpen = true}) {
+    final sortedMonths = MeterRecord._sortMonthsChronologically(
+      {...meter.billedMonths, ...meter.customMonthAmounts.keys, ...meter.paidMonths}.toList(),
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.history_edu, color: Color(0xFF0A2540)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'سجل الفواتير والأشهر — عداد ${meter.meterNumber}',
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 650,
+          child: sortedMonths.isEmpty
+              ? const Text('لا توجد فواتير أو أشهر مسجلة لهذا العداد بعد.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF2F8),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'العميل: ${meter.clientName} | إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.س | المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.س | المتبقي: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      ...sortedMonths.map((m) {
+                        final entry = meter.historyEntryForMonth(m, _store.defaultUnitPrice);
+                        final bool paid = entry['isPaid'] as bool;
+                        final double prevR = entry['previousReading'] as double;
+                        final double currR = entry['currentReading'] as double;
+                        final double consR = entry['consumption'] as double;
+                        final double amtR = entry['amount'] as double;
+                        final String noteR = entry['note'] as String;
+
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          color: paid ? const Color(0xFFF3FBF5) : const Color(0xFFFFFBF4),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'شهر الفاتورة: $m',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: Color(0xFF0A2540),
+                                      ),
+                                    ),
+                                    Chip(
+                                      label: Text(paid ? 'مسدد' : 'غير مسدد'),
+                                      backgroundColor: paid
+                                          ? Colors.green.withOpacity(0.16)
+                                          : Colors.orange.withOpacity(0.20),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'القراءة السابقة: ${prevR.toStringAsFixed(2)} | القراءة الحالية: ${currR.toStringAsFixed(2)} | الاستهلاك: ${consR.toStringAsFixed(2)} م³',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                Text(
+                                  'قيمة الفاتورة: ${amtR.toStringAsFixed(2)} ر.س | تاريخ التسجيل/الاعتماد: ${meter.createdAt}',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                                if (noteR.isNotEmpty)
+                                  Text(
+                                    'ملاحظة الشهر: $noteR',
+                                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                                  ),
+                                if (allowInvoiceOpen) ...[
+                                  const SizedBox(height: 6),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _openOfficialInvoiceDialog(meter, m);
+                                      },
+                                      icon: const Icon(Icons.receipt_long, size: 16),
+                                      label: const Text('عرض الفاتورة الرسمية'),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -3062,9 +3206,23 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Text('• حساب آخر للدفع: ${_store.customPaymentAccount}'),
                 ],
                 const SizedBox(height: 12),
-                const Text(
-                  'حالة الأشهر المفوترة:',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'سجل الفواتير والأشهر السابقة:',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _openMeterMonthsHistoryDialog(meter),
+                      icon: const Icon(Icons.calendar_month, size: 18),
+                      label: Text(
+                        'مراجعة كل الشهور (${MeterRecord._sortMonthsChronologically(meter.billedMonths).length})',
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -3597,6 +3755,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   ),
                                 ),
                                 OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _openMeterMonthsHistoryDialog(m),
+                                  icon: const Icon(Icons.calendar_month, size: 18),
+                                  label: Text(
+                                    'مراجعة الشهور (${sortedMonths.length})',
+                                  ),
+                                ),
+                                OutlinedButton.icon(
                                   onPressed: () => _openOfficialInvoiceDialog(
                                     m,
                                     activeMonth,
@@ -3687,12 +3853,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
                 ),
               ),
-              if (canEdit)
-                TextButton.icon(
-                  onPressed: () => setLocal(() => editMode = !editMode),
-                  icon: Icon(editMode ? Icons.visibility : Icons.edit, size: 18),
-                  label: Text(editMode ? 'معاينة الفاتورة' : 'تعديل الحقول'),
-                ),
+
             ],
           ),
           content: SizedBox(
