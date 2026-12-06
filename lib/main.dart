@@ -53,7 +53,6 @@ Map<String, dynamic> applyInvoicePayment({
   };
 }
 
-
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const DawadiyaApp());
@@ -277,7 +276,7 @@ class StaffAccount {
     required this.username,
     required this.password,
     this.isActive = true,
-    this.canManageMeters = true,
+    this.canManageMeters = false,
     this.canRecordPayments = true,
     this.canViewArchive = true,
   });
@@ -301,7 +300,7 @@ class StaffAccount {
       password: (json['password'] ?? '').toString(),
       isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
       canManageMeters:
-          json['canManageMeters'] is bool ? json['canManageMeters'] as bool : true,
+          json['canManageMeters'] is bool ? json['canManageMeters'] as bool : false,
       canRecordPayments: json['canRecordPayments'] is bool
           ? json['canRecordPayments'] as bool
           : true,
@@ -379,11 +378,11 @@ class SecurityEventLog {
 
 class MaintenanceExpense {
   final String id;
-  String itemName; // ما الذي تمت صيانته
+  String itemName;
   String notes;
-  String performedBy; // من نفّذ الصيانة (اختياري)
+  String performedBy;
   double amount;
-  String monthKey; // الشهر المحاسبي (مثل: ديسمبر 2026)
+  String monthKey;
   final String createdAt;
 
   MaintenanceExpense({
@@ -442,6 +441,8 @@ class MeterRecord {
   String invoiceNote;
   Map<String, double> customMonthAmounts;
   Map<String, String> monthNotes;
+  Map<String, double> monthPreviousReadings;
+  Map<String, double> monthCurrentReadings;
   String accountNumber;
   String zoneName;
   String squareName;
@@ -453,6 +454,10 @@ class MeterRecord {
   double paidInPeriod;
   String receiptSerial;
   bool disconnectionWarning;
+
+  bool isArchived;
+  String archivedAt;
+  String archivedBy;
 
   MeterRecord({
     required this.id,
@@ -475,6 +480,8 @@ class MeterRecord {
     this.invoiceNote = '',
     Map<String, double>? customMonthAmounts,
     Map<String, String>? monthNotes,
+    Map<String, double>? monthPreviousReadings,
+    Map<String, double>? monthCurrentReadings,
     this.accountNumber = '',
     this.zoneName = '',
     this.squareName = '',
@@ -486,11 +493,35 @@ class MeterRecord {
     this.paidInPeriod = 0.0,
     this.receiptSerial = '',
     this.disconnectionWarning = false,
-  })  : billedMonths = billedMonths ?? ['ديسمبر 2026'],
+    this.isArchived = false,
+    this.archivedAt = '',
+    this.archivedBy = '',
+  })  : billedMonths = _sortMonthsChronologically(
+          billedMonths ?? ['ديسمبر 2026'],
+        ),
         paidMonths = paidMonths ?? <String>{},
         createdAt = createdAt ?? formatFullTimestamp(DateTime.now()),
         customMonthAmounts = customMonthAmounts ?? <String, double>{},
-        monthNotes = monthNotes ?? <String, String>{};
+        monthNotes = monthNotes ?? <String, String>{},
+        monthPreviousReadings = monthPreviousReadings ?? <String, double>{},
+        monthCurrentReadings = monthCurrentReadings ?? <String, double>{};
+
+  static List<String> _sortMonthsChronologically(List<String> rawMonths) {
+    final unique = rawMonths.toSet().toList();
+    unique.sort((a, b) {
+      final idxA = kMonths2026.indexOf(a);
+      final idxB = kMonths2026.indexOf(b);
+      if (idxA == -1 && idxB == -1) return a.compareTo(b);
+      if (idxA == -1) return 1;
+      if (idxB == -1) return -1;
+      return idxA.compareTo(idxB);
+    });
+    return unique;
+  }
+
+  void normalizeMonthsSequence() {
+    billedMonths = _sortMonthsChronologically(billedMonths);
+  }
 
   double get consumption {
     final diff = currentReading - previousReading;
@@ -553,7 +584,7 @@ class MeterRecord {
         'previousReading': previousReading,
         'currentReading': currentReading,
         'tariffPerUnit': tariffPerUnit,
-        'billedMonths': billedMonths,
+        'billedMonths': _sortMonthsChronologically(billedMonths),
         'paidMonths': paidMonths.toList(),
         'lastPaidAmount': lastPaidAmount,
         'lastPaidDate': lastPaidDate,
@@ -563,6 +594,8 @@ class MeterRecord {
         'invoiceNote': invoiceNote,
         'customMonthAmounts': customMonthAmounts,
         'monthNotes': monthNotes,
+        'monthPreviousReadings': monthPreviousReadings,
+        'monthCurrentReadings': monthCurrentReadings,
         'accountNumber': accountNumber,
         'zoneName': zoneName,
         'squareName': squareName,
@@ -574,6 +607,9 @@ class MeterRecord {
         'paidInPeriod': paidInPeriod,
         'receiptSerial': receiptSerial,
         'disconnectionWarning': disconnectionWarning,
+        'isArchived': isArchived,
+        'archivedAt': archivedAt,
+        'archivedBy': archivedBy,
       };
 
   factory MeterRecord.fromJson(Map<String, dynamic> json) {
@@ -590,6 +626,20 @@ class MeterRecord {
         notesMap[k.toString()] = v?.toString() ?? '';
       });
     }
+    final prevReadingsMap = <String, double>{};
+    if (json['monthPreviousReadings'] is Map) {
+      (json['monthPreviousReadings'] as Map).forEach((k, v) {
+        prevReadingsMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
+    final currReadingsMap = <String, double>{};
+    if (json['monthCurrentReadings'] is Map) {
+      (json['monthCurrentReadings'] as Map).forEach((k, v) {
+        currReadingsMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
     return MeterRecord(
       id: (json['id'] ?? '').toString(),
       clientName: (json['clientName'] ?? json['meterUsername'] ?? '').toString(),
@@ -601,10 +651,12 @@ class MeterRecord {
       previousReading: (json['previousReading'] ?? 0).toDouble(),
       currentReading: (json['currentReading'] ?? 0).toDouble(),
       tariffPerUnit: (json['tariffPerUnit'] ?? 3.5).toDouble(),
-      billedMonths: (json['billedMonths'] as List?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          ['ديسمبر 2026'],
+      billedMonths: _sortMonthsChronologically(
+        (json['billedMonths'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            ['ديسمبر 2026'],
+      ),
       paidMonths: (json['paidMonths'] as List?)
               ?.map((e) => e.toString())
               .toSet() ??
@@ -618,6 +670,8 @@ class MeterRecord {
       invoiceNote: (json['invoiceNote'] ?? '').toString(),
       customMonthAmounts: customMap,
       monthNotes: notesMap,
+      monthPreviousReadings: prevReadingsMap,
+      monthCurrentReadings: currReadingsMap,
       accountNumber: (json['accountNumber'] ?? '').toString(),
       zoneName: (json['zoneName'] ?? '').toString(),
       squareName: (json['squareName'] ?? '').toString(),
@@ -629,6 +683,9 @@ class MeterRecord {
       paidInPeriod: (json['paidInPeriod'] ?? 0.0).toDouble(),
       receiptSerial: (json['receiptSerial'] ?? '').toString(),
       disconnectionWarning: json['disconnectionWarning'] == true,
+      isArchived: json['isArchived'] == true,
+      archivedAt: (json['archivedAt'] ?? '').toString(),
+      archivedBy: (json['archivedBy'] ?? '').toString(),
     );
   }
 }
@@ -929,7 +986,6 @@ String arabicNumberToWords(int number) {
   return parts.join(' و');
 }
 
-// [تعديل #5] ضبط أحجام خطوط الفاتورة لتكون واضحة ومتناسقة دون تكسر أو قص
 class OfficialWaterInvoiceSheet extends StatelessWidget {
   final MeterRecord meter;
   final String monthLabel;
@@ -979,7 +1035,14 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-        final consumption = meter.consumption;
+    final double prevReadingDisplay =
+        meter.monthPreviousReadings[monthLabel] ?? meter.previousReading;
+    final double currReadingDisplay =
+        meter.monthCurrentReadings[monthLabel] ?? meter.currentReading;
+    final double consumption = (currReadingDisplay - prevReadingDisplay) > 0
+        ? (currReadingDisplay - prevReadingDisplay)
+        : 0.0;
+
     final int consumptionCostHalalas = meter.customMonthAmounts.containsKey(monthLabel)
         ? riyalsToHalalas(meter.customMonthAmounts[monthLabel]!)
         : riyalsToHalalas(consumption * unitPrice);
@@ -1005,9 +1068,9 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     final paidVal = double.parse(halalasToRiyalsText(paidValHalalas));
     final balanceDue = double.parse(halalasToRiyalsText(balanceDueHalalas));
     final intTotal = (balanceDueHalalas / 100).round();
-       final wordsAmount =
-    '${arabicNumberToWords(intTotal)} ريال يمني لاغير';
- 
+    final wordsAmount =
+        '${arabicNumberToWords(intTotal)} ريال يمني لاغير';
+
     const borderSide = BorderSide(color: Color(0xFF2B4C7E), width: 0.85);
     const tableBorder = TableBorder(
       top: borderSide,
@@ -1286,9 +1349,9 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
               ),
               TableRow(
                 children: [
-                  _cell(meter.previousReading.toStringAsFixed(2),
+                  _cell(prevReadingDisplay.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
-                  _cell(meter.currentReading.toStringAsFixed(2),
+                  _cell(currReadingDisplay.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
                   _cell(consumption.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
@@ -1620,9 +1683,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   String _auditMonthFilter = 'الكل';
   String _auditSectionFilter = 'الكل';
 
-  // Admin Profile Control Center active view:
-  // 'dashboard' (Operational), 'profile', 'security', 'staff', 'settings', 'permissions', 'backup', 'notifications'
   String _adminActiveModule = 'dashboard';
+
+  @override
   void initState() {
     super.initState();
     _loadStore();
@@ -1649,6 +1712,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       try {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         _store = DawadiyaStore.fromJson(decoded);
+        for (final m in _store.meters) {
+          m.normalizeMonthsSequence();
+        }
       } catch (_) {
         _store = DawadiyaStore();
       }
@@ -1669,6 +1735,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Future<void> _saveStore({bool persistOnly = false}) async {
+    for (final m in _store.meters) {
+      m.normalizeMonthsSequence();
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_storageKey, jsonEncode(_store.toJson()));
     if (!persistOnly && mounted) {
@@ -1840,7 +1909,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Future<bool> _verifyAdminIdentityDialog({String reason = 'تأكيد هوية المسؤول'}) async {
+  Future<bool> _verifyAdminIdentityDialog(
+      {String reason = 'تأكيد هوية المسؤول'}) async {
     final passCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
     String? err;
@@ -1856,7 +1926,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               Expanded(
                 child: Text(
                   reason,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
@@ -2552,7 +2623,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  // [تعديل #4] إلغاء السحب لليسار لفتح قائمة الموظف والاكتفاء بالزر العلوي فقط
   Widget _buildLoginScaffold() {
     final isLocked = _store.securityLock.isLocked;
     return Scaffold(
@@ -2780,7 +2850,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       matchedByPhone = _session!.clientMeter;
     } else if (_store.meters.isNotEmpty) {
       for (final m in _store.meters) {
-        if (m.phone.trim().isNotEmpty) {
+        if (!m.isArchived && m.phone.trim().isNotEmpty) {
           matchedByPhone = m;
           break;
         }
@@ -2833,7 +2903,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  // [تعديل #3] حذف زر الخروج الموضح من الشريط العلوي في كل الأقسام (العميل، الموظف، المسؤول)
   Widget _buildMainScaffold() {
     final s = _session!;
     final isClient = s.role == UserRoleType.client;
@@ -3001,7 +3070,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: meter.billedMonths.map((m) {
+                  children: MeterRecord._sortMonthsChronologically(
+                          meter.billedMonths)
+                      .map((m) {
                     final paid = meter.isMonthPaid(m);
                     final note = meter.monthNotes[m];
                     return ActionChip(
@@ -3308,8 +3379,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Widget _buildMetersAndPaymentsTab(SessionInfo session) {
-    final canAddMeter = session.role == UserRoleType.admin;
+    final bool isAdmin = session.role == UserRoleType.admin;
+    final bool isStaff = session.role == UserRoleType.staff;
+    final bool canAddMeter = isAdmin;
+
     final filteredMeters = _store.meters.where((m) {
+      if (m.isArchived) return false;
       final matchesMonth = _selectedMonthFilter == 'جميع الشهور' ||
           m.billedMonths.contains(_selectedMonthFilter) ||
           m.createdMonth == _selectedMonthFilter;
@@ -3332,13 +3407,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               padding: const EdgeInsets.all(12),
               child: Column(
                 children: [
-                  if (session.role == UserRoleType.staff && session.staffAccount != null) ...[
+                  if (isStaff && session.staffAccount != null) ...[
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
                           child: Text(
-                            'الموظف: ${session.displayName} • الوظيفة: محصّل',
+                            'الموظف: ${session.displayName} • الوظيفة: محصّل (إضافة قراءة جديدة فقط)',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
@@ -3348,10 +3423,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         ),
                         TextButton.icon(
                           onPressed: _logout,
-                          icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                          icon: const Icon(Icons.logout,
+                              size: 18, color: Color(0xFFB3261E)),
                           label: const Text(
                             'خروج',
-                            style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                                color: Color(0xFFB3261E),
+                                fontWeight: FontWeight.bold),
                           ),
                         ),
                       ],
@@ -3423,20 +3501,30 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         Expanded(
           child: filteredMeters.isEmpty
               ? const Center(
-                  child: Text('لا توجد عدادات مطابقة للفلترة أو البحث الحالي.'),
+                  child: Text('لا توجد عدادات نشطة مطابقة للفلترة أو البحث الحالي.'),
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 20),
                   itemCount: filteredMeters.length,
                   itemBuilder: (ctx, i) {
                     final m = filteredMeters[i];
+                    final sortedMonths =
+                        MeterRecord._sortMonthsChronologically(m.billedMonths);
                     final activeMonth = _selectedMonthFilter == 'جميع الشهور'
-                        ? (m.billedMonths.isNotEmpty
-                            ? m.billedMonths.last
+                        ? (sortedMonths.isNotEmpty
+                            ? sortedMonths.last
                             : 'ديسمبر 2026')
                         : _selectedMonthFilter;
                     final monthPaid = m.isMonthPaid(activeMonth);
                     final monthAmt = m.amountForMonth(activeMonth);
+
+                    final double dispPrev =
+                        m.monthPreviousReadings[activeMonth] ?? m.previousReading;
+                    final double dispCurr =
+                        m.monthCurrentReadings[activeMonth] ?? m.currentReading;
+                    final double dispCons = (dispCurr - dispPrev) > 0
+                        ? (dispCurr - dispPrev)
+                        : 0.0;
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
@@ -3470,7 +3558,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             ),
                             Text('العداد (اسم المستخدم): ${m.meterUsername}'),
                             Text(
-                              'القراءة السابقة: ${m.previousReading} | الحالية: ${m.currentReading} | الاستهلاك: ${m.consumption} م³',
+                              'القراءة القديمة (التلقائية): $dispPrev | القراءة الحالية: $dispCurr | الاستهلاك: $dispCons م³',
+                            ),
+                            Text(
+                              'الأشهر المنسّقة: ${sortedMonths.join(' ← ')}',
+                              style: const TextStyle(
+                                  fontSize: 12, color: Colors.black54),
                             ),
                             Text(
                               'الشهر المحدد ($activeMonth): ${monthAmt.toStringAsFixed(2)} ر.س | المتبقي الكلي: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
@@ -3495,47 +3588,55 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               children: [
                                 OutlinedButton.icon(
                                   onPressed: () =>
-                                      _openEditMeterDialog(session, m),
-                                  icon: const Icon(Icons.edit, size: 18),
-                                  label: const Text('تعديل العداد / الأشهر'),
+                                      _openAddNewReadingDialog(session, m),
+                                  icon: const Icon(Icons.add_chart, size: 18),
+                                  label: Text(
+                                    isStaff
+                                        ? 'إضافة قراءة جديدة'
+                                        : 'إضافة قراءة / فاتورة جديدة',
+                                  ),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () => _openOfficialInvoiceDialog(
                                     m,
                                     activeMonth,
-                                    canEdit: true,
+                                    canEdit: isAdmin,
                                   ),
                                   icon:
                                       const Icon(Icons.receipt_long, size: 18),
                                   label: const Text('الفاتورة الرسمية'),
                                 ),
-                                FilledButton.icon(
-                                  onPressed: () => _handlePaymentAction(
-                                    session,
-                                    m,
-                                    activeMonth,
+                                if (!monthPaid || isAdmin)
+                                  FilledButton.icon(
+                                    onPressed: () => _handlePaymentAction(
+                                      session,
+                                      m,
+                                      activeMonth,
+                                    ),
+                                    icon: Icon(
+                                      monthPaid
+                                          ? Icons.undo
+                                          : Icons.payments_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      monthPaid
+                                          ? 'إلغاء سداد ($activeMonth)'
+                                          : 'تسديد ($activeMonth)',
+                                    ),
                                   ),
-                                  icon: Icon(
-                                    monthPaid
-                                        ? Icons.undo
-                                        : Icons.payments_outlined,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    monthPaid
-                                        ? 'إلغاء سداد ($activeMonth)'
-                                        : 'تسديد ($activeMonth)',
-                                  ),
-                                ),
-                                if (session.role == UserRoleType.admin)
-                                  IconButton(
-                                    tooltip: 'حذف العداد',
-                                    icon: const Icon(
-                                      Icons.delete_outline,
-                                      color: Color(0xFFB3261E),
+                                if (isAdmin)
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFB3261E),
+                                      side: const BorderSide(
+                                          color: Color(0xFFB3261E)),
                                     ),
                                     onPressed: () =>
-                                        _deleteMeter(session, m, activeMonth),
+                                        _archiveMeter(session, m, activeMonth),
+                                    icon: const Icon(Icons.archive_outlined,
+                                        size: 18),
+                                    label: const Text('أرشفة العداد'),
                                   ),
                               ],
                             ),
@@ -3780,17 +3881,22 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Future<void> _deleteMeter(
+  Future<void> _archiveMeter(
     SessionInfo session,
     MeterRecord meter,
     String activeMonth,
   ) async {
+    if (session.role != UserRoleType.admin) {
+      _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
+      return;
+    }
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تأكيد حذف العداد'),
+        title: const Text('تأكيد أرشفة العداد'),
         content: Text(
-          'هل أنت متأكد من حذف العداد رقم ${meter.meterNumber} الخاص بالعميل (${meter.clientName})؟',
+          'سيتم نقل العداد رقم ${meter.meterNumber} الخاص بالعميل (${meter.clientName}) إلى الأرشيف مع الحفاظ الكامل على فواتيره وحساباته وسجلاته دون حذف.',
         ),
         actions: [
           TextButton(
@@ -3798,30 +3904,55 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFB3261E)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('حذف'),
+            child: const Text('أرشفة العداد'),
           ),
         ],
       ),
     );
     if (confirm != true) return;
 
-    _store.meters.removeWhere((e) => e.id == meter.id);
+    final nowStamp = formatFullTimestamp(DateTime.now());
+    meter.isArchived = true;
+    meter.archivedAt = nowStamp;
+    meter.archivedBy = _actorLabel(session);
+
     _addLog(
-      category: 'meter_delete',
+      category: 'meter_archive',
       monthKey: activeMonth,
-      title: 'حذف عداد — ${_actorLabel(session)}',
+      title: 'أرشفة عداد — ${_actorLabel(session)}',
       details:
-          'تم حذف العداد رقم ${meter.meterNumber} للعميل: ${meter.clientName} (اسم المستخدم: ${meter.meterUsername}) بواسطة ${_actorLabel(session)}.',
+          'تم أرشفة العداد رقم ${meter.meterNumber} للعميل: ${meter.clientName} (اسم المستخدم: ${meter.meterUsername}) بواسطة ${_actorLabel(session)} دون حذف حساباته أو فواتيره.',
       actor: _actorLabel(session),
     );
     await _saveStore();
-    _showSnack('تم حذف العداد وتوثيقه في سجل الرقابة.');
+    _showSnack('تم نقل العداد إلى الأرشيف وتوثيق العملية في سجل الرقابة.');
   }
 
-  // [تعديل #1] حذف حقل البريد الإلكتروني من نافذة إضافة العداد وحساب العميل والفاتورة
+  Future<void> _restoreArchivedMeter(
+    SessionInfo session,
+    MeterRecord meter,
+  ) async {
+    if (session.role != UserRoleType.admin) return;
+    meter.isArchived = false;
+    meter.archivedAt = '';
+    meter.archivedBy = '';
+    final targetMonth = meter.billedMonths.isNotEmpty
+        ? meter.billedMonths.last
+        : 'ديسمبر 2026';
+
+    _addLog(
+      category: 'meter_archive',
+      monthKey: targetMonth,
+      title: 'استعادة عداد من الأرشيف — ${_actorLabel(session)}',
+      details:
+          'تمت استعادة العداد رقم ${meter.meterNumber} للعميل: ${meter.clientName} إلى العدادات النشطة بواسطة ${_actorLabel(session)}.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    _showSnack('تمت استعادة العداد من الأرشيف بنجاح.');
+  }
+
   Future<void> _openAddMeterDialog(
     SessionInfo session, {
     required String defaultMonth,
@@ -3843,7 +3974,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final squareCtrl = TextEditingController();
     final collectorCtrl = TextEditingController();
     final collectorPhoneCtrl = TextEditingController();
-    final prevCtrl = TextEditingController();
+    final prevCtrl = TextEditingController(text: '0');
     final currCtrl = TextEditingController();
     final unitPriceCtrl =
         TextEditingController(text: _store.defaultUnitPrice.toString());
@@ -3875,6 +4006,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           final arrearsVal = double.tryParse(arrearsCtrl.text.trim()) ?? 0.0;
           final paidVal = double.tryParse(paidPeriodCtrl.text.trim()) ?? 0.0;
 
+          final sortedDraftMonths =
+              MeterRecord._sortMonthsChronologically(selectedMonths.toList());
+
           final draftMeter = MeterRecord(
             id: 'draft',
             clientName: clientNameCtrl.text.trim(),
@@ -3887,8 +4021,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             previousReading: prevVal,
             currentReading: currVal,
             tariffPerUnit: priceVal,
-            billedMonths: selectedMonths.toList(),
+            billedMonths: sortedDraftMonths,
             createdMonth: chosenMonth,
+            monthPreviousReadings: {chosenMonth: prevVal},
+            monthCurrentReadings: {chosenMonth: currVal},
             accountNumber: accountNumCtrl.text.trim(),
             zoneName: zoneCtrl.text.trim(),
             squareName: squareCtrl.text.trim(),
@@ -4108,7 +4244,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 decimal: true),
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'القراءة السابقة',
+                              labelText: 'القراءة السابقة (الافتتاحية)',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
                               border: OutlineInputBorder(),
@@ -4270,7 +4406,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'الأشهر المرفقة للفاتورة:',
+                      'الأشهر المرفقة للفاتورة (تُنسّق تلقائياً بالترتيب الزمني):',
                       style:
                           TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                     ),
@@ -4333,10 +4469,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
                   final prev = double.tryParse(prevCtrl.text.trim()) ?? 0;
                   final curr = double.tryParse(currCtrl.text.trim()) ?? 0;
+                  if (curr < prev) {
+                    _showSnack(
+                      'القراءة الحالية لا يمكن أن تكون أقل من القراءة السابقة.',
+                      isError: true,
+                    );
+                    return;
+                  }
+
                   final effectivePrice =
                       priceVal > 0 ? priceVal : _store.defaultUnitPrice;
                   final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
                   final computedMonthCost = cons * effectivePrice;
+
+                  final sortedMonths = MeterRecord._sortMonthsChronologically(
+                      selectedMonths.toList());
 
                   final rec = MeterRecord(
                     id: DateTime.now().microsecondsSinceEpoch.toString(),
@@ -4351,8 +4498,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     previousReading: prev,
                     currentReading: curr,
                     tariffPerUnit: effectivePrice,
-                    billedMonths: selectedMonths.toList(),
+                    billedMonths: sortedMonths,
                     createdMonth: chosenMonth,
+                    monthPreviousReadings: {chosenMonth: prev},
+                    monthCurrentReadings: {chosenMonth: curr},
                     accountNumber: accountNumCtrl.text.trim(),
                     zoneName: zoneCtrl.text.trim(),
                     squareName: squareCtrl.text.trim(),
@@ -4378,7 +4527,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     monthKey: chosenMonth,
                     title: 'تسجيل عداد وفاتورة — ${_actorLabel(session)}',
                     details:
-                        'تم تسجيل العداد رقم ${rec.meterNumber} للعميل: ${rec.clientName} (العداد: ${rec.meterUsername}) وربط الفاتورة في شهر $chosenMonth بواسطة ${_actorLabel(session)} | المستحق: ${rec.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                        'تم تسجيل العداد رقم ${rec.meterNumber} للعميل: ${rec.clientName} (العداد: ${rec.meterUsername}) بقراءة سابقة $prev وحالية $curr وربط الفاتورة في شهر $chosenMonth بواسطة ${_actorLabel(session)} | المستحق: ${rec.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
                     actor: _actorLabel(session),
                   );
                   await _saveStore();
@@ -4395,260 +4544,171 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Future<void> _openEditMeterDialog(
+  Future<void> _openAddNewReadingDialog(
     SessionInfo session,
     MeterRecord meter,
   ) async {
-    final nameCtrl = TextEditingController(text: meter.clientName);
-    final prevCtrl =
-        TextEditingController(text: meter.previousReading.toString());
-    final currCtrl = TextEditingController(text: meter.currentReading.toString());
-    final passCtrl = TextEditingController(text: meter.password);
-    final invoiceNoteCtrl = TextEditingController(text: meter.invoiceNote);
+    final bool isAdmin = session.role == UserRoleType.admin;
+    final bool isStaff = session.role == UserRoleType.staff;
 
-    final monthsSet = meter.billedMonths.toSet();
-    String monthToAdd = kMonths2026.firstWhere(
-      (m) => !monthsSet.contains(m),
-      orElse: () => 'ديسمبر 2026',
-    );
-    String focusMonth =
-        monthsSet.isNotEmpty ? monthsSet.last : 'ديسمبر 2026';
+    if (isStaff &&
+        session.staffAccount != null &&
+        !session.staffAccount!.canRecordPayments &&
+        !session.staffAccount!.canManageMeters) {
+      _showSnack('لا تملك صلاحية إضافة قراءة جديدة.', isError: true);
+      return;
+    }
 
-    final manualAmountCtrl = TextEditingController(
-      text: meter.customMonthAmounts.containsKey(focusMonth)
-          ? meter.customMonthAmounts[focusMonth]!.toStringAsFixed(2)
-          : '',
-    );
+    meter.normalizeMonthsSequence();
+    final double autoPrevReading = meter.currentReading;
 
-    final monthNoteControllers = <String, TextEditingController>{
-      for (final m in kMonths2026)
-        m: TextEditingController(text: meter.monthNotes[m] ?? ''),
-    };
+    String defaultNextMonth = 'ديسمبر 2026';
+    final existingIndices = meter.billedMonths
+        .map((m) => kMonths2026.indexOf(m))
+        .where((idx) => idx >= 0)
+        .toList();
+    if (existingIndices.isNotEmpty) {
+      existingIndices.sort();
+      final maxIdx = existingIndices.last;
+      if (maxIdx + 1 < kMonths2026.length) {
+        defaultNextMonth = kMonths2026[maxIdx + 1];
+      } else {
+        defaultNextMonth = kMonths2026[maxIdx];
+      }
+    }
+
+    String chosenMonth = defaultNextMonth;
+    final newReadingCtrl = TextEditingController();
+    final noteCtrl =
+        TextEditingController(text: meter.monthNotes[chosenMonth] ?? '');
+    final manualAmountCtrl = TextEditingController();
 
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
-          final pVal =
-              double.tryParse(prevCtrl.text.trim()) ?? meter.previousReading;
-          final cVal =
-              double.tryParse(currCtrl.text.trim()) ?? meter.currentReading;
-          final cons = (cVal - pVal) > 0 ? (cVal - pVal) : 0.0;
-          final count = monthsSet.isEmpty ? 1 : monthsSet.length;
+          final enteredNew = double.tryParse(newReadingCtrl.text.trim());
+          final hasNewReading = enteredNew != null;
+          final isValidReading =
+              hasNewReading && enteredNew >= autoPrevReading;
+          final consumption =
+              isValidReading ? (enteredNew - autoPrevReading) : 0.0;
           final tariff = _store.defaultUnitPrice;
-          final expectedMonthPrice = cons > 0
-              ? double.parse(((cons * tariff) / count).toStringAsFixed(2))
-              : 35.0;
-
-          final typedManual = double.tryParse(manualAmountCtrl.text.trim());
-          final hasManualPrice =
-              manualAmountCtrl.text.trim().isNotEmpty && typedManual != null;
-          final priceDiffers =
-              hasManualPrice && (typedManual - expectedMonthPrice).abs() > 0.009;
+          final computedAmount =
+              double.parse((consumption * tariff).toStringAsFixed(2));
 
           return AlertDialog(
-            title: Text('تعديل بيانات العداد رقم ${meter.meterNumber}'),
+            title: Text(
+              'إضافة قراءة / فاتورة جديدة — عداد ${meter.meterNumber}',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'اسم العداد / اسم العميل',
-                      border: OutlineInputBorder(),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF2F8),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: prevCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setLocal(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'القراءة السابقة',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: currCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setLocal(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'القراءة الحالية',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: passCtrl,
-                    decoration: InputDecoration(
-                      labelText:
-                          'كلمة مرور حساب العميل (${meter.meterUsername})',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'إضافة شهر / فاتورة للعداد:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: monthToAdd,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                          ),
-                          items: kMonths2026
-                              .map((m) =>
-                                  DropdownMenuItem(value: m, child: Text(m)))
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) setLocal(() => monthToAdd = v);
-                          },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'العميل: ${meter.clientName} (${meter.meterUsername})',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () {
-                          setLocal(() {
-                            monthsSet.add(monthToAdd);
-                            focusMonth = monthToAdd;
-                            manualAmountCtrl.text =
-                                meter.customMonthAmounts.containsKey(focusMonth)
-                                    ? meter.customMonthAmounts[focusMonth]!
-                                        .toStringAsFixed(2)
-                                    : '';
-                          });
-                        },
-                        child: const Text('+ إضافة شهر'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    children: kMonths2026.map((m) {
-                      final inc = monthsSet.contains(m);
-                      return FilterChip(
-                        label: Text(m, style: const TextStyle(fontSize: 11.5)),
-                        selected: inc,
-                        onSelected: (sel) {
-                          setLocal(() {
-                            if (sel) {
-                              monthsSet.add(m);
-                              focusMonth = m;
-                              manualAmountCtrl.text =
-                                  meter.customMonthAmounts.containsKey(m)
-                                      ? meter.customMonthAmounts[m]!
-                                          .toStringAsFixed(2)
-                                      : '';
-                            } else if (monthsSet.length > 1) {
-                              monthsSet.remove(m);
-                            }
-                          });
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const Divider(height: 20),
-                  const Text(
-                    'المبلغ اليدوي / التسعيرة المخصصة للفاتورة:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    value: focusMonth,
-                    decoration: const InputDecoration(
-                      labelText: 'الشهر المستهدف للمبلغ اليدوي',
-                      border: OutlineInputBorder(),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        const SizedBox(height: 4),
+                        Text(
+                          'الأشهر المنسّقة للعداد: ${meter.billedMonths.join(' ← ')}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
                     ),
-                    items: monthsSet
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: chosenMonth,
+                    decoration: const InputDecoration(
+                      labelText: 'شهر القراءة / الفاتورة الجديدة (2026)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: kMonths2026
                         .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                         .toList(),
                     onChanged: (v) {
                       if (v != null) {
                         setLocal(() {
-                          focusMonth = v;
-                          manualAmountCtrl.text =
-                              meter.customMonthAmounts.containsKey(v)
-                                  ? meter.customMonthAmounts[v]!
-                                      .toStringAsFixed(2)
-                                  : '';
+                          chosenMonth = v;
+                          noteCtrl.text = meter.monthNotes[v] ?? '';
                         });
                       }
                     },
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    key: ValueKey('prev_locked_$autoPrevReading'),
+                    initialValue: autoPrevReading.toString(),
+                    readOnly: true,
+                    enabled: false,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'القراءة القديمة (تلقائية من الشهر السابق / تسجيل العداد)',
+                      border: OutlineInputBorder(),
+                      filled: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
-                    controller: manualAmountCtrl,
+                    controller: newReadingCtrl,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     onChanged: (_) => setLocal(() {}),
-                    decoration: InputDecoration(
-                      labelText:
-                          'أدخل المبلغ يدوياً (أو اتركه فارغاً للتسعيرة المخصصة: ${expectedMonthPrice.toStringAsFixed(2)} ر.س)',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  if (priceDiffers) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF4E5),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFED6C02)),
-                      ),
-                      child: Text(
-                        'تنبيه (${_actorLabel(session)}): المبلغ المدخل يدوياً (${typedManual!.toStringAsFixed(2)} ر.س) مختلف عن التسعيرة المخصصة (${expectedMonthPrice.toStringAsFixed(2)} ر.س).',
-                        style: const TextStyle(
-                          color: Color(0xFF9A3412),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: invoiceNoteCtrl,
-                    maxLines: 2,
                     decoration: const InputDecoration(
-                      labelText: 'ملاحظة عامة للفاتورة (اختياري)',
+                      labelText: 'أدخل القراءة الجديدة (الحالية)',
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'ملاحظات لكل فاتورة / شهر:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  ...monthsSet.map(
-                    (m) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: TextField(
-                        controller: monthNoteControllers[m],
-                        decoration: InputDecoration(
-                          labelText: 'ملاحظة فاتورة ($m)',
-                          border: const OutlineInputBorder(),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                        ),
+                  const SizedBox(height: 8),
+                  if (hasNewReading && !isValidReading)
+                    const Text(
+                      'القراءة الجديدة يجب أن تكون أكبر من أو تساوي القراءة القديمة التلقائية.',
+                      style: TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
                       ),
+                    )
+                  else
+                    Text(
+                      'الاستهلاك المحسوب: ${consumption.toStringAsFixed(2)} م³ | قيمة الفاتورة التلقائية: ${computedAmount.toStringAsFixed(2)} ر.س',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                        color: Color(0xFF0A2540),
+                      ),
+                    ),
+                  if (isAdmin) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: manualAmountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText:
+                            'تخصيص مبلغ يدوي للشهر (اختياري للمسؤول — الافتراضي: ${computedAmount.toStringAsFixed(2)})',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة القراءة / الفاتورة (اختياري)',
+                      border: OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -4659,68 +4719,76 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('إلغاء'),
               ),
-              FilledButton(
+              FilledButton.icon(
+                icon: const Icon(Icons.save),
                 onPressed: () async {
-                  final oldPass = meter.password;
-                  final newPass = passCtrl.text.trim().isEmpty
-                      ? meter.password
-                      : passCtrl.text.trim();
-                  meter.clientName = nameCtrl.text.trim().isEmpty
-                      ? meter.clientName
-                      : nameCtrl.text.trim();
-                  meter.previousReading = pVal;
-                  meter.currentReading = cVal;
-                  meter.tariffPerUnit = _store.defaultUnitPrice;
-                  meter.password = newPass;
-                  meter.billedMonths = monthsSet.toList();
-                  meter.invoiceNote = invoiceNoteCtrl.text.trim();
-
-                  if (hasManualPrice && typedManual > 0) {
-                    meter.customMonthAmounts[focusMonth] =
-                        double.parse(typedManual.toStringAsFixed(2));
-                  } else if (manualAmountCtrl.text.trim().isEmpty) {
-                    meter.customMonthAmounts.remove(focusMonth);
+                  if (newReadingCtrl.text.trim().isEmpty ||
+                      enteredNew == null ||
+                      enteredNew < autoPrevReading) {
+                    _showSnack(
+                      'يرجى إدخال قراءة جديدة صحيحة أكبر من أو تساوي القراءة القديمة ($autoPrevReading).',
+                      isError: true,
+                    );
+                    return;
                   }
 
-                  for (final m in kMonths2026) {
-                    final noteText = monthNoteControllers[m]?.text.trim() ?? '';
-                    if (noteText.isEmpty) {
-                      meter.monthNotes.remove(m);
-                    } else {
-                      meter.monthNotes[m] = noteText;
+                  final double prevLocked = autoPrevReading;
+                  final double currNew = enteredNew;
+                  final double cons = (currNew - prevLocked) > 0
+                      ? (currNew - prevLocked)
+                      : 0.0;
+                  final double tariffRate = _store.defaultUnitPrice;
+
+                  double monthBillAmount =
+                      double.parse((cons * tariffRate).toStringAsFixed(2));
+                  if (isAdmin && manualAmountCtrl.text.trim().isNotEmpty) {
+                    final parsedManual =
+                        double.tryParse(manualAmountCtrl.text.trim());
+                    if (parsedManual != null && parsedManual >= 0) {
+                      monthBillAmount =
+                          double.parse(parsedManual.toStringAsFixed(2));
                     }
                   }
 
-                  final targetMonth = meter.billedMonths.isNotEmpty
-                      ? meter.billedMonths.last
-                      : 'ديسمبر 2026';
+                  meter.previousReading = prevLocked;
+                  meter.currentReading = currNew;
+                  meter.tariffPerUnit = tariffRate;
+                  meter.monthPreviousReadings[chosenMonth] = prevLocked;
+                  meter.monthCurrentReadings[chosenMonth] = currNew;
 
-                  if (oldPass != newPass) {
-                    _addLog(
-                      category: 'password',
-                      monthKey: targetMonth,
-                      title: 'تعديل كلمة مرور عميل — ${_actorLabel(session)}',
-                      details:
-                          'تم تحديث كلمة مرور العداد رقم ${meter.meterNumber} (${meter.clientName} / ${meter.meterUsername}).',
-                      actor: _actorLabel(session),
-                    );
+                  if (!meter.billedMonths.contains(chosenMonth)) {
+                    meter.billedMonths.add(chosenMonth);
+                  }
+                  meter.normalizeMonthsSequence();
+
+                  if (monthBillAmount > 0 ||
+                      meter.customMonthAmounts.containsKey(chosenMonth)) {
+                    meter.customMonthAmounts[chosenMonth] = monthBillAmount;
+                  }
+
+                  final noteVal = noteCtrl.text.trim();
+                  if (noteVal.isEmpty) {
+                    meter.monthNotes.remove(chosenMonth);
+                  } else {
+                    meter.monthNotes[chosenMonth] = noteVal;
                   }
 
                   _addLog(
                     category: 'meter_edit',
-                    monthKey: targetMonth,
+                    monthKey: chosenMonth,
                     title:
-                        'تحديث بيانات العداد رقم ${meter.meterNumber} — ${_actorLabel(session)}',
+                        'إضافة قراءة / فاتورة جديدة ($chosenMonth) — ${_actorLabel(session)}',
                     details:
-                        'العميل: ${meter.clientName} | المستحق: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س${priceDiffers ? ' | تنبيه: سعر يدوي مختلف عن التسعيرة المخصصة' : ''}',
+                        'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $chosenMonth | القراءة القديمة التلقائية: $prevLocked | القراءة الجديدة: $currNew | الاستهلاك: ${cons.toStringAsFixed(2)} م³ | قيمة الفاتورة: ${monthBillAmount.toStringAsFixed(2)} ر.س.',
                     actor: _actorLabel(session),
                   );
 
                   await _saveStore();
                   if (mounted) Navigator.pop(ctx);
-                  _showSnack('تم حفظ وتوثيق تعديلات العداد.');
+                  _showSnack(
+                      'تمت إضافة القراءة الجديدة وتنسيق الأشهر وحفظ الفاتورة.');
                 },
-                child: const Text('حفظ وتوثيق'),
+                label: const Text('حفظ القراءة الجديدة'),
               ),
             ],
           );
@@ -4736,6 +4804,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   ) async {
     final alreadyPaid = meter.isMonthPaid(month);
     if (alreadyPaid) {
+      if (session.role != UserRoleType.admin) {
+        _showSnack('إلغاء السداد متاح للمسؤول فقط وليس للموظف.',
+            isError: true);
+        return;
+      }
       final prevAmt = meter.amountForMonth(month);
       meter.paidMonths.remove(month);
       _addLog(
@@ -4915,46 +4988,50 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
 
-                      final int paidHalalas = riyalsToHalalas(entered);
-    final int dueHalalas = riyalsToHalalas(dueAmount);
-    final int deltaHalalas = paidHalalas - dueHalalas;
+                  final int paidHalalas = riyalsToHalalas(entered);
+                  final int dueHalalas = riyalsToHalalas(dueAmount);
+                  final int deltaHalalas = paidHalalas - dueHalalas;
 
-    final paidAmt = double.parse(halalasToRiyalsText(paidHalalas));
-    final delta = double.parse(halalasToRiyalsText(deltaHalalas));
+                  final paidAmt =
+                      double.parse(halalasToRiyalsText(paidHalalas));
 
-    if (isWalletMode) {
-      final int currentWalletHalalas = riyalsToHalalas(meter.walletBalance);
-      meter.walletBalance = double.parse(
-        halalasToRiyalsText(currentWalletHalalas - paidHalalas),
-      );
-    }
+                  if (isWalletMode) {
+                    final int currentWalletHalalas =
+                        riyalsToHalalas(meter.walletBalance);
+                    meter.walletBalance = double.parse(
+                      halalasToRiyalsText(currentWalletHalalas - paidHalalas),
+                    );
+                  }
 
-    if (!meter.billedMonths.contains(month)) {
-      meter.billedMonths.add(month);
-    }
-    meter.paidMonths.add(month);
-    meter.lastPaidAmount = paidAmt;
-    meter.lastPaidDate = formatFullTimestamp(DateTime.now());
+                  if (!meter.billedMonths.contains(month)) {
+                    meter.billedMonths.add(month);
+                  }
+                  meter.normalizeMonthsSequence();
+                  meter.paidMonths.add(month);
+                  meter.lastPaidAmount = paidAmt;
+                  meter.lastPaidDate = formatFullTimestamp(DateTime.now());
 
-    String outcomeDesc;
-    if (deltaHalalas.abs() < 1) {
-      outcomeDesc =
-          'سداد كامل (${halalasToRiyalsText(paidHalalas)} ر.ي)';
-    } else if (deltaHalalas > 0) {
-      if (!isWalletMode) {
-        final int currentWalletHalalas = riyalsToHalalas(meter.walletBalance);
-        meter.walletBalance = double.parse(
-          halalasToRiyalsText(currentWalletHalalas + deltaHalalas),
-        );
-      }
-      outcomeDesc = isWalletMode
-          ? 'سداد من المحفظة (المتبقي في المحفظة: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)'
-          : 'دفع زيادة (${halalasToRiyalsText(deltaHalalas)} ر.ي) إلى رصيد المحفظة (الرصيد الحالي: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)';
-    } else {
-      meter.customMonthAmounts[month] = paidAmt;
-      outcomeDesc =
-          'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - الفرق المتبقي بالسالب: ${halalasToRiyalsText(deltaHalalas)} ر.ي';
-    }
+                  String outcomeDesc;
+                  if (deltaHalalas.abs() < 1) {
+                    outcomeDesc =
+                        'سداد كامل (${halalasToRiyalsText(paidHalalas)} ر.ي)';
+                  } else if (deltaHalalas > 0) {
+                    if (!isWalletMode) {
+                      final int currentWalletHalalas =
+                          riyalsToHalalas(meter.walletBalance);
+                      meter.walletBalance = double.parse(
+                        halalasToRiyalsText(
+                            currentWalletHalalas + deltaHalalas),
+                      );
+                    }
+                    outcomeDesc = isWalletMode
+                        ? 'سداد من المحفظة (المتبقي في المحفظة: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)'
+                        : 'دفع زيادة (${halalasToRiyalsText(deltaHalalas)} ر.ي) إلى رصيد المحفظة (الرصيد الحالي: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)';
+                  } else {
+                    meter.customMonthAmounts[month] = paidAmt;
+                    outcomeDesc =
+                        'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - الفرق المتبقي بالسالب: ${halalasToRiyalsText(deltaHalalas)} ر.ي';
+                  }
 
                   _addLog(
                     category: 'payment',
@@ -4981,12 +5058,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   Widget _buildRevenueArchiveTab(SessionInfo session) {
     final isAdmin = session.role == UserRoleType.admin;
-    final totalMetersCount = _store.meters.length;
+    final activeMeters = _store.meters.where((m) => !m.isArchived).toList();
+    final archivedMeters = _store.meters.where((m) => m.isArchived).toList();
+    final totalMetersCount = activeMeters.length;
 
-    final paidMetersForMonth = _store.meters
+    final paidMetersForMonth = activeMeters
         .where((m) => m.isMonthPaid(_revenueSpecificMonth))
         .toList();
-    final unpaidMetersForMonth = _store.meters
+    final unpaidMetersForMonth = activeMeters
         .where(
           (m) =>
               m.billedMonths.contains(_revenueSpecificMonth) &&
@@ -4994,45 +5073,54 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         )
         .toList();
 
-        int monthIncomeHalalas = 0;
+    int monthIncomeHalalas = 0;
     int monthRemainingHalalas = 0;
-    for (final m in _store.meters) {
-      final int amtHalalas = riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
+    for (final m in activeMeters) {
+      final int amtHalalas =
+          riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
       if (m.isMonthPaid(_revenueSpecificMonth)) {
         monthIncomeHalalas += amtHalalas;
       } else if (m.billedMonths.contains(_revenueSpecificMonth)) {
         monthRemainingHalalas += amtHalalas;
       }
     }
-    final double monthIncome = double.parse(halalasToRiyalsText(monthIncomeHalalas));
-    final double monthRemaining = double.parse(halalasToRiyalsText(monthRemainingHalalas));
+    final double monthIncome =
+        double.parse(halalasToRiyalsText(monthIncomeHalalas));
+    final double monthRemaining =
+        double.parse(halalasToRiyalsText(monthRemainingHalalas));
 
     int monthExpensesHalalas = 0;
     int allExpensesHalalas = 0;
     for (final e in _store.maintenanceExpenses) {
       final int expHalalas = riyalsToHalalas(e.amount);
       allExpensesHalalas += expHalalas;
-      if (e.monthKey == _revenueSpecificMonth) monthExpensesHalalas += expHalalas;
+      if (e.monthKey == _revenueSpecificMonth) {
+        monthExpensesHalalas += expHalalas;
+      }
     }
-    final double monthExpenses = double.parse(halalasToRiyalsText(monthExpensesHalalas));
-    final double allExpenses = double.parse(halalasToRiyalsText(allExpensesHalalas));
+    final double monthExpenses =
+        double.parse(halalasToRiyalsText(monthExpensesHalalas));
+    final double allExpenses =
+        double.parse(halalasToRiyalsText(allExpensesHalalas));
 
     final int scopeExpensesHalalas =
         _revenueAllMonths ? allExpensesHalalas : monthExpensesHalalas;
     final int monthNetHalalas = monthIncomeHalalas - monthExpensesHalalas;
-    final double scopeExpenses = double.parse(halalasToRiyalsText(scopeExpensesHalalas));
+    final double scopeExpenses =
+        double.parse(halalasToRiyalsText(scopeExpensesHalalas));
     final double monthNet = double.parse(halalasToRiyalsText(monthNetHalalas));
 
     int projectTotalBilledHalalas = 0;
     int projectTotalArrearsHalalas = 0;
     if (_revenueAllMonths) {
-      for (final m in _store.meters) {
+      for (final m in activeMeters) {
         projectTotalBilledHalalas += riyalsToHalalas(m.totalBilledAmount);
         projectTotalArrearsHalalas += riyalsToHalalas(m.totalUnpaidAmount);
       }
     } else {
-      for (final m in _store.meters) {
-        final int amtHalalas = riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
+      for (final m in activeMeters) {
+        final int amtHalalas =
+            riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
         projectTotalBilledHalalas += amtHalalas;
         if (m.billedMonths.contains(_revenueSpecificMonth) &&
             !m.isMonthPaid(_revenueSpecificMonth)) {
@@ -5085,10 +5173,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     if (isAdmin)
                       TextButton.icon(
                         onPressed: _logout,
-                        icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                        icon: const Icon(Icons.logout,
+                            size: 18, color: Color(0xFFB3261E)),
                         label: const Text(
                           'خروج',
-                          style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                              color: Color(0xFFB3261E),
+                              fontWeight: FontWeight.bold),
                         ),
                       ),
                   ],
@@ -5101,12 +5192,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     children: [
                       FilledButton.icon(
                         onPressed: _openAdminControlCenterDialog,
-                        icon: const Icon(Icons.admin_panel_settings, size: 18),
+                        icon:
+                            const Icon(Icons.admin_panel_settings, size: 18),
                         label: const Text('مركز تحكم المسؤول والأمان'),
                       ),
                       OutlinedButton.icon(
                         onPressed: _openMaintenanceExpensesDialog,
-                        icon: const Icon(Icons.build_circle_outlined, size: 18),
+                        icon:
+                            const Icon(Icons.build_circle_outlined, size: 18),
                         label: const Text('مصروفات الصيانة'),
                       ),
                     ],
@@ -5195,7 +5288,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      'مجموع عدد العدادات المسجلة بالنظام: $totalMetersCount',
+                      'مجموع عدد العدادات النشطة المسجلة بالنظام: $totalMetersCount (المؤرشفة: ${archivedMeters.length})',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                     ),
@@ -5362,6 +5455,51 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             ),
           ),
         ),
+        if (isAdmin && archivedMeters.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'أرشيف العدادات المحفوظة (${archivedMeters.length})',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...archivedMeters.map(
+                    (am) => Card(
+                      color: const Color(0xFFF7FAFD),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        title: Text(
+                          '${am.clientName} — عداد رقم ${am.meterNumber}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                        ),
+                        trailing: TextButton.icon(
+                          onPressed: () =>
+                              _restoreArchivedMeter(session, am),
+                          icon: const Icon(Icons.unarchive),
+                          label: const Text('استعادة'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (isAdmin) ...[
           const SizedBox(height: 12),
           _buildAdminDepositApprovalsCard(),
@@ -5615,7 +5753,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     _store.adminEmail = newEmail;
                   }
                   if (newPass.isNotEmpty) {
-                    _store.adminPassword = newPass;
+                    _store.adminPassword =
+                        PasswordSecurityUtil.hashPassword(newPass);
                   }
                   adminPassCtrl.clear();
                   _addLog(
@@ -5694,7 +5833,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       name: name,
                       employeeNumber: empNo,
                       username: u,
-                      password: p,
+                      password: PasswordSecurityUtil.hashPassword(p),
+                      canManageMeters: false,
+                      canRecordPayments: true,
+                      canViewArchive: true,
                     ),
                   );
                   _addLog(
@@ -5702,7 +5844,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     monthKey: _selectedMonthFilter,
                     title: 'إضافة موظف — ${_actorLabel(session)}',
                     details:
-                        'تمت إضافة الموظف: $name (رقم الموظف: $empNo | اسم المستخدم: $u) وتحديث المخزن المحلي فوراً.',
+                        'تمت إضافة الموظف: $name (رقم الموظف: $empNo | اسم المستخدم: $u) بصلاحية إضافة قراءة جديدة وتسديد فقط.',
                     actor: _actorLabel(session),
                   );
                   empNameCtrl.clear();
@@ -5742,7 +5884,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               final newPass = await _promptNewPassword(
                                   '${st.name} (${st.username})');
                               if (newPass != null && newPass.isNotEmpty) {
-                                st.password = newPass;
+                                st.password =
+                                    PasswordSecurityUtil.hashPassword(newPass);
                                 _addLog(
                                   category: 'password',
                                   monthKey: _selectedMonthFilter,
@@ -5842,7 +5985,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  // [تعديل #2] تحسين المساحة والتمرير في سجل الرقابة لتصفح مريح
   Widget _buildAuditTab() {
     final monthScopedLogs = _store.logs.where((e) {
       return _auditMonthFilter == 'الكل' || e.monthKey == _auditMonthFilter;
@@ -5850,14 +5992,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     final addedLogs =
         monthScopedLogs.where((e) => e.category == 'meter_add').toList();
-    final deletedLogs =
-        monthScopedLogs.where((e) => e.category == 'meter_delete').toList();
+    final archivedLogs =
+        monthScopedLogs.where((e) => e.category == 'meter_archive').toList();
 
     final displayedEntries = monthScopedLogs.where((e) {
       if (_auditSectionFilter == 'تسجيل العدادات') {
         return e.category == 'meter_add';
-      } else if (_auditSectionFilter == 'حذف العدادات') {
-        return e.category == 'meter_delete';
+      } else if (_auditSectionFilter == 'أرشفة العدادات') {
+        return e.category == 'meter_archive';
       } else if (_auditSectionFilter == 'تعديلات كلمات المرور') {
         return e.category == 'password';
       }
@@ -5918,14 +6060,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'رقابة حذف العدادات ($monthLabel): عدد المحذوفة ${deletedLogs.length}',
+                        'رقابة أرشفة العدادات ($monthLabel): عدد المؤرشفة ${archivedLogs.length}',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 12.5,
-                          color: Color(0xFFB3261E),
+                          color: Color(0xFF0A2540),
                         ),
                       ),
-                      ...deletedLogs.map(
+                      ...archivedLogs.map(
                         (l) => Text(
                           '• ${l.details} (${l.actor})',
                           style: const TextStyle(fontSize: 11.5),
@@ -5953,11 +6095,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           setState(() => _auditSectionFilter = 'تسجيل العدادات'),
                     ),
                     ChoiceChip(
-                      label: const Text('رقابة حذف العدادات',
+                      label: const Text('رقابة أرشفة العدادات',
                           style: TextStyle(fontSize: 12)),
-                      selected: _auditSectionFilter == 'حذف العدادات',
+                      selected: _auditSectionFilter == 'أرشفة العدادات',
                       onSelected: (_) =>
-                          setState(() => _auditSectionFilter = 'حذف العدادات'),
+                          setState(() => _auditSectionFilter = 'أرشفة العدادات'),
                     ),
                     ChoiceChip(
                       label: const Text('تعديلات كلمات المرور',
@@ -6024,7 +6166,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-
   Widget _buildStaffWorkspace(SessionInfo session) {
     final staff = session.staffAccount;
     if (staff == null) {
@@ -6040,7 +6181,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${staff.name} (${staff.username}) • محصّل',
+                  '${staff.name} (${staff.username}) • محصّل (إضافة قراءة جديدة فقط)',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
@@ -6050,10 +6191,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
               TextButton.icon(
                 onPressed: _logout,
-                icon: const Icon(Icons.logout, size: 18, color: Color(0xFFB3261E)),
+                icon: const Icon(Icons.logout,
+                    size: 18, color: Color(0xFFB3261E)),
                 label: const Text(
                   'خروج',
-                  style: TextStyle(color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      color: Color(0xFFB3261E), fontWeight: FontWeight.bold),
                 ),
               ),
             ],
@@ -6065,7 +6208,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Future<void> _openMaintenanceExpensesDialog() async {
-    // قسم خاص بالمسؤول فقط
     if (_session?.role != UserRoleType.admin) return;
 
     final titleCtrl = TextEditingController();
@@ -6084,7 +6226,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final filtered = _store.maintenanceExpenses
-              .where((e) => filterMonth == 'جميع الشهور' || e.monthKey == filterMonth)
+              .where(
+                  (e) => filterMonth == 'جميع الشهور' || e.monthKey == filterMonth)
               .toList();
           double filteredTotal = 0;
           for (final e in filtered) {
@@ -6241,14 +6384,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      editingId == null ? 'إضافة صيانة جديدة:' : 'تعديل الصيانة:',
+                      editingId == null
+                          ? 'إضافة صيانة جديدة:'
+                          : 'تعديل الصيانة:',
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
                     TextField(
                       controller: titleCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'ما الذي تمت صيانته؟ (مثال: مضخة، عداد، خط مياه)',
+                        labelText:
+                            'ما الذي تمت صيانته؟ (مثال: مضخة، عداد، خط مياه)',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -6300,9 +6446,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: FilledButton.icon(
                             onPressed: saveExpense,
-                            icon: Icon(editingId == null ? Icons.add : Icons.save),
-                            label: Text(
-                                editingId == null ? 'إضافة المصروف' : 'حفظ التعديل'),
+                            icon: Icon(
+                                editingId == null ? Icons.add : Icons.save),
+                            label: Text(editingId == null
+                                ? 'إضافة المصروف'
+                                : 'حفظ التعديل'),
                           ),
                         ),
                         if (editingId != null) ...[
@@ -6370,7 +6518,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 if (e.notes.isNotEmpty)
                                   Text(e.notes,
                                       style: const TextStyle(
-                                          fontSize: 12.5, color: Colors.black87)),
+                                          fontSize: 12.5,
+                                          color: Colors.black87)),
                                 Text(e.createdAt,
                                     style: const TextStyle(
                                         fontSize: 11.5, color: Colors.black54)),
@@ -6387,9 +6536,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                           amountCtrl.text = e.amount.toString();
                                           notesCtrl.text = e.notes;
                                           performerCtrl.text = e.performedBy;
-                                          formMonth = kMonths2026.contains(e.monthKey)
-                                              ? e.monthKey
-                                              : formMonth;
+                                          formMonth =
+                                              kMonths2026.contains(e.monthKey)
+                                                  ? e.monthKey
+                                                  : formMonth;
                                         });
                                       },
                                     ),
@@ -6444,7 +6594,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final staffEmpNoCtrl = TextEditingController();
     final staffUserCtrl = TextEditingController();
     final staffPassCtrl = TextEditingController();
-    bool canManageMeters = true;
+    bool canManageMeters = false;
     bool canRecordPayments = true;
     bool canViewArchive = true;
 
@@ -6510,7 +6660,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  if (activeSection == 'profile' || activeSection == 'dashboard') ...[
+                  if (activeSection == 'profile' ||
+                      activeSection == 'dashboard') ...[
                     TextField(
                       controller: dispNameCtrl,
                       decoration: const InputDecoration(
@@ -6548,12 +6699,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       onPressed: () async {
                         final u = adminUserCtrl.text.trim();
                         if (!isValidAdminUsername(u)) {
-                          _showSnack('اسم مستخدم المسؤول غير صالح.', isError: true);
+                          _showSnack('اسم مستخدم المسؤول غير صالح.',
+                              isError: true);
                           return;
                         }
-                        _store.adminDisplayName = dispNameCtrl.text.trim().isEmpty
-                            ? 'المسؤول العام'
-                            : dispNameCtrl.text.trim();
+                        _store.adminDisplayName =
+                            dispNameCtrl.text.trim().isEmpty
+                                ? 'المسؤول العام'
+                                : dispNameCtrl.text.trim();
                         _store.adminUsername = u;
                         _store.adminEmail = adminEmailCtrl.text.trim();
                         final np = adminPassCtrl.text.trim();
@@ -6565,12 +6718,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             );
                             return;
                           }
-                          _store.adminPassword = PasswordSecurityUtil.hashPassword(np);
+                          _store.adminPassword =
+                              PasswordSecurityUtil.hashPassword(np);
                           adminPassCtrl.clear();
                         }
                         _addSecurityEvent(
                           eventType: 'تحديث بيانات المسؤول',
-                          description: 'تم تحديث بيانات حساب المسؤول وحفظها.',
+                          description:
+                              'تم تحديث بيانات حساب المسؤول وحفظها.',
                         );
                         await _saveStore();
                         setLocal(() {});
@@ -6583,7 +6738,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     SwitchListTile(
                       value: twoFaEnabled,
                       onChanged: (v) => setLocal(() => twoFaEnabled = v),
-                      title: const Text('تفعيل التحقق بخطوتين (2FA) لحساب المسؤول'),
+                      title: const Text(
+                          'تفعيل التحقق بخطوتين (2FA) لحساب المسؤول'),
                     ),
                     TextField(
                       controller: pinCtrl,
@@ -6622,7 +6778,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               _store.securityLock.lockedUntil = null;
                               _addSecurityEvent(
                                 eventType: 'فك الحظر المؤقت',
-                                description: 'قام المسؤول بفك الحظر المؤقت عن تسجيل الدخول.',
+                                description:
+                                    'قام المسؤول بفك الحظر المؤقت عن تسجيل الدخول.',
                               );
                               await _saveStore();
                               setLocal(() {});
@@ -6634,12 +6791,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ],
                     ),
                     const Divider(height: 18),
-                    const Text('الجلسات المسجلة:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('الجلسات المسجلة:',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                     ..._store.adminSessions.take(8).map(
                           (s) => ListTile(
                             dense: true,
-                            title: Text('${s.deviceLabel} (${s.isActive ? 'نشطة' : 'منتهية'})'),
-                            subtitle: Text('دخول: ${s.loginTime} • آخر نشاط: ${s.lastActivity}'),
+                            title: Text(
+                                '${s.deviceLabel} (${s.isActive ? 'نشطة' : 'منتهية'})'),
+                            subtitle: Text(
+                                'دخول: ${s.loginTime} • آخر نشاط: ${s.lastActivity}'),
                             trailing: s.isActive
                                 ? TextButton(
                                     onPressed: () async {
@@ -6653,7 +6813,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           ),
                         ),
                     const Divider(height: 14),
-                    const Text('سجل الأحداث الأمنية:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('سجل الأحداث الأمنية:',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                     ..._store.securityEvents.take(10).map(
                           (ev) => Text(
                             '• [${ev.eventType}] ${ev.description} (${ev.timestamp})',
@@ -6708,19 +6869,23 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     CheckboxListTile(
                       value: canManageMeters,
-                      onChanged: (v) => setLocal(() => canManageMeters = v ?? true),
+                      onChanged: (v) =>
+                          setLocal(() => canManageMeters = v ?? false),
                       dense: true,
-                      title: const Text('صلاحية إدارة العدادات'),
+                      title: const Text(
+                          'صلاحية إدارة العدادات (مقيدة للموظف: قراءة جديدة فقط)'),
                     ),
                     CheckboxListTile(
                       value: canRecordPayments,
-                      onChanged: (v) => setLocal(() => canRecordPayments = v ?? true),
+                      onChanged: (v) =>
+                          setLocal(() => canRecordPayments = v ?? true),
                       dense: true,
                       title: const Text('صلاحية تسجيل السداد'),
                     ),
                     CheckboxListTile(
                       value: canViewArchive,
-                      onChanged: (v) => setLocal(() => canViewArchive = v ?? true),
+                      onChanged: (v) =>
+                          setLocal(() => canViewArchive = v ?? true),
                       dense: true,
                       title: const Text('صلاحية عرض الأرشيف'),
                     ),
@@ -6730,8 +6895,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         final empNo = staffEmpNoCtrl.text.trim();
                         final u = staffUserCtrl.text.trim();
                         final p = staffPassCtrl.text.trim();
-                        if (nm.isEmpty || empNo.isEmpty || !isValidMultilingualUsername(u) || p.isEmpty) {
-                          _showSnack('أدخل جميع بيانات الموظف بشكل صحيح.', isError: true);
+                        if (nm.isEmpty ||
+                            empNo.isEmpty ||
+                            !isValidMultilingualUsername(u) ||
+                            p.isEmpty) {
+                          _showSnack('أدخل جميع بيانات الموظف بشكل صحيح.',
+                              isError: true);
                           return;
                         }
                         _store.staffAccounts.add(
@@ -6750,7 +6919,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           category: 'general',
                           monthKey: _selectedMonthFilter,
                           title: 'إضافة موظف بصلاحيات (محصّل)',
-                          details: 'تمت إضافة الموظف $nm ($u) بوظيفة محصّل.',
+                          details:
+                              'تمت إضافة الموظف $nm ($u) بوظيفة محصّل.',
                           actor: 'المسؤول',
                         );
                         staffNameCtrl.clear();
@@ -6785,14 +6955,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     const SizedBox(height: 8),
                     FilledButton.icon(
                       onPressed: () {
-                        final jsonStr = const JsonEncoder.withIndent('  ').convert(_store.toJson());
+                        final jsonStr = const JsonEncoder.withIndent('  ')
+                            .convert(_store.toJson());
                         showDialog(
                           context: context,
                           builder: (dCtx) => AlertDialog(
                             title: const Text('النسخة الاحتياطية (JSON)'),
                             content: SizedBox(
                               width: 600,
-                              child: SingleChildScrollView(child: SelectableText(jsonStr)),
+                              child: SingleChildScrollView(
+                                  child: SelectableText(jsonStr)),
                             ),
                             actions: [
                               TextButton(
@@ -6830,21 +7002,26 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               FilledButton(
                                 onPressed: () async {
                                   try {
-                                    final decoded = jsonDecode(restoreCtrl.text.trim()) as Map<String, dynamic>;
+                                    final decoded =
+                                        jsonDecode(restoreCtrl.text.trim())
+                                            as Map<String, dynamic>;
                                     _store = DawadiyaStore.fromJson(decoded);
                                     _addLog(
                                       category: 'general',
                                       monthKey: _selectedMonthFilter,
                                       title: 'استعادة نسخة احتياطية — المسؤول',
-                                      details: 'تمت استعادة بيانات النظام من نسخة احتياطية JSON.',
+                                      details:
+                                          'تمت استعادة بيانات النظام من نسخة احتياطية JSON.',
                                       actor: 'المسؤول',
                                     );
                                     await _saveStore();
                                     if (rCtx.mounted) Navigator.pop(rCtx);
                                     setLocal(() {});
-                                    _showSnack('تمت استعادة النسخة الاحتياطية بنجاح.');
+                                    _showSnack(
+                                        'تمت استعادة النسخة الاحتياطية بنجاح.');
                                   } catch (_) {
-                                    _showSnack('صيغة JSON غير صحيحة.', isError: true);
+                                    _showSnack('صيغة JSON غير صحيحة.',
+                                        isError: true);
                                   }
                                 },
                                 child: const Text('استعادة'),
@@ -6872,4 +7049,3 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 }
-
