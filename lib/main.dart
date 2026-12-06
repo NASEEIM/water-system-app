@@ -4909,41 +4909,46 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
 
-                  final paidAmt = double.parse(entered.toStringAsFixed(2));
-                  final delta =
-                      double.parse((paidAmt - dueAmount).toStringAsFixed(2));
+                      final int paidHalalas = riyalsToHalalas(entered);
+    final int dueHalalas = riyalsToHalalas(dueAmount);
+    final int deltaHalalas = paidHalalas - dueHalalas;
 
-                  if (isWalletMode) {
-                    meter.walletBalance = double.parse(
-                      (meter.walletBalance - paidAmt).toStringAsFixed(2),
-                    );
-                  }
+    final paidAmt = double.parse(halalasToRiyalsText(paidHalalas));
+    final delta = double.parse(halalasToRiyalsText(deltaHalalas));
 
-                  if (!meter.billedMonths.contains(month)) {
-                    meter.billedMonths.add(month);
-                  }
-                  meter.paidMonths.add(month);
-                  meter.lastPaidAmount = paidAmt;
-                  meter.lastPaidDate = formatFullTimestamp(DateTime.now());
+    if (isWalletMode) {
+      final int currentWalletHalalas = riyalsToHalalas(meter.walletBalance);
+      meter.walletBalance = double.parse(
+        halalasToRiyalsText(currentWalletHalalas - paidHalalas),
+      );
+    }
 
-                  String outcomeDesc;
-                  if (delta.abs() < 0.009) {
-                    outcomeDesc =
-                        'سداد كامل (${paidAmt.toStringAsFixed(2)} ر.س)';
-                  } else if (delta > 0) {
-                    if (!isWalletMode) {
-                      meter.walletBalance = double.parse(
-                        (meter.walletBalance + delta).toStringAsFixed(2),
-                      );
-                    }
-                    outcomeDesc = isWalletMode
-                        ? 'تم خصم ${paidAmt.toStringAsFixed(2)} ر.س من المحفظة (المتبقي في المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.س)'
-                        : 'سداد زائد (${paidAmt.toStringAsFixed(2)} ر.س) — تمت إضافة +${delta.toStringAsFixed(2)} ر.س إلى رصيد المحفظة (الرصيد الحالي: ${meter.walletBalance.toStringAsFixed(2)} ر.س)';
-                  } else {
-                    meter.customMonthAmounts[month] = paidAmt;
-                    outcomeDesc =
-                        'سداد ناقص (${paidAmt.toStringAsFixed(2)} ر.س من أصل ${dueAmount.toStringAsFixed(2)} ر.س) — الفرق المتبقي بالسالب: ${delta.toStringAsFixed(2)} ر.س';
-                  }
+    if (!meter.billedMonths.contains(month)) {
+      meter.billedMonths.add(month);
+    }
+    meter.paidMonths.add(month);
+    meter.lastPaidAmount = paidAmt;
+    meter.lastPaidDate = formatFullTimestamp(DateTime.now());
+
+    String outcomeDesc;
+    if (deltaHalalas.abs() < 1) {
+      outcomeDesc =
+          'سداد كامل (${halalasToRiyalsText(paidHalalas)} ر.ي)';
+    } else if (deltaHalalas > 0) {
+      if (!isWalletMode) {
+        final int currentWalletHalalas = riyalsToHalalas(meter.walletBalance);
+        meter.walletBalance = double.parse(
+          halalasToRiyalsText(currentWalletHalalas + deltaHalalas),
+        );
+      }
+      outcomeDesc = isWalletMode
+          ? 'سداد من المحفظة (المتبقي في المحفظة: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)'
+          : 'دفع زيادة (${halalasToRiyalsText(deltaHalalas)} ر.ي) إلى رصيد المحفظة (الرصيد الحالي: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)';
+    } else {
+      meter.customMonthAmounts[month] = paidAmt;
+      outcomeDesc =
+          'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - الفرق المتبقي بالسالب: ${halalasToRiyalsText(deltaHalalas)} ر.ي';
+    }
 
                   _addLog(
                     category: 'payment',
