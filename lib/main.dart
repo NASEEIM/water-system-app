@@ -25,6 +25,29 @@ String halalasToRiyalsText(int halalas) {
   return (halalas / 100).toStringAsFixed(2);
 }
 
+Map<String, dynamic> applyInvoicePayment({
+  required BillingInvoiceRecord invoice,
+  required num paymentInRiyals,
+  required String collectorName,
+  String note = '',
+}) {
+  final int paymentHalalas = riyalsToHalalas(paymentInRiyals);
+  final updatedInvoice = DawadiyaServices.billing.recordPayment(
+    invoice: invoice,
+    amountHalalas: paymentHalalas,
+    collectedBy: collectorName,
+    note: note,
+  );
+  final int remainingHalalas =
+      DawadiyaServices.billing.remainingHalalas(updatedInvoice);
+
+  return {
+    'invoice': updatedInvoice,
+    'remainingHalalas': remainingHalalas,
+    'remainingText': halalasToRiyalsText(remainingHalalas),
+  };
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const DawadiyaApp());
