@@ -26,23 +26,24 @@ String halalasToRiyalsText(int halalas) {
 }
 
 Map<String, dynamic> applyInvoicePayment({
-  required BillingInvoiceRecord invoice,
+  required InvoiceSurchargeRecord invoice,
   required num paymentInRiyals,
   required String collectorName,
-  String note = '',
+  String? note,
 }) {
   final int paymentHalalas = riyalsToHalalas(paymentInRiyals);
-  final updatedInvoice = DawadiyaServices.billing.recordPayment(
-    invoice: invoice,
-    amountHalalas: paymentHalalas,
+  final PaymentRecord paymentRecord = DawadiyaServices.billing.recordPayment(
+    invoice,
+    paymentHalalas,
     collectedBy: collectorName,
     note: note,
   );
   final int remainingHalalas =
-      DawadiyaServices.billing.remainingHalalas(updatedInvoice);
+      DawadiyaServices.billing.remainingHalalas(invoice);
 
   return {
-    'invoice': updatedInvoice,
+    'invoice': invoice,
+    'payment': paymentRecord,
     'remainingHalalas': remainingHalalas,
     'remainingText': halalasToRiyalsText(remainingHalalas),
   };
