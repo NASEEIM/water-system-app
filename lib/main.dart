@@ -618,19 +618,51 @@ class MeterRecord {
 
   double get baseAmount => consumption * tariffPerUnit;
 
+  bool hasRecordedReadingForMonth(String month) {
+    return monthCurrentReadings.containsKey(month) ||
+        customMonthAmounts.containsKey(month);
+  }
+
+  double previousReadingForMonth(String month) {
+    if (monthPreviousReadings.containsKey(month)) {
+      return monthPreviousReadings[month]!;
+    }
+    final targetRank = _monthSortRank(month);
+    if (targetRank != null) {
+      String? bestPrevMonth;
+      int? bestPrevRank;
+      for (final m in monthCurrentReadings.keys) {
+        final r = _monthSortRank(m);
+        if (r != null && r < targetRank) {
+          if (bestPrevRank == null || r > bestPrevRank) {
+            bestPrevRank = r;
+            bestPrevMonth = m;
+          }
+        }
+      }
+      if (bestPrevMonth != null) {
+        return monthCurrentReadings[bestPrevMonth]!;
+      }
+    }
+    return currentReading;
+  }
+
   double standardAmountForMonth(String month) {
-    if (!billedMonths.contains(month)) return 0;
-    final perMonth = baseAmount > 0
-        ? baseAmount / (billedMonths.isEmpty ? 1 : billedMonths.length)
-        : 35.0;
-    return double.parse(perMonth.toStringAsFixed(2));
+    if (!billedMonths.contains(month)) return 0.0;
+    if (!monthCurrentReadings.containsKey(month)) return 0.0;
+    final prev = previousReadingForMonth(month);
+    final curr = monthCurrentReadings[month]!;
+    if (curr == 0) return 0.0;
+    final diff = curr - prev;
+    final cons = diff > 0 ? diff : 0.0;
+    return double.parse((cons * tariffPerUnit).toStringAsFixed(2));
   }
 
   double amountForMonth(String month) {
     if (customMonthAmounts.containsKey(month)) {
       return double.parse((customMonthAmounts[month] ?? 0).toStringAsFixed(2));
     }
-    if (!billedMonths.contains(month)) return 0;
+    if (!billedMonths.contains(month)) return 0.0;
     return standardAmountForMonth(month);
   }
 
@@ -663,12 +695,15 @@ class MeterRecord {
 
   Map<String, dynamic> historyEntryForMonth(
       String month, double defaultUnitPrice) {
-    final prev = monthPreviousReadings[month] ?? previousReading;
-    final curr = monthCurrentReadings[month] ?? currentReading;
-    final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
-    final amount = amountForMonth(month);
-    final isPaid = isMonthPaid(month);
-    final note = monthNotes[month] ?? '';
+    final bool hasReading = monthCurrentReadings.containsKey(month);
+    final double prev = previousReadingForMonth(month);
+    final double curr = hasReading ? monthCurrentReadings[month]! : prev;
+    final double cons = (!hasReading || curr == 0)
+        ? 0.0
+        : ((curr - prev) > 0 ? (curr - prev) : 0.0);
+    final double amount = amountForMonth(month);
+    final bool isPaid = isMonthPaid(month);
+    final String note = monthNotes[month] ?? '';
     return {
       'month': month,
       'previousReading': prev,
@@ -1143,13 +1178,17 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double prevReadingDisplay =
-        meter.monthPreviousReadings[monthLabel] ?? meter.previousReading;
-    final double currReadingDisplay =
-        meter.monthCurrentReadings[monthLabel] ?? meter.currentReading;
-    final double consumption = (currReadingDisplay - prevReadingDisplay) > 0
-        ? (currReadingDisplay - prevReadingDisplay)
-        : 0.0;
+    final bool hasMonthReading =
+        meter.monthCurrentReadings.containsKey(monthLabel);
+    final double prevReadingDisplay = meter.previousReadingForMonth(monthLabel);
+    final double currReadingDisplay = hasMonthReading
+        ? meter.monthCurrentReadings[monthLabel]!
+        : prevReadingDisplay;
+    final double consumption = (!hasMonthReading || currReadingDisplay == 0)
+        ? 0.0
+        : ((currReadingDisplay - prevReadingDisplay) > 0
+            ? (currReadingDisplay - prevReadingDisplay)
+            : 0.0);
 
     final int consumptionCostHalalas =
         meter.customMonthAmounts.containsKey(monthLabel)
@@ -4066,13 +4105,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     final monthPaid = m.isMonthPaid(activeMonth);
                     final monthAmt = m.amountForMonth(activeMonth);
 
+                    final bool hasActiveReading =
+                        m.monthCurrentReadings.containsKey(activeMonth);
                     final double dispPrev =
-                        m.monthPreviousReadings[activeMonth] ?? m.previousReading;
-                    final double dispCurr =
-                        m.monthCurrentReadings[activeMonth] ?? m.currentReading;
-                    final double dispCons = (dispCurr - dispPrev) > 0
-                        ? (dispCurr - dispPrev)
-                        : 0.0;
+                        m.previousReadingForMonth(activeMonth);
+                    final double dispCurr = hasActiveReading
+                        ? m.monthCurrentReadings[activeMonth]!
+                        : dispPrev;
+                    final double dispCons = (!hasActiveReading || dispCurr == 0)
+                        ? 0.0
+                        : ((dispCurr - dispPrev) > 0
+                            ? (dispCurr - dispPrev)
+                            : 0.0);
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
@@ -5077,7 +5121,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
                   final effectivePrice =
                       priceVal > 0 ? priceVal : _store.defaultUnitPrice;
-                  final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
+                  final cons = (curr == 0)
+                      ? 0.0
+                      : ((curr - prev) > 0 ? (curr - prev) : 0.0);
                   final computedMonthCost = cons * effectivePrice;
 
                   final sortedMonths = MeterRecord._sortMonthsChronologically(
@@ -5114,10 +5160,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     disconnectionWarning: disconnectionWarning,
                   );
 
-                  if (computedMonthCost > 0) {
-                    rec.customMonthAmounts[chosenMonth] =
-                        double.parse(computedMonthCost.toStringAsFixed(2));
-                  }
+                  rec.customMonthAmounts[chosenMonth] =
+                      double.parse(computedMonthCost.toStringAsFixed(2));
 
                   _store.meters.add(rec);
                   _addLog(
@@ -5158,16 +5202,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     }
 
     meter.normalizeMonthsSequence();
-    final double autoPrevReading = meter.currentReading;
 
     final baseMonths = _collectKnownMonths(includeNextYearAfterDecember: true);
     String defaultNextMonth =
         baseMonths.contains('ديسمبر 2026') ? 'ديسمبر 2026' : baseMonths.last;
 
-    final existingRanks = meter.billedMonths
+    final recordedRanks = meter.monthCurrentReadings.keys
         .map((m) => _monthSortRank(m))
         .whereType<int>()
         .toList();
+    final existingRanks = recordedRanks.isNotEmpty
+        ? recordedRanks
+        : meter.billedMonths
+            .map((m) => _monthSortRank(m))
+            .whereType<int>()
+            .toList();
     if (existingRanks.isNotEmpty) {
       existingRanks.sort();
       final nextRank = existingRanks.last + 1;
@@ -5195,12 +5244,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             chosenMonth = selectableMonths.first;
           }
 
+          final double autoPrevReading =
+              meter.previousReadingForMonth(chosenMonth);
           final enteredNew = double.tryParse(newReadingCtrl.text.trim());
           final hasNewReading = enteredNew != null;
           final isValidReading =
-              hasNewReading && enteredNew >= autoPrevReading;
-          final consumption =
-              isValidReading ? (enteredNew - autoPrevReading) : 0.0;
+              hasNewReading && (enteredNew == 0 || enteredNew >= autoPrevReading);
+          final consumption = (!isValidReading || enteredNew == 0)
+              ? 0.0
+              : (enteredNew - autoPrevReading);
           final tariff = _store.defaultUnitPrice;
           final computedAmount =
               double.parse((consumption * tariff).toStringAsFixed(2));
@@ -5300,7 +5352,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   const SizedBox(height: 8),
                   if (hasNewReading && !isValidReading)
                     const Text(
-                      'القراءة الجديدة يجب أن تكون أكبر من أو تساوي القراءة القديمة التلقائية.',
+                      'القراءة الجديدة يجب أن تكون 0 أو أكبر من أو تساوي القراءة القديمة التلقائية.',
                       style: TextStyle(
                         color: Color(0xFFB3261E),
                         fontWeight: FontWeight.bold,
@@ -5350,9 +5402,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 onPressed: () async {
                   if (newReadingCtrl.text.trim().isEmpty ||
                       enteredNew == null ||
-                      enteredNew < autoPrevReading) {
+                      (enteredNew != 0 && enteredNew < autoPrevReading)) {
                     _showSnack(
-                      'يرجى إدخال قراءة جديدة صحيحة أكبر من أو تساوي القراءة القديمة ($autoPrevReading).',
+                      'يرجى إدخال قراءة جديدة صحيحة (0 أو أكبر من أو تساوي القراءة القديمة $autoPrevReading).',
                       isError: true,
                     );
                     return;
@@ -5360,13 +5412,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
                   final double prevLocked = autoPrevReading;
                   final double currNew = enteredNew;
-                  final double cons = (currNew - prevLocked) > 0
-                      ? (currNew - prevLocked)
-                      : 0.0;
+                  final double cons = (currNew == 0)
+                      ? 0.0
+                      : ((currNew - prevLocked) > 0
+                          ? (currNew - prevLocked)
+                          : 0.0);
                   final double tariffRate = _store.defaultUnitPrice;
 
-                  double monthBillAmount =
-                      double.parse((cons * tariffRate).toStringAsFixed(2));
+                  double monthBillAmount = (currNew == 0)
+                      ? 0.0
+                      : double.parse((cons * tariffRate).toStringAsFixed(2));
                   if (isAdmin && manualAmountCtrl.text.trim().isNotEmpty) {
                     final parsedManual =
                         double.tryParse(manualAmountCtrl.text.trim());
@@ -5377,7 +5432,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
 
                   meter.previousReading = prevLocked;
-                  meter.currentReading = currNew;
+                  if (currNew > 0) {
+                    meter.currentReading = currNew;
+                  }
                   meter.tariffPerUnit = tariffRate;
                   meter.monthPreviousReadings[chosenMonth] = prevLocked;
                   meter.monthCurrentReadings[chosenMonth] = currNew;
@@ -5387,10 +5444,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
                   meter.normalizeMonthsSequence();
 
-                  if (monthBillAmount > 0 ||
-                      meter.customMonthAmounts.containsKey(chosenMonth)) {
-                    meter.customMonthAmounts[chosenMonth] = monthBillAmount;
-                  }
+                  meter.customMonthAmounts[chosenMonth] = monthBillAmount;
 
                   final noteVal = noteCtrl.text.trim();
                   if (noteVal.isEmpty) {
