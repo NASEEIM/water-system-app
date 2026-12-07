@@ -530,6 +530,7 @@ class MeterRecord {
   Map<String, String> monthNotes;
   Map<String, double> monthPreviousReadings;
   Map<String, double> monthCurrentReadings;
+  Map<String, List<Map<String, dynamic>>> monthPayments;
   String accountNumber;
   String zoneName;
   String squareName;
@@ -569,6 +570,7 @@ class MeterRecord {
     Map<String, String>? monthNotes,
     Map<String, double>? monthPreviousReadings,
     Map<String, double>? monthCurrentReadings,
+    Map<String, List<Map<String, dynamic>>>? monthPayments,
     this.accountNumber = '',
     this.zoneName = '',
     this.squareName = '',
@@ -591,7 +593,9 @@ class MeterRecord {
         customMonthAmounts = customMonthAmounts ?? <String, double>{},
         monthNotes = monthNotes ?? <String, String>{},
         monthPreviousReadings = monthPreviousReadings ?? <String, double>{},
-        monthCurrentReadings = monthCurrentReadings ?? <String, double>{};
+        monthCurrentReadings = monthCurrentReadings ?? <String, double>{},
+        monthPayments =
+            monthPayments ?? <String, List<Map<String, dynamic>>>{};
 
   static List<String> _sortMonthsChronologically(List<String> rawMonths) {
     final unique = rawMonths.toSet().toList();
@@ -676,10 +680,46 @@ class MeterRecord {
     return double.parse(sum.toStringAsFixed(2));
   }
 
+  /// مجموع ما سُدّد فعلياً على الشهر (يدعم الدفعات الجزئية).
+  double paidForMonth(String month) {
+    final list = monthPayments[month];
+    if (list != null && list.isNotEmpty) {
+      double sum = 0;
+      for (final p in list) {
+        final v = p['amt'];
+        sum += (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0;
+      }
+      return double.parse(sum.toStringAsFixed(2));
+    }
+    // بيانات قديمة: شهر مسدد بالكامل بلا سجل دفعات
+    return paidMonths.contains(month) ? amountForMonth(month) : 0.0;
+  }
+
+  /// المتبقي على الشهر = المستحق الثابت − المسدد.
+  double remainingForMonth(String month) {
+    final r = amountForMonth(month) - paidForMonth(month);
+    return r > 0 ? double.parse(r.toStringAsFixed(2)) : 0.0;
+  }
+
+  bool isMonthPartial(String month) =>
+      !paidMonths.contains(month) && paidForMonth(month) > 0;
+
+  /// متأخرات باقي الأشهر (غير الشهر المحدد).
+  double arrearsExcludingMonth(String month) {
+    double sum = 0;
+    final allKeys = {...billedMonths, ...customMonthAmounts.keys};
+    for (final m in allKeys) {
+      if (m == month) continue;
+      sum += remainingForMonth(m);
+    }
+    return double.parse(sum.toStringAsFixed(2));
+  }
+
   double get totalPaidAmount {
     double sum = 0;
-    for (final m in paidMonths) {
-      sum += amountForMonth(m);
+    final allKeys = {...billedMonths, ...customMonthAmounts.keys, ...paidMonths};
+    for (final m in allKeys) {
+      sum += paidForMonth(m);
     }
     return double.parse(sum.toStringAsFixed(2));
   }
@@ -740,6 +780,7 @@ class MeterRecord {
         'monthNotes': monthNotes,
         'monthPreviousReadings': monthPreviousReadings,
         'monthCurrentReadings': monthCurrentReadings,
+        'monthPayments': monthPayments,
         'accountNumber': accountNumber,
         'zoneName': zoneName,
         'squareName': squareName,
@@ -784,6 +825,17 @@ class MeterRecord {
             (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
       });
     }
+    final paymentsMap = <String, List<Map<String, dynamic>>>{};
+    if (json['monthPayments'] is Map) {
+      (json['monthPayments'] as Map).forEach((k, v) {
+        if (v is List) {
+          paymentsMap[k.toString()] = v
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      });
+    }
     return MeterRecord(
       id: (json['id'] ?? '').toString(),
       clientName: (json['clientName'] ?? json['meterUsername'] ?? '').toString(),
@@ -816,6 +868,7 @@ class MeterRecord {
       monthNotes: notesMap,
       monthPreviousReadings: prevReadingsMap,
       monthCurrentReadings: currReadingsMap,
+      monthPayments: paymentsMap,
       accountNumber: (json['accountNumber'] ?? '').toString(),
       zoneName: (json['zoneName'] ?? '').toString(),
       squareName: (json['squareName'] ?? '').toString(),
@@ -1199,15 +1252,14 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     final int otherFeeHalalas = riyalsToHalalas(meter.otherFees);
     final int arrearsHalalas = meter.previousArrears > 0
         ? riyalsToHalalas(meter.previousArrears)
-        : ((riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas) >
-                0
-            ? (riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas)
-            : 0);
+        : riyalsToHalalas(meter.arrearsExcludingMonth(monthLabel));
     final int grandTotalHalalas =
         consumptionCostHalalas + subFeeHalalas + otherFeeHalalas + arrearsHalalas;
     final int paidValHalalas = meter.isMonthPaid(monthLabel)
         ? grandTotalHalalas
-        : riyalsToHalalas(meter.paidInPeriod);
+        : (meter.paidForMonth(monthLabel) > 0
+            ? riyalsToHalalas(meter.paidForMonth(monthLabel))
+            : riyalsToHalalas(meter.paidInPeriod));
     final int balanceDueHalalas = grandTotalHalalas - paidValHalalas;
 
     final consumptionCost =
@@ -1449,12 +1501,18 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('الحالة',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
-                    meter.isMonthPaid(monthLabel) ? 'مسدد' : 'غير مسدد',
+                    meter.isMonthPaid(monthLabel)
+                        ? 'مسدد'
+                        : (meter.isMonthPartial(monthLabel)
+                            ? 'مسدد جزئياً'
+                            : 'غير مسدد'),
                     fontSize: fBody,
                     padding: cellPad,
                     textColor: meter.isMonthPaid(monthLabel)
                         ? const Color(0xFF1B5E20)
-                        : const Color(0xFFC62828),
+                        : (meter.isMonthPartial(monthLabel)
+                            ? const Color(0xFFB26A00)
+                            : const Color(0xFFC62828)),
                   ),
                 ],
               ),
@@ -1632,7 +1690,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'عدد الدفعات : 1',
+                'عدد الدفعات : ${(meter.monthPayments[monthLabel]?.length ?? (meter.isMonthPaid(monthLabel) ? 1 : 0))}',
                 style: TextStyle(
                   fontSize: singlePageCompact ? 7.2 : 8.2,
                   fontWeight: FontWeight.bold,
@@ -3602,10 +3660,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           meter.billedMonths)
                       .map((m) {
                     final paid = meter.isMonthPaid(m);
+                    final partial = meter.isMonthPartial(m);
                     final note = meter.monthNotes[m];
                     return ActionChip(
                       label: Text(
-                        '$m: ${paid ? 'مسدد' : 'غير مسدد'} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
+                        '$m: ${paid ? 'مسدد' : (partial ? 'مسدد جزئياً — المتبقي ${meter.remainingForMonth(m).toStringAsFixed(2)}' : 'غير مسدد')} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
                       ),
                       backgroundColor: paid
                           ? Colors.green.withOpacity(0.15)
@@ -4148,7 +4207,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                     ),
                                   ),
                                   Chip(
-                                    label: Text(monthPaid ? 'مسدد' : 'غير مسدد'),
+                                    label: Text(monthPaid
+                                        ? 'مسدد'
+                                        : (m.isMonthPartial(activeMonth)
+                                            ? 'مسدد جزئياً'
+                                            : 'غير مسدد')),
                                     backgroundColor: monthPaid
                                         ? Colors.green.withOpacity(0.15)
                                         : Colors.red.withOpacity(0.14),
@@ -5480,34 +5543,83 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  Future<void> _cancelMonthPayments(
+    SessionInfo session,
+    MeterRecord meter,
+    String month,
+  ) async {
+    final payments = meter.monthPayments[month] ?? <Map<String, dynamic>>[];
+    int walletHalalas = riyalsToHalalas(meter.walletBalance);
+    for (final p in payments) {
+      final wd = p['wd'];
+      final wc = p['wc'];
+      walletHalalas +=
+          riyalsToHalalas((wd is num) ? wd.toDouble() : 0.0);
+      walletHalalas -=
+          riyalsToHalalas((wc is num) ? wc.toDouble() : 0.0);
+    }
+    if (walletHalalas < 0) {
+      _showSnack(
+        'لا يمكن الإلغاء: العميل استخدم الزيادة التي أُضيفت سابقاً إلى محفظته.',
+        isError: true,
+      );
+      return;
+    }
+    final double cancelledAmt = meter.paidForMonth(month);
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأكيد إلغاء السداد'),
+        content: Text(
+          'سيتم إلغاء كل دفعات شهر $month للعميل ${meter.clientName} (المبلغ: ${cancelledAmt.toStringAsFixed(2)} ر.س) وإرجاع أثرها على المحفظة.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('رجوع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد الإلغاء'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    meter.walletBalance = double.parse(halalasToRiyalsText(walletHalalas));
+    meter.monthPayments.remove(month);
+    meter.paidMonths.remove(month);
+    _addLog(
+      category: 'payment',
+      monthKey: month,
+      title: 'إلغاء سداد فاتورة — ${_actorLabel(session)}',
+      details:
+          'تم إلغاء دفعات شهر $month للعميل ${meter.clientName} (عداد رقم ${meter.meterNumber}) بمبلغ ${cancelledAmt.toStringAsFixed(2)} ر.س.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    _showSnack('تم إلغاء سداد شهر $month.');
+  }
+
   Future<void> _handlePaymentAction(
     SessionInfo session,
     MeterRecord meter,
     String month,
   ) async {
-    final alreadyPaid = meter.isMonthPaid(month);
-    if (alreadyPaid) {
+    if (meter.isMonthPaid(month)) {
       if (session.role != UserRoleType.admin) {
         _showSnack('إلغاء السداد متاح للمسؤول فقط وليس للموظف.',
             isError: true);
         return;
       }
-      final prevAmt = meter.amountForMonth(month);
-      meter.paidMonths.remove(month);
-      _addLog(
-        category: 'payment',
-        monthKey: month,
-        title: 'إلغاء سداد فاتورة — ${_actorLabel(session)}',
-        details:
-            'تم إلغاء سداد شهر $month للعميل ${meter.clientName} (عداد رقم ${meter.meterNumber}) بمبلغ ${prevAmt.toStringAsFixed(2)} ر.س.',
-        actor: _actorLabel(session),
-      );
-      await _saveStore();
-      _showSnack('تم إلغاء سداد شهر $month.');
+      await _cancelMonthPayments(session, meter, month);
       return;
     }
 
-    final dueAmount = meter.amountForMonth(month);
+    final double totalDue = meter.amountForMonth(month);
+    final double partPaid = meter.paidForMonth(month);
+    final dueAmount = meter.remainingForMonth(month);
     final hasWallet = meter.walletBalance > 0;
     String paymentMethod = 'كاش';
     final amountCtrl = TextEditingController(
@@ -5540,13 +5652,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               statusColor = const Color(0xFF1B5E20);
             } else if (diff > 0) {
               statusPreview = isWalletMode
-                  ? 'سيتم خصم ${entered.toStringAsFixed(2)} ر.س من المحفظة وتسديد الفاتورة.'
+                  ? 'سيتم خصم ${dueAmount.toStringAsFixed(2)} ر.س فقط من المحفظة (قيمة المتبقي) وتسديد الفاتورة.'
                   : 'المبلغ زائد بمقدار +${diff.toStringAsFixed(2)} ر.س — سيتم تسديد الفاتورة وإضافة الزائد إلى رصيد المحفظة.';
               statusColor = const Color(0xFF0E6BA8);
             } else {
               statusPreview =
-                  'المبلغ ناقص — سيبقى الفرق مسجلاً بعلامة السالب (${diff.toStringAsFixed(2)} ر.س).';
-              statusColor = const Color(0xFFB3261E);
+                  'سداد جزئي — سيبقى ${(-diff).toStringAsFixed(2)} ر.س متبقياً على هذا الشهر.';
+              statusColor = const Color(0xFFB26A00);
             }
           }
 
@@ -5561,8 +5673,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     'العميل: ${meter.clientName} | رقم العداد: ${meter.meterNumber}',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  Text(
-                      'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.س'),
+                  Text(partPaid > 0
+                      ? 'قيمة الفاتورة: ${totalDue.toStringAsFixed(2)} ر.س | المسدد سابقاً: ${partPaid.toStringAsFixed(2)} ر.س | المتبقي: ${dueAmount.toStringAsFixed(2)} ر.س'
+                      : 'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.س'),
                   Text(
                     'رصيد محفظة العميل: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
                     style: const TextStyle(
@@ -5652,6 +5765,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
             ),
             actions: [
+              if (session.role == UserRoleType.admin &&
+                  meter.paidForMonth(month) > 0)
+                TextButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await _cancelMonthPayments(session, meter, month);
+                  },
+                  child: const Text(
+                    'إلغاء دفعات الشهر',
+                    style: TextStyle(color: Color(0xFFB3261E)),
+                  ),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('إلغاء'),
@@ -5673,47 +5798,68 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
                   final int paidHalalas = riyalsToHalalas(entered);
                   final int dueHalalas = riyalsToHalalas(dueAmount);
-                  final int deltaHalalas = paidHalalas - dueHalalas;
-
-                  final paidAmt =
+                  if (paidHalalas <= 0 && dueHalalas > 0) {
+                    _showSnack('المبلغ يجب أن يكون أكبر من صفر.',
+                        isError: true);
+                    return;
+                  }
+                  final int appliedHalalas =
+                      paidHalalas < dueHalalas ? paidHalalas : dueHalalas;
+                  final int excessHalalas =
+                      paidHalalas > dueHalalas ? paidHalalas - dueHalalas : 0;
+                  final bool fullyPaidNow = paidHalalas >= dueHalalas;
+                  final double paidAmt =
                       double.parse(halalasToRiyalsText(paidHalalas));
 
+                  int walletDebitHalalas = 0;
+                  int walletCreditHalalas = 0;
+                  int walletHalalas = riyalsToHalalas(meter.walletBalance);
                   if (isWalletMode) {
-                    final int currentWalletHalalas =
-                        riyalsToHalalas(meter.walletBalance);
-                    meter.walletBalance = double.parse(
-                      halalasToRiyalsText(currentWalletHalalas - paidHalalas),
-                    );
+                    walletDebitHalalas = appliedHalalas;
+                    walletHalalas -= walletDebitHalalas;
+                  } else if (excessHalalas > 0) {
+                    walletCreditHalalas = excessHalalas;
+                    walletHalalas += walletCreditHalalas;
                   }
+                  meter.walletBalance =
+                      double.parse(halalasToRiyalsText(walletHalalas));
 
                   if (!meter.billedMonths.contains(month)) {
                     meter.billedMonths.add(month);
                   }
                   meter.normalizeMonthsSequence();
-                  meter.paidMonths.add(month);
+                  meter.monthPayments.putIfAbsent(
+                      month, () => <Map<String, dynamic>>[]);
+                  meter.monthPayments[month]!.add({
+                    'amt': double.parse(halalasToRiyalsText(appliedHalalas)),
+                    'wd': double.parse(halalasToRiyalsText(walletDebitHalalas)),
+                    'wc': double.parse(halalasToRiyalsText(walletCreditHalalas)),
+                    'method': paymentMethod,
+                    'date': formatFullTimestamp(DateTime.now()),
+                    'by': _actorLabel(session),
+                  });
+                  if (fullyPaidNow) {
+                    meter.paidMonths.add(month);
+                  }
                   meter.lastPaidAmount = paidAmt;
                   meter.lastPaidDate = formatFullTimestamp(DateTime.now());
 
+                  final String walletNow = halalasToRiyalsText(
+                      riyalsToHalalas(meter.walletBalance));
                   String outcomeDesc;
-                  if (deltaHalalas.abs() < 1) {
+                  if (isWalletMode) {
+                    outcomeDesc = fullyPaidNow
+                        ? 'سداد كامل من المحفظة (المخصوم: ${halalasToRiyalsText(walletDebitHalalas)} ر.ي، المتبقي في المحفظة: $walletNow ر.ي)'
+                        : 'سداد جزئي من المحفظة (المخصوم: ${halalasToRiyalsText(walletDebitHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي، المتبقي على الشهر: ${halalasToRiyalsText(dueHalalas - appliedHalalas)} ر.ي)';
+                  } else if (!fullyPaidNow) {
+                    outcomeDesc =
+                        'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - المتبقي على الشهر: ${halalasToRiyalsText(dueHalalas - paidHalalas)} ر.ي';
+                  } else if (excessHalalas > 0) {
+                    outcomeDesc =
+                        'سداد كامل وزيادة (${halalasToRiyalsText(excessHalalas)} ر.ي) أضيفت إلى رصيد المحفظة (الرصيد الحالي: $walletNow ر.ي)';
+                  } else {
                     outcomeDesc =
                         'سداد كامل (${halalasToRiyalsText(paidHalalas)} ر.ي)';
-                  } else if (deltaHalalas > 0) {
-                    if (!isWalletMode) {
-                      final int currentWalletHalalas =
-                          riyalsToHalalas(meter.walletBalance);
-                      meter.walletBalance = double.parse(
-                        halalasToRiyalsText(
-                            currentWalletHalalas + deltaHalalas),
-                      );
-                    }
-                    outcomeDesc = isWalletMode
-                        ? 'سداد من المحفظة (المتبقي في المحفظة: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)'
-                        : 'دفع زيادة (${halalasToRiyalsText(deltaHalalas)} ر.ي) إلى رصيد المحفظة (الرصيد الحالي: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)';
-                  } else {
-                    meter.customMonthAmounts[month] = paidAmt;
-                    outcomeDesc =
-                        'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - الفرق المتبقي بالسالب: ${halalasToRiyalsText(deltaHalalas)} ر.ي';
                   }
 
                   _addLog(
@@ -5765,12 +5911,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     int monthIncomeHalalas = 0;
     int monthRemainingHalalas = 0;
     for (final m in activeMeters) {
-      final int amtHalalas =
-          riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
-      if (m.isMonthPaid(_revenueSpecificMonth)) {
-        monthIncomeHalalas += amtHalalas;
-      } else if (m.billedMonths.contains(_revenueSpecificMonth)) {
-        monthRemainingHalalas += amtHalalas;
+      monthIncomeHalalas +=
+          riyalsToHalalas(m.paidForMonth(_revenueSpecificMonth));
+      if (!m.isMonthPaid(_revenueSpecificMonth) &&
+          m.billedMonths.contains(_revenueSpecificMonth)) {
+        monthRemainingHalalas +=
+            riyalsToHalalas(m.remainingForMonth(_revenueSpecificMonth));
       }
     }
     final double monthIncome =
@@ -5813,7 +5959,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         projectTotalBilledHalalas += amtHalalas;
         if (m.billedMonths.contains(_revenueSpecificMonth) &&
             !m.isMonthPaid(_revenueSpecificMonth)) {
-          projectTotalArrearsHalalas += amtHalalas;
+          projectTotalArrearsHalalas +=
+              riyalsToHalalas(m.remainingForMonth(_revenueSpecificMonth));
         }
       }
     }
@@ -6000,7 +6147,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       (u) => Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: Text(
-                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.amountForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
+                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.remainingForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
                           softWrap: true,
                           overflow: TextOverflow.visible,
                           style: const TextStyle(fontSize: 13),
