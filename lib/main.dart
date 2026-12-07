@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'billing_ledger.dart';
@@ -238,6 +240,7 @@ class DepositReceiptSubmission {
   final String channel;
   final double amount;
   final String receiptLabel;
+  final String receiptImagePath;
   final String timestamp;
   String status;
 
@@ -250,6 +253,7 @@ class DepositReceiptSubmission {
     required this.channel,
     required this.amount,
     required this.receiptLabel,
+    this.receiptImagePath = '',
     required this.timestamp,
     this.status = 'قيد المراجعة',
   });
@@ -263,6 +267,7 @@ class DepositReceiptSubmission {
         'channel': channel,
         'amount': amount,
         'receiptLabel': receiptLabel,
+        'receiptImagePath': receiptImagePath,
         'timestamp': timestamp,
         'status': status,
       };
@@ -277,6 +282,7 @@ class DepositReceiptSubmission {
         channel: (json['channel'] ?? 'تحويل بنكي').toString(),
         amount: (json['amount'] ?? 0).toDouble(),
         receiptLabel: (json['receiptLabel'] ?? '').toString(),
+        receiptImagePath: (json['receiptImagePath'] ?? '').toString(),
         timestamp: (json['timestamp'] ?? formatFullTimestamp(DateTime.now()))
             .toString(),
         status: (json['status'] ?? 'قيد المراجعة').toString(),
@@ -444,6 +450,8 @@ class MaintenanceExpense {
   double amount;
   String monthKey;
   final String createdAt;
+  List<String> replacedPartsImages;
+  List<String> maintenanceInvoiceImages;
 
   MaintenanceExpense({
     required this.id,
@@ -453,7 +461,13 @@ class MaintenanceExpense {
     required this.createdAt,
     this.notes = '',
     this.performedBy = '',
-  });
+    List<String>? replacedPartsImages,
+    List<String>? maintenanceInvoiceImages,
+  })  : replacedPartsImages =
+            replacedPartsImages != null ? List<String>.from(replacedPartsImages) : [],
+        maintenanceInvoiceImages = maintenanceInvoiceImages != null
+            ? List<String>.from(maintenanceInvoiceImages)
+            : [];
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -463,20 +477,33 @@ class MaintenanceExpense {
         'amount': amount,
         'monthKey': monthKey,
         'createdAt': createdAt,
+        'replacedPartsImages': replacedPartsImages,
+        'maintenanceInvoiceImages': maintenanceInvoiceImages,
       };
 
-  factory MaintenanceExpense.fromJson(Map<String, dynamic> json) =>
-      MaintenanceExpense(
-        id: (json['id'] ?? '').toString(),
-        itemName: (json['itemName'] ?? '').toString(),
-        notes: (json['notes'] ?? '').toString(),
-        performedBy: (json['performedBy'] ?? '').toString(),
-        amount: (json['amount'] is num)
-            ? (json['amount'] as num).toDouble()
-            : (double.tryParse((json['amount'] ?? '0').toString()) ?? 0),
-        monthKey: (json['monthKey'] ?? '').toString(),
-        createdAt: (json['createdAt'] ?? '').toString(),
-      );
+  factory MaintenanceExpense.fromJson(Map<String, dynamic> json) {
+    List<String> parseImageList(dynamic raw) {
+      if (raw is! List) return [];
+      return raw
+          .map((e) => (e ?? '').toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    return MaintenanceExpense(
+      id: (json['id'] ?? '').toString(),
+      itemName: (json['itemName'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      performedBy: (json['performedBy'] ?? '').toString(),
+      amount: (json['amount'] is num)
+          ? (json['amount'] as num).toDouble()
+          : (double.tryParse((json['amount'] ?? '0').toString()) ?? 0),
+      monthKey: (json['monthKey'] ?? '').toString(),
+      createdAt: (json['createdAt'] ?? '').toString(),
+      replacedPartsImages: parseImageList(json['replacedPartsImages']),
+      maintenanceInvoiceImages: parseImageList(json['maintenanceInvoiceImages']),
+    );
+  }
 }
 
 class MeterRecord {
@@ -2789,6 +2816,157 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Future<String?> _pickImagePath({bool fromCamera = false}) async {
+    try {
+      final XFile? picked = await _imagePicker.pickImage(
+        source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 82,
+      );
+      if (picked == null) return null;
+      return picked.path;
+    } catch (e) {
+      _showSnack('تعذر الوصول إلى الصور أو الكاميرا: $e', isError: true);
+      return null;
+    }
+  }
+
+  void _openFullImagePreview(String title, String imagePath) {
+    final file = File(imagePath);
+    final exists = imagePath.trim().isNotEmpty && file.existsSync();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        content: SizedBox(
+          width: 520,
+          child: exists
+              ? InteractiveViewer(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Text('تعذر عرض الصورة المحددة.'),
+                      ),
+                    ),
+                  ),
+                )
+              : const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'ملف الصورة غير متوفر على هذا الجهاز حالياً.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImageStrip({
+    required String label,
+    required List<String> imagePaths,
+    required void Function(int index) onRemove,
+  }) {
+    if (imagePaths.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        child: Text(
+          'لا توجد $label مرفقة بعد.',
+          style: const TextStyle(fontSize: 12, color: Colors.black54),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: List.generate(imagePaths.length, (idx) {
+          final path = imagePaths[idx];
+          final file = File(path);
+          final exists = path.trim().isNotEmpty && file.existsSync();
+          return Stack(
+            children: [
+              InkWell(
+                onTap: () => _openFullImagePreview('$label (${idx + 1})', path),
+                child: Container(
+                  width: 78,
+                  height: 78,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F6FC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF0E6BA8).withOpacity(0.4)),
+                  ),
+                  child: exists
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(9),
+                          child: Image.file(
+                            file,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.broken_image_outlined,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        )
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.image_not_supported_outlined,
+                                size: 20, color: Colors.black54),
+                            const SizedBox(height: 2),
+                            Text(
+                              path.split('/').last.split('\\').last,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 9.5),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+              Positioned(
+                top: 2,
+                left: 2,
+                child: InkWell(
+                  onTap: () => onRemove(idx),
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFB3261E),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close,
+                      size: 13,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -3426,6 +3604,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final rechargeAmtCtrl = TextEditingController();
     final receiptLabelCtrl = TextEditingController();
     String rechargeChannel = 'جيب';
+    String attachedDepositImagePath = '';
 
     final myReceipts = _store.depositSubmissions
         .where(
@@ -3508,7 +3687,55 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       border: const OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final path = await _pickImagePath(fromCamera: false);
+                            if (path != null && path.isNotEmpty) {
+                              setLocal(() {
+                                attachedDepositImagePath = path;
+                                if (receiptLabelCtrl.text.trim().isEmpty) {
+                                  receiptLabelCtrl.text =
+                                      path.split('/').last.split('\\').last;
+                                }
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('اختيار صورة الإيداع'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final path = await _pickImagePath(fromCamera: true);
+                          if (path != null && path.isNotEmpty) {
+                            setLocal(() {
+                              attachedDepositImagePath = path;
+                              if (receiptLabelCtrl.text.trim().isEmpty) {
+                                receiptLabelCtrl.text =
+                                    path.split('/').last.split('\\').last;
+                              }
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: const Text('تصوير'),
+                      ),
+                    ],
+                  ),
+                  _buildImageStrip(
+                    label: 'صورة الإيداع',
+                    imagePaths: attachedDepositImagePath.isEmpty
+                        ? const []
+                        : [attachedDepositImagePath],
+                    onRemove: (_) =>
+                        setLocal(() => attachedDepositImagePath = ''),
+                  ),
+                  const SizedBox(height: 6),
                   FilledButton.icon(
                     onPressed: () async {
                       final amt = double.tryParse(rechargeAmtCtrl.text.trim());
@@ -3518,9 +3745,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         return;
                       }
                       final label = receiptLabelCtrl.text.trim().isEmpty
-                          ? (rechargeChannel == 'تحويل بنكي'
-                              ? 'صورة_إيداع_بنكي_${DateTime.now().millisecondsSinceEpoch}.jpg'
-                              : 'إشعار_$rechargeChannel')
+                          ? (attachedDepositImagePath.isNotEmpty
+                              ? attachedDepositImagePath
+                                  .split('/')
+                                  .last
+                                  .split('\\')
+                                  .last
+                              : (rechargeChannel == 'تحويل بنكي'
+                                  ? 'صورة_إيداع_بنكي_${DateTime.now().millisecondsSinceEpoch}.jpg'
+                                  : 'إشعار_$rechargeChannel'))
                           : receiptLabelCtrl.text.trim();
 
                       final sub = DepositReceiptSubmission(
@@ -3532,6 +3765,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         channel: rechargeChannel,
                         amount: double.parse(amt.toStringAsFixed(2)),
                         receiptLabel: label,
+                        receiptImagePath: attachedDepositImagePath,
                         timestamp: formatFullTimestamp(DateTime.now()),
                         status: 'قيد المراجعة',
                       );
@@ -3547,7 +3781,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       );
                       rechargeAmtCtrl.clear();
                       receiptLabelCtrl.clear();
+                      attachedDepositImagePath = '';
                       await _saveStore();
+                      setLocal(() {});
                       _showSnack(
                         'تم إرسال طلب الشحن وصورة/إشعار الإيداع إلى قائمة المسؤول للاعتماد.',
                       );
@@ -3567,9 +3803,25 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                     ...myReceipts.map(
-                      (r) => Text(
-                        '• ${r.channel}: ${r.amount.toStringAsFixed(2)} ر.س | المرفق: ${r.receiptLabel} | الحالة: ${r.status}',
-                        style: const TextStyle(fontSize: 12.5),
+                      (r) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '• ${r.channel}: ${r.amount.toStringAsFixed(2)} ر.س | المرفق: ${r.receiptLabel} | الحالة: ${r.status}',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                            if (r.receiptImagePath.isNotEmpty)
+                              TextButton(
+                                onPressed: () => _openFullImagePreview(
+                                    'صورة الإيداع — ${r.receiptLabel}',
+                                    r.receiptImagePath),
+                                child: const Text('عرض الصورة'),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -5878,6 +6130,166 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  Future<void> _confirmDepositSubmission(DepositReceiptSubmission sub) async {
+    if (sub.status != 'قيد المراجعة') {
+      _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
+      return;
+    }
+    MeterRecord? targetMeter;
+    for (final m in _store.meters) {
+      if (m.id == sub.clientId || m.meterNumber == sub.meterNumber) {
+        targetMeter = m;
+        break;
+      }
+    }
+    if (targetMeter != null) {
+      final int currentWalletHalalas = riyalsToHalalas(targetMeter.walletBalance);
+      final int addedHalalas = riyalsToHalalas(sub.amount);
+      targetMeter.walletBalance = double.parse(
+        halalasToRiyalsText(currentWalletHalalas + addedHalalas),
+      );
+    }
+    sub.status = 'مؤكد';
+    _addLog(
+      category: 'wallet_recharge',
+      monthKey: _revenueSpecificMonth,
+      title: 'تأكيد طلب شحن محفظة — المسؤول',
+      details:
+          'أكد المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم تأكيد الطلب وإضافة المبلغ إلى محفظة العميل.');
+  }
+
+  Future<void> _rejectDepositSubmission(DepositReceiptSubmission sub) async {
+    if (sub.status != 'قيد المراجعة') {
+      _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
+      return;
+    }
+    sub.status = 'مرفوض';
+    _addLog(
+      category: 'wallet_recharge',
+      monthKey: _revenueSpecificMonth,
+      title: 'رفض طلب شحن محفظة — المسؤول',
+      details:
+          'رفض المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم رفض طلب شحن المحفظة.');
+  }
+
+  void _openAdminWalletRequestsModal() {
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF0A2540)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'قائمة طلبات شحن المحافظ المستقلة (للمسؤول)',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 660,
+            child: _store.depositSubmissions.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('لا توجد طلبات شحن محفظة واردة حالياً.'),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _store.depositSubmissions.map((sub) {
+                        final isPending = sub.status == 'قيد المراجعة';
+                        return Card(
+                          color: const Color(0xFFF7FAFD),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'العميل: ${sub.clientName} — عداد رقم ${sub.meterNumber}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.س | المرفق: ${sub.receiptLabel}',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                Text(
+                                  'الحالة: ${sub.status} • ${sub.timestamp}',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: Colors.black54),
+                                ),
+                                if (sub.receiptImagePath.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  TextButton.icon(
+                                    onPressed: () => _openFullImagePreview(
+                                        'صورة الإيداع — ${sub.receiptLabel}',
+                                        sub.receiptImagePath),
+                                    icon: const Icon(Icons.image_outlined, size: 17),
+                                    label: const Text('معاينة صورة الإيداع'),
+                                  ),
+                                ],
+                                if (isPending) ...[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      FilledButton.icon(
+                                        onPressed: () async {
+                                          await _confirmDepositSubmission(sub);
+                                          setLocal(() {});
+                                        },
+                                        icon: const Icon(Icons.check_circle_outline,
+                                            size: 18),
+                                        label: const Text('تأكيد'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: const Color(0xFFB3261E),
+                                          side: const BorderSide(
+                                              color: Color(0xFFB3261E)),
+                                        ),
+                                        onPressed: () async {
+                                          await _rejectDepositSubmission(sub);
+                                          setLocal(() {});
+                                        },
+                                        icon: const Icon(Icons.cancel_outlined,
+                                            size: 18),
+                                        label: const Text('رفض'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAdminDepositApprovalsCard() {
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -5886,13 +6298,25 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'قائمة صور الإيداعات وشحن المحافظ (للمسؤول فقط)',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0A2540),
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'قائمة صور الإيداعات وشحن المحافظ (للمسؤول فقط)',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _openAdminWalletRequestsModal,
+                  icon: const Icon(Icons.open_in_new, size: 17),
+                  label: const Text('نافذة مستقلة'),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             if (_store.depositSubmissions.isEmpty)
@@ -5924,50 +6348,37 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           style: const TextStyle(
                               fontSize: 12, color: Colors.black54),
                         ),
+                        if (sub.receiptImagePath.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          TextButton.icon(
+                            onPressed: () => _openFullImagePreview(
+                                'صورة الإيداع — ${sub.receiptLabel}',
+                                sub.receiptImagePath),
+                            icon: const Icon(Icons.image_outlined, size: 17),
+                            label: const Text('معاينة صورة الإيداع'),
+                          ),
+                        ],
                         if (isPending) ...[
                           const SizedBox(height: 8),
                           Row(
                             children: [
-                              FilledButton(
-                                onPressed: () async {
-                                  MeterRecord? targetMeter;
-                                  for (final m in _store.meters) {
-                                    if (m.id == sub.clientId ||
-                                        m.meterNumber == sub.meterNumber) {
-                                      targetMeter = m;
-                                      break;
-                                    }
-                                  }
-                                  if (targetMeter != null) {
-                                    targetMeter.walletBalance = double.parse(
-                                      (targetMeter.walletBalance + sub.amount)
-                                          .toStringAsFixed(2),
-                                    );
-                                  }
-                                  sub.status = 'معتمد';
-                                  _addLog(
-                                    category: 'general',
-                                    monthKey: _revenueSpecificMonth,
-                                    title:
-                                        'اعتماد إيداع وإضافة رصيد محفظة — المسؤول',
-                                    details:
-                                        'اعتمد المسؤول إيداع العميل ${sub.clientName} (${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} — ${sub.receiptLabel}) وأضافه للمحفظة.',
-                                    actor: 'المسؤول',
-                                  );
-                                  await _saveStore();
-                                  _showSnack(
-                                      'تم اعتماد الإيداع وإضافة المبلغ إلى محفظة العميل.');
-                                },
-                                child: const Text('اعتماد وإضافة للمحفظة'),
+                              FilledButton.icon(
+                                onPressed: () => _confirmDepositSubmission(sub),
+                                icon: const Icon(Icons.check_circle_outline,
+                                    size: 18),
+                                label: const Text('تأكيد'),
                               ),
                               const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: () async {
-                                  sub.status = 'مرفوض';
-                                  await _saveStore();
-                                  _showSnack('تم رفض طلب الإيداع.');
-                                },
-                                child: const Text('رفض'),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFB3261E),
+                                  side: const BorderSide(
+                                      color: Color(0xFFB3261E)),
+                                ),
+                                onPressed: () => _rejectDepositSubmission(sub),
+                                icon: const Icon(Icons.cancel_outlined,
+                                    size: 18),
+                                label: const Text('رفض'),
                               ),
                             ],
                           ),
@@ -6368,7 +6779,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final archivedLogs =
         monthScopedLogs.where((e) => e.category == 'meter_archive').toList();
 
-    final displayedEntries = monthScopedLogs.where((e) {
+    final generalAuditLogs = monthScopedLogs
+        .where((e) =>
+            e.category != 'wallet_recharge' &&
+            !e.title.contains('طلب شحن محفظة') &&
+            !e.title.contains('اعتماد إيداع'))
+        .toList();
+
+    final displayedEntries = generalAuditLogs.where((e) {
       if (_auditSectionFilter == 'تسجيل العدادات') {
         return e.category == 'meter_add';
       } else if (_auditSectionFilter == 'أرشفة العدادات') {
@@ -6586,6 +7004,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         : monthsList.last;
     String filterMonth = 'جميع الشهور';
     String? editingId;
+    List<String> formReplacedPartsImages = [];
+    List<String> formMaintenanceInvoiceImages = [];
 
     await showDialog(
       context: context,
@@ -6609,6 +7029,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             amountCtrl.clear();
             notesCtrl.clear();
             performerCtrl.clear();
+            formReplacedPartsImages = [];
+            formMaintenanceInvoiceImages = [];
             editingId = null;
           }
 
@@ -6633,6 +7055,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 amount: amount,
                 monthKey: formMonth,
                 createdAt: formatFullTimestamp(DateTime.now()),
+                replacedPartsImages: List<String>.from(formReplacedPartsImages),
+                maintenanceInvoiceImages:
+                    List<String>.from(formMaintenanceInvoiceImages),
               );
               _store.maintenanceExpenses.insert(0, exp);
               _addLog(
@@ -6654,6 +7079,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 e.performedBy = performerCtrl.text.trim();
                 e.amount = amount;
                 e.monthKey = formMonth;
+                e.replacedPartsImages =
+                    List<String>.from(formReplacedPartsImages);
+                e.maintenanceInvoiceImages =
+                    List<String>.from(formMaintenanceInvoiceImages);
                 _addLog(
                   category: 'general',
                   monthKey: formMonth,
@@ -6807,6 +7236,86 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    const Text(
+                      'صور القطع المستبدلة / الصيانة:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final p = await _pickImagePath(fromCamera: false);
+                              if (p != null && p.isNotEmpty) {
+                                setLocal(() => formReplacedPartsImages.add(p));
+                              }
+                            },
+                            icon: const Icon(Icons.hardware_outlined, size: 17),
+                            label: const Text('إضافة صورة قطعة'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final p = await _pickImagePath(fromCamera: true);
+                            if (p != null && p.isNotEmpty) {
+                              setLocal(() => formReplacedPartsImages.add(p));
+                            }
+                          },
+                          icon: const Icon(Icons.photo_camera_outlined, size: 17),
+                          label: const Text('تصوير'),
+                        ),
+                      ],
+                    ),
+                    _buildImageStrip(
+                      label: 'صور القطع المستبدلة',
+                      imagePaths: formReplacedPartsImages,
+                      onRemove: (idx) =>
+                          setLocal(() => formReplacedPartsImages.removeAt(idx)),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'صور فواتير الصيانة:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final p = await _pickImagePath(fromCamera: false);
+                              if (p != null && p.isNotEmpty) {
+                                setLocal(
+                                    () => formMaintenanceInvoiceImages.add(p));
+                              }
+                            },
+                            icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                            label: const Text('إضافة صورة فاتورة'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final p = await _pickImagePath(fromCamera: true);
+                            if (p != null && p.isNotEmpty) {
+                              setLocal(
+                                  () => formMaintenanceInvoiceImages.add(p));
+                            }
+                          },
+                          icon: const Icon(Icons.photo_camera_outlined, size: 17),
+                          label: const Text('تصوير'),
+                        ),
+                      ],
+                    ),
+                    _buildImageStrip(
+                      label: 'صور فواتير الصيانة',
+                      imagePaths: formMaintenanceInvoiceImages,
+                      onRemove: (idx) => setLocal(
+                          () => formMaintenanceInvoiceImages.removeAt(idx)),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -6886,6 +7395,60 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                       style: const TextStyle(
                                           fontSize: 12.5,
                                           color: Colors.black87)),
+                                if (e.replacedPartsImages.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'صور القطع المستبدلة:',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: List.generate(
+                                        e.replacedPartsImages.length, (pIdx) {
+                                      final pPath = e.replacedPartsImages[pIdx];
+                                      return ActionChip(
+                                        avatar: const Icon(Icons.image, size: 15),
+                                        label: Text('قطعة ${pIdx + 1}',
+                                            style: const TextStyle(fontSize: 11.5)),
+                                        onPressed: () => _openFullImagePreview(
+                                            'صورة قطعة مستبدلة (${pIdx + 1}) — ${e.itemName}',
+                                            pPath),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                                if (e.maintenanceInvoiceImages.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'صور فواتير الصيانة:',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: List.generate(
+                                        e.maintenanceInvoiceImages.length,
+                                        (iIdx) {
+                                      final iPath =
+                                          e.maintenanceInvoiceImages[iIdx];
+                                      return ActionChip(
+                                        avatar: const Icon(Icons.receipt_long,
+                                            size: 15),
+                                        label: Text('فاتورة ${iIdx + 1}',
+                                            style: const TextStyle(fontSize: 11.5)),
+                                        onPressed: () => _openFullImagePreview(
+                                            'صورة فاتورة صيانة (${iIdx + 1}) — ${e.itemName}',
+                                            iPath),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                                const SizedBox(height: 4),
                                 Text(e.createdAt,
                                     style: const TextStyle(
                                         fontSize: 11.5, color: Colors.black54)),
@@ -6902,6 +7465,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                           amountCtrl.text = e.amount.toString();
                                           notesCtrl.text = e.notes;
                                           performerCtrl.text = e.performedBy;
+                                          formReplacedPartsImages =
+                                              List<String>.from(
+                                                  e.replacedPartsImages);
+                                          formMaintenanceInvoiceImages =
+                                              List<String>.from(
+                                                  e.maintenanceInvoiceImages);
                                           formMonth =
                                               monthsList.contains(e.monthKey)
                                                   ? e.monthKey
