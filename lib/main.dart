@@ -632,6 +632,7 @@ class MeterRecord {
       String? bestPrevMonth;
       int? bestPrevRank;
       for (final m in monthCurrentReadings.keys) {
+        if ((monthCurrentReadings[m] ?? 0) <= 0) continue;
         final r = _monthSortRank(m);
         if (r != null && r < targetRank) {
           if (bestPrevRank == null || r > bestPrevRank) {
@@ -4992,6 +4993,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       onChanged: (v) {
                         if (v != null) {
                           setLocal(() {
+                            // استبدال شهر الإصدار السابق بدل إضافة شهر جديد فوقه
+                            selectedMonths.remove(chosenMonth);
                             chosenMonth = v;
                             selectedMonths.add(v);
                           });
