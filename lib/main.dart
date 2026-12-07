@@ -1,505 +1,7986 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'billing_ledger.dart';
+import 'permissions_and_meters.dart';
+import 'auth_security.dart';
+import 'storage_sync.dart';
+
+class DawadiyaServices {
+  static final BillingLedgerService billing = BillingLedgerService();
+  static final MetersRegistryService meters = MetersRegistryService();
+  static final AuthSecurityService auth = AuthSecurityService();
+  static final BackendStorageSyncService sync = BackendStorageSyncService(
+    apiBaseUrl: 'https://api.example.com',
+  );
+}
+
+int riyalsToHalalas(num amountInRiyals) {
+  return (amountInRiyals * 100).round();
+}
+
+String halalasToRiyalsText(int halalas) {
+  return (halalas / 100).toStringAsFixed(2);
+}
+
+Map<String, dynamic> applyInvoicePayment({
+  required InvoiceLedgerRecord invoice,
+  required num paymentInRiyals,
+  required String collectorName,
+  PaymentMethod method = PaymentMethod.cash,
+  String referenceCode = 'PAY-AUTO',
+  String? note,
+}) {
+  final int paymentHalalas = riyalsToHalalas(paymentInRiyals);
+  final PaymentRecord paymentRecord = DawadiyaServices.billing.recordPayment(
+    invoice: invoice,
+    paidAmountHalalas: paymentHalalas,
+    method: method,
+    staffId: collectorName,
+    referenceCode: referenceCode,
+    note: note,
+  );
+  final int remainingHalalas =
+      DawadiyaServices.billing.remainingHalalas(invoice);
+
+  return {
+    'invoice': invoice,
+    'payment': paymentRecord,
+    'remainingHalalas': remainingHalalas,
+    'remainingText': halalasToRiyalsText(remainingHalalas),
+  };
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const WaterSystemApp());
+  runApp(const DawadiyaApp());
 }
 
-/// Represents a monthly meter reading and its independent invoice snapshot.
-class MonthlyBillingRecord {
+const List<String> kArabicMonthNames = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+];
+
+List<String> monthsForYear(int year) {
+  return kArabicMonthNames.map((m) => '$m $year').toList();
+}
+
+const List<String> kMonths2026 = [
+  'يناير 2026',
+  'فبراير 2026',
+  'مارس 2026',
+  'أبريل 2026',
+  'مايو 2026',
+  'يونيو 2026',
+  'يوليو 2026',
+  'أغسطس 2026',
+  'سبتمبر 2026',
+  'أكتوبر 2026',
+  'نوفمبر 2026',
+  'ديسمبر 2026',
+];
+
+int? _parseYearFromMonthLabel(String label) {
+  final parts = label.trim().split(RegExp(r'\s+'));
+  if (parts.length < 2) return null;
+  return int.tryParse(parts.last);
+}
+
+int? _monthSortRank(String label) {
+  final trimmed = label.trim();
+  final parts = trimmed.split(RegExp(r'\s+'));
+  if (parts.length < 2) return null;
+  final year = int.tryParse(parts.last);
+  if (year == null) return null;
+  final monthName = parts.sublist(0, parts.length - 1).join(' ');
+  final mIdx = kArabicMonthNames.indexOf(monthName);
+  if (mIdx < 0) return null;
+  return year * 12 + mIdx;
+}
+
+List<String> availableMonthsSequence({
+  int maxYear = 2026,
+  Iterable<String> extraMonths = const [],
+  bool includeNextYearAfterDecember = false,
+}) {
+  int highestYear = maxYear < 2026 ? 2026 : maxYear;
+  for (final m in extraMonths) {
+    final y = _parseYearFromMonthLabel(m);
+    if (y != null && y > highestYear) {
+      highestYear = y;
+    }
+  }
+  if (includeNextYearAfterDecember) {
+    highestYear += 1;
+  }
+
+  final List<String> list = [];
+  for (int y = 2026; y <= highestYear; y++) {
+    list.addAll(monthsForYear(y));
+  }
+  return list;
+}
+
+const List<String> kArabicWeekdays = [
+  'الاثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+  'السبت',
+  'الأحد',
+];
+
+String formatFullTimestamp(DateTime dt) {
+  final dayName = kArabicWeekdays[(dt.weekday - 1).clamp(0, 6)];
+  final y = dt.year.toString().padLeft(4, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  return '$dayName • $y-$m-$d • $hh:$mm';
+}
+
+String utcGreeting() {
+  final utcHour = DateTime.now().toUtc().hour;
+  return utcHour < 12 ? 'صباح الخير' : 'مساء الخير';
+}
+
+bool isValidMultilingualUsername(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty || trimmed.length > 64) return false;
+  if (trimmed.contains(' ')) return false;
+  return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
+}
+
+bool isValidAdminUsername(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty || trimmed.length > 64) return false;
+  if (trimmed.contains(' ')) return false;
+  return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
+}
+
+bool isStrongPassword(String password) {
+  if (password.length < 8) return false;
+  final hasLetter = RegExp(r'[a-zA-Z\u0600-\u06FF]').hasMatch(password);
+  final hasDigit = RegExp(r'[0-9]').hasMatch(password);
+  return hasLetter && hasDigit;
+}
+
+class PasswordSecurityUtil {
+  static const String _hashPrefix = 'DAWADIYA_PBKDF2_V1\$';
+
+  static String _fnv1a64Hex(String input) {
+    BigInt hash = BigInt.parse('cbf29ce484222325', radix: 16);
+    final BigInt prime = BigInt.parse('100000001b3', radix: 16);
+    final BigInt mask = BigInt.parse('ffffffffffffffff', radix: 16);
+    final bytes = utf8.encode(input);
+    for (final b in bytes) {
+      hash = ((hash ^ BigInt.from(b)) * prime) & mask;
+    }
+    return hash.toRadixString(16).padLeft(16, '0');
+  }
+
+  static String _stretchDigest(String password, String salt, int rounds) {
+    String acc = '$salt:$password:dawadiya_2026_pepper';
+    for (int i = 0; i < rounds; i++) {
+      final h1 = _fnv1a64Hex('$i|$acc|$salt');
+      final h2 = _fnv1a64Hex('$salt|$h1|$password|$i');
+      final h3 = _fnv1a64Hex('$h2|$acc|$i');
+      final h4 = _fnv1a64Hex('$password|$h3|$h1');
+      acc = '$h1$h2$h3$h4';
+    }
+    return acc;
+  }
+
+  static bool isHashed(String stored) => stored.startsWith(_hashPrefix);
+
+  static String hashPassword(String plainPassword) {
+    final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final salt = _fnv1a64Hex('salt_\$now_\${plainPassword.length}');
+    final digest = _stretchDigest(plainPassword, salt, 600);
+    return '$_hashPrefix$salt\$$digest';
+  }
+
+  static bool verifyPassword(String plainPassword, String stored) {
+    if (stored.isEmpty) return false;
+    if (!isHashed(stored)) {
+      return plainPassword == stored;
+    }
+    final rest = stored.substring(_hashPrefix.length);
+    final idx = rest.indexOf('\$');
+    if (idx <= 0) return false;
+    final salt = rest.substring(0, idx);
+    final expectedDigest = rest.substring(idx + 1);
+    final actualDigest = _stretchDigest(plainPassword, salt, 600);
+    return actualDigest == expectedDigest;
+  }
+}
+
+class DepositReceiptSubmission {
   final String id;
-  final String meterId;
-  final String billingMonth; // e.g. "2026-12"
-  final double previousReading;
-  final double currentReading;
-  final double ratePerUnit;
-  final double fixedFee;
-  final String? receiptPhotoPath;
-  final DateTime recordedAt;
+  final String clientId;
+  final String clientName;
+  final String meterNumber;
+  final String phone;
+  final String channel;
+  final double amount;
+  final String receiptLabel;
+  final String receiptImagePath;
+  final String timestamp;
+  String status;
 
-  /// Locked snapshot flag ensuring historical months are not silently mutated
-  /// when subsequent months are added or edited.
-  final bool isPeriodSnapshotLocked;
-
-  const MonthlyBillingRecord({
+  DepositReceiptSubmission({
     required this.id,
-    required this.meterId,
-    required this.billingMonth,
-    required this.previousReading,
-    required this.currentReading,
-    required this.ratePerUnit,
-    required this.fixedFee,
-    this.receiptPhotoPath,
-    required this.recordedAt,
-    this.isPeriodSnapshotLocked = true,
+    required this.clientId,
+    required this.clientName,
+    required this.meterNumber,
+    required this.phone,
+    required this.channel,
+    required this.amount,
+    required this.receiptLabel,
+    this.receiptImagePath = '',
+    required this.timestamp,
+    this.status = 'قيد المراجعة',
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'clientId': clientId,
+        'clientName': clientName,
+        'meterNumber': meterNumber,
+        'phone': phone,
+        'channel': channel,
+        'amount': amount,
+        'receiptLabel': receiptLabel,
+        'receiptImagePath': receiptImagePath,
+        'timestamp': timestamp,
+        'status': status,
+      };
+
+  factory DepositReceiptSubmission.fromJson(Map<String, dynamic> json) =>
+      DepositReceiptSubmission(
+        id: (json['id'] ?? '').toString(),
+        clientId: (json['clientId'] ?? '').toString(),
+        clientName: (json['clientName'] ?? '').toString(),
+        meterNumber: (json['meterNumber'] ?? '').toString(),
+        phone: (json['phone'] ?? '').toString(),
+        channel: (json['channel'] ?? 'تحويل بنكي').toString(),
+        amount: (json['amount'] ?? 0).toDouble(),
+        receiptLabel: (json['receiptLabel'] ?? '').toString(),
+        receiptImagePath: (json['receiptImagePath'] ?? '').toString(),
+        timestamp: (json['timestamp'] ?? formatFullTimestamp(DateTime.now()))
+            .toString(),
+        status: (json['status'] ?? 'قيد المراجعة').toString(),
+      );
+}
+
+class SupportAndAiConfig {
+  final String supportPhone;
+  final String whatsappNumber;
+  final bool aiEnabled;
+  final String aiProvider;
+  final String invoiceQueryPromptTemplate;
+
+  const SupportAndAiConfig({
+    this.supportPhone = '',
+    this.whatsappNumber = '',
+    this.aiEnabled = false,
+    this.aiProvider = 'webhook_ai',
+    this.invoiceQueryPromptTemplate =
+        'أجب باختصار ودقة عن استعلام العميل بخصوص فاتورة العداد وبيانات السداد من قاعدة بيانات الداودية.',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'supportPhone': supportPhone,
+        'whatsappNumber': whatsappNumber,
+        'aiEnabled': aiEnabled,
+        'aiProvider': aiProvider,
+        'invoiceQueryPromptTemplate': invoiceQueryPromptTemplate,
+      };
+
+  factory SupportAndAiConfig.fromJson(Map<String, dynamic> json) {
+    return SupportAndAiConfig(
+      supportPhone: (json['supportPhone'] ?? '').toString(),
+      whatsappNumber: (json['whatsappNumber'] ?? '').toString(),
+      aiEnabled: json['aiEnabled'] == true,
+      aiProvider: (json['aiProvider'] ?? 'webhook_ai').toString(),
+      invoiceQueryPromptTemplate: (json['invoiceQueryPromptTemplate'] ??
+              'أجب باختصار ودقة عن استعلام العميل بخصوص فاتورة العداد وبيانات السداد من قاعدة بيانات الداودية.')
+          .toString(),
+    );
+  }
+}
+
+class StaffAccount {
+  String name;
+  String employeeNumber;
+  String username;
+  String password;
+  bool isActive;
+  bool canManageMeters;
+  bool canRecordPayments;
+  bool canViewArchive;
+
+  StaffAccount({
+    required this.name,
+    required this.employeeNumber,
+    required this.username,
+    required this.password,
+    this.isActive = true,
+    this.canManageMeters = false,
+    this.canRecordPayments = true,
+    this.canViewArchive = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'employeeNumber': employeeNumber,
+        'username': username,
+        'password': password,
+        'isActive': isActive,
+        'canManageMeters': canManageMeters,
+        'canRecordPayments': canRecordPayments,
+        'canViewArchive': canViewArchive,
+      };
+
+  factory StaffAccount.fromJson(Map<String, dynamic> json) {
+    return StaffAccount(
+      name: (json['name'] ?? json['username'] ?? '').toString(),
+      employeeNumber: (json['employeeNumber'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      password: (json['password'] ?? '').toString(),
+      isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+      canManageMeters:
+          json['canManageMeters'] is bool ? json['canManageMeters'] as bool : false,
+      canRecordPayments: json['canRecordPayments'] is bool
+          ? json['canRecordPayments'] as bool
+          : true,
+      canViewArchive:
+          json['canViewArchive'] is bool ? json['canViewArchive'] as bool : true,
+    );
+  }
+}
+
+class AdminLoginSession {
+  final String sessionId;
+  final String deviceLabel;
+  final String loginTime;
+  String lastActivity;
+  bool isActive;
+
+  AdminLoginSession({
+    required this.sessionId,
+    required this.deviceLabel,
+    required this.loginTime,
+    required this.lastActivity,
+    this.isActive = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'sessionId': sessionId,
+        'deviceLabel': deviceLabel,
+        'loginTime': loginTime,
+        'lastActivity': lastActivity,
+        'isActive': isActive,
+      };
+
+  factory AdminLoginSession.fromJson(Map<String, dynamic> json) =>
+      AdminLoginSession(
+        sessionId: (json['sessionId'] ?? '').toString(),
+        deviceLabel: (json['deviceLabel'] ?? 'جهاز المسؤول').toString(),
+        loginTime: (json['loginTime'] ?? '').toString(),
+        lastActivity: (json['lastActivity'] ?? '').toString(),
+        isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+      );
+}
+
+class SecurityEventLog {
+  final String id;
+  final String eventType;
+  final String description;
+  final String deviceInfo;
+  final String timestamp;
+
+  SecurityEventLog({
+    required this.id,
+    required this.eventType,
+    required this.description,
+    required this.deviceInfo,
+    required this.timestamp,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'eventType': eventType,
+        'description': description,
+        'deviceInfo': deviceInfo,
+        'timestamp': timestamp,
+      };
+
+  factory SecurityEventLog.fromJson(Map<String, dynamic> json) =>
+      SecurityEventLog(
+        id: (json['id'] ?? '').toString(),
+        eventType: (json['eventType'] ?? '').toString(),
+        description: (json['description'] ?? '').toString(),
+        deviceInfo: (json['deviceInfo'] ?? '').toString(),
+        timestamp: (json['timestamp'] ?? '').toString(),
+      );
+}
+
+class MaintenanceExpense {
+  final String id;
+  String itemName;
+  String notes;
+  String performedBy;
+  double amount;
+  String monthKey;
+  final String createdAt;
+  List<String> replacedPartsImages;
+  List<String> maintenanceInvoiceImages;
+
+  MaintenanceExpense({
+    required this.id,
+    required this.itemName,
+    required this.amount,
+    required this.monthKey,
+    required this.createdAt,
+    this.notes = '',
+    this.performedBy = '',
+    List<String>? replacedPartsImages,
+    List<String>? maintenanceInvoiceImages,
+  })  : replacedPartsImages =
+            replacedPartsImages != null ? List<String>.from(replacedPartsImages) : [],
+        maintenanceInvoiceImages = maintenanceInvoiceImages != null
+            ? List<String>.from(maintenanceInvoiceImages)
+            : [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'itemName': itemName,
+        'notes': notes,
+        'performedBy': performedBy,
+        'amount': amount,
+        'monthKey': monthKey,
+        'createdAt': createdAt,
+        'replacedPartsImages': replacedPartsImages,
+        'maintenanceInvoiceImages': maintenanceInvoiceImages,
+      };
+
+  factory MaintenanceExpense.fromJson(Map<String, dynamic> json) {
+    List<String> parseImageList(dynamic raw) {
+      if (raw is! List) return [];
+      return raw
+          .map((e) => (e ?? '').toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    return MaintenanceExpense(
+      id: (json['id'] ?? '').toString(),
+      itemName: (json['itemName'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      performedBy: (json['performedBy'] ?? '').toString(),
+      amount: (json['amount'] is num)
+          ? (json['amount'] as num).toDouble()
+          : (double.tryParse((json['amount'] ?? '0').toString()) ?? 0),
+      monthKey: (json['monthKey'] ?? '').toString(),
+      createdAt: (json['createdAt'] ?? '').toString(),
+      replacedPartsImages: parseImageList(json['replacedPartsImages']),
+      maintenanceInvoiceImages: parseImageList(json['maintenanceInvoiceImages']),
+    );
+  }
+}
+
+class MeterRecord {
+  final String id;
+  String clientName;
+  String meterUsername;
+  String meterNumber;
+  String phone;
+  String email;
+  String password;
+  double previousReading;
+  double currentReading;
+  double tariffPerUnit;
+  List<String> billedMonths;
+  Set<String> paidMonths;
+  double lastPaidAmount;
+  String lastPaidDate;
+  String createdMonth;
+  String createdAt;
+
+  double walletBalance;
+  String invoiceNote;
+  Map<String, double> customMonthAmounts;
+  Map<String, String> monthNotes;
+  Map<String, double> monthPreviousReadings;
+  Map<String, double> monthCurrentReadings;
+  String accountNumber;
+  String zoneName;
+  String squareName;
+  String collectorName;
+  String collectorPhone;
+  double subscriptionFee;
+  double otherFees;
+  double previousArrears;
+  double paidInPeriod;
+  String receiptSerial;
+  bool disconnectionWarning;
+
+  bool isArchived;
+  String archivedAt;
+  String archivedBy;
+
+  MeterRecord({
+    required this.id,
+    required this.clientName,
+    required this.meterUsername,
+    required this.meterNumber,
+    this.phone = '',
+    this.email = '',
+    this.password = '1111',
+    this.previousReading = 0,
+    this.currentReading = 0,
+    this.tariffPerUnit = 3.5,
+    List<String>? billedMonths,
+    Set<String>? paidMonths,
+    this.lastPaidAmount = 0,
+    this.lastPaidDate = '-',
+    this.createdMonth = 'ديسمبر 2026',
+    String? createdAt,
+    this.walletBalance = 0.0,
+    this.invoiceNote = '',
+    Map<String, double>? customMonthAmounts,
+    Map<String, String>? monthNotes,
+    Map<String, double>? monthPreviousReadings,
+    Map<String, double>? monthCurrentReadings,
+    this.accountNumber = '',
+    this.zoneName = '',
+    this.squareName = '',
+    this.collectorName = '',
+    this.collectorPhone = '',
+    this.subscriptionFee = 0.0,
+    this.otherFees = 0.0,
+    this.previousArrears = 0.0,
+    this.paidInPeriod = 0.0,
+    this.receiptSerial = '',
+    this.disconnectionWarning = false,
+    this.isArchived = false,
+    this.archivedAt = '',
+    this.archivedBy = '',
+  })  : billedMonths = _sortMonthsChronologically(
+          billedMonths ?? ['ديسمبر 2026'],
+        ),
+        paidMonths = paidMonths ?? <String>{},
+        createdAt = createdAt ?? formatFullTimestamp(DateTime.now()),
+        customMonthAmounts = customMonthAmounts ?? <String, double>{},
+        monthNotes = monthNotes ?? <String, String>{},
+        monthPreviousReadings = monthPreviousReadings ?? <String, double>{},
+        monthCurrentReadings = monthCurrentReadings ?? <String, double>{};
+
+  static List<String> _sortMonthsChronologically(List<String> rawMonths) {
+    final unique = rawMonths.toSet().toList();
+    unique.sort((a, b) {
+      final rankA = _monthSortRank(a);
+      final rankB = _monthSortRank(b);
+      if (rankA != null && rankB != null) {
+        return rankA.compareTo(rankB);
+      }
+      if (rankA == null && rankB == null) return a.compareTo(b);
+      return rankA == null ? 1 : -1;
+    });
+    return unique;
+  }
+
+  void normalizeMonthsSequence() {
+    billedMonths = _sortMonthsChronologically(billedMonths);
+  }
 
   double get consumption {
     final diff = currentReading - previousReading;
-    return diff < 0 ? 0.0 : diff;
+    return diff > 0 ? diff : 0;
   }
 
-  double get totalAmount => (consumption * ratePerUnit) + fixedFee;
+  double get baseAmount => consumption * tariffPerUnit;
 
-  MonthlyBillingRecord copyWith({
-    String? id,
-    String? meterId,
-    String? billingMonth,
-    double? previousReading,
-    double? currentReading,
-    double? ratePerUnit,
-    double? fixedFee,
-    String? receiptPhotoPath,
-    DateTime? recordedAt,
-    bool? isPeriodSnapshotLocked,
-  }) {
-    return MonthlyBillingRecord(
-      id: id ?? this.id,
-      meterId: meterId ?? this.meterId,
-      billingMonth: billingMonth ?? this.billingMonth,
-      previousReading: previousReading ?? this.previousReading,
-      currentReading: currentReading ?? this.currentReading,
-      ratePerUnit: ratePerUnit ?? this.ratePerUnit,
-      fixedFee: fixedFee ?? this.fixedFee,
-      receiptPhotoPath: receiptPhotoPath ?? this.receiptPhotoPath,
-      recordedAt: recordedAt ?? this.recordedAt,
-      isPeriodSnapshotLocked:
-          isPeriodSnapshotLocked ?? this.isPeriodSnapshotLocked,
-    );
-  }
-}
-
-/// Billing ledger service enforcing strict monthly invoice independence.
-/// Adding or editing a reading for a given month only affects that specific
-/// period record and never rewrites prior months' readings, rates, or totals.
-class BillingLedgerService extends ChangeNotifier {
-  final Map<String, List<MonthlyBillingRecord>> _recordsByMeter = {};
-
-  List<MonthlyBillingRecord> getRecordsForMeter(String meterId) {
-    final list = List<MonthlyBillingRecord>.from(
-      _recordsByMeter[meterId] ?? const [],
-    );
-    list.sort((a, b) => a.billingMonth.compareTo(b.billingMonth));
-    return List.unmodifiable(list);
+  double standardAmountForMonth(String month) {
+    if (!billedMonths.contains(month)) return 0;
+    final perMonth = baseAmount > 0
+        ? baseAmount / (billedMonths.isEmpty ? 1 : billedMonths.length)
+        : 35.0;
+    return double.parse(perMonth.toStringAsFixed(2));
   }
 
-  /// Adds a new monthly reading for [meterId] while preserving all existing
-  /// historical records untouched.
-  MonthlyBillingRecord addMonthlyReading({
-    required String recordId,
-    required String meterId,
-    required String billingMonth,
-    required double currentReading,
-    required double ratePerUnit,
-    double fixedFee = 0.0,
-    double? explicitPreviousReading,
-    String? receiptPhotoPath,
-  }) {
-    final existing = getRecordsForMeter(meterId);
-
-    // Determine starting reading for this new month without mutating old rows.
-    final double resolvedPrevious = explicitPreviousReading ??
-        (existing.isNotEmpty ? existing.last.currentReading : 0.0);
-
-    if (currentReading < resolvedPrevious) {
-      throw ArgumentError(
-        'Current reading ($currentReading) cannot be less than previous reading ($resolvedPrevious) for $billingMonth.',
-      );
+  double amountForMonth(String month) {
+    if (customMonthAmounts.containsKey(month)) {
+      return double.parse((customMonthAmounts[month] ?? 0).toStringAsFixed(2));
     }
-
-    // Prevent duplicate entry for the exact same billingMonth on the same meter
-    // unless explicitly edited via editMonthlyReadingForCurrentPeriodOnly.
-    final duplicateIndex =
-        existing.indexWhere((r) => r.billingMonth == billingMonth);
-    if (duplicateIndex != -1) {
-      throw StateError(
-        'A reading record for $billingMonth already exists on meter $meterId. Use editMonthlyReadingForCurrentPeriodOnly to update this specific period.',
-      );
-    }
-
-    final newRecord = MonthlyBillingRecord(
-      id: recordId,
-      meterId: meterId,
-      billingMonth: billingMonth,
-      previousReading: resolvedPrevious,
-      currentReading: currentReading,
-      ratePerUnit: ratePerUnit,
-      fixedFee: fixedFee,
-      receiptPhotoPath: receiptPhotoPath,
-      recordedAt: DateTime.now(),
-      isPeriodSnapshotLocked: true,
-    );
-
-    final updatedList = <MonthlyBillingRecord>[...existing, newRecord]
-      ..sort((a, b) => a.billingMonth.compareTo(b.billingMonth));
-
-    // Store an independent list per meter; prior months remain untouched.
-    _recordsByMeter[meterId] = updatedList;
-    notifyListeners();
-    return newRecord;
+    if (!billedMonths.contains(month)) return 0;
+    return standardAmountForMonth(month);
   }
 
-  /// Edits ONLY the target monthly record ([targetBillingMonth]).
-  /// Historical and subsequent months keep their own independent snapshots
-  /// unless explicitly updated on their own.
-  MonthlyBillingRecord editMonthlyReadingForCurrentPeriodOnly({
-    required String meterId,
-    required String targetBillingMonth,
-    double? newCurrentReading,
-    double? newRatePerUnit,
-    double? newFixedFee,
-    String? newReceiptPhotoPath,
-    bool allowHistoricalEdit = true,
-  }) {
-    final existing = getRecordsForMeter(meterId);
-    final index =
-        existing.indexWhere((r) => r.billingMonth == targetBillingMonth);
-
-    if (index == -1) {
-      throw StateError(
-        'No billing record found for meter $meterId in month $targetBillingMonth.',
-      );
+  double get totalBilledAmount {
+    double sum = 0;
+    final allKeys = {...billedMonths, ...customMonthAmounts.keys};
+    for (final m in allKeys) {
+      sum += amountForMonth(m);
     }
-
-    final target = existing[index];
-
-    if (!allowHistoricalEdit && target.isPeriodSnapshotLocked) {
-      final latestMonth = existing.last.billingMonth;
-      if (targetBillingMonth != latestMonth) {
-        throw StateError(
-          'Editing closed period $targetBillingMonth is disabled while period locking is active.',
-        );
-      }
-    }
-
-    final updatedCurrent = newCurrentReading ?? target.currentReading;
-    if (updatedCurrent < target.previousReading) {
-      throw ArgumentError(
-        'Updated reading ($updatedCurrent) cannot be less than recorded previousReading (${target.previousReading}) for $targetBillingMonth.',
-      );
-    }
-
-    // Create a brand-new list where ONLY the target month's record is replaced.
-    // All other months preserve their exact previousReading, currentReading,
-    // ratePerUnit, fixedFee, and calculated invoice totals.
-    final updatedRecord = target.copyWith(
-      currentReading: updatedCurrent,
-      ratePerUnit: newRatePerUnit ?? target.ratePerUnit,
-      fixedFee: newFixedFee ?? target.fixedFee,
-      receiptPhotoPath: newReceiptPhotoPath ?? target.receiptPhotoPath,
-      recordedAt: DateTime.now(),
-    );
-
-    final nextList = <MonthlyBillingRecord>[
-      for (int i = 0; i < existing.length; i++)
-        if (i == index) updatedRecord else existing[i],
-    ];
-
-    _recordsByMeter[meterId] = nextList;
-    notifyListeners();
-    return updatedRecord;
+    return double.parse(sum.toStringAsFixed(2));
   }
 
-  /// Returns an independent invoice summary map for a specific month without
-  /// recalculating or altering other months.
-  Map<String, dynamic> buildIndependentInvoiceSnapshot({
-    required String meterId,
-    required String billingMonth,
-  }) {
-    final records = getRecordsForMeter(meterId);
-    final match = records.where((r) => r.billingMonth == billingMonth).toList();
-    if (match.isEmpty) {
-      throw StateError('Billing month $billingMonth not found for $meterId.');
+  double get totalPaidAmount {
+    double sum = 0;
+    for (final m in paidMonths) {
+      sum += amountForMonth(m);
     }
-    final rec = match.first;
+    return double.parse(sum.toStringAsFixed(2));
+  }
+
+  double get totalUnpaidAmount {
+    final rem = totalBilledAmount - totalPaidAmount;
+    return double.parse(rem.toStringAsFixed(2));
+  }
+
+  bool isMonthPaid(String month) => paidMonths.contains(month);
+
+  List<String> get unpaidMonths =>
+      billedMonths.where((m) => !paidMonths.contains(m)).toList();
+
+  Map<String, dynamic> historyEntryForMonth(
+      String month, double defaultUnitPrice) {
+    final prev = monthPreviousReadings[month] ?? previousReading;
+    final curr = monthCurrentReadings[month] ?? currentReading;
+    final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
+    final amount = amountForMonth(month);
+    final isPaid = isMonthPaid(month);
+    final note = monthNotes[month] ?? '';
     return {
-      'invoiceId': 'INV-${rec.meterId}-${rec.billingMonth}',
-      'meterId': rec.meterId,
-      'billingMonth': rec.billingMonth,
-      'previousReading': rec.previousReading,
-      'currentReading': rec.currentReading,
-      'consumption': rec.consumption,
-      'ratePerUnit': rec.ratePerUnit,
-      'fixedFee': rec.fixedFee,
-      'totalAmount': rec.totalAmount,
-      'receiptPhotoPath': rec.receiptPhotoPath,
-      'isPeriodSnapshotLocked': rec.isPeriodSnapshotLocked,
+      'month': month,
+      'previousReading': prev,
+      'currentReading': curr,
+      'consumption': cons,
+      'amount': amount,
+      'isPaid': isPaid,
+      'note': note,
+      'unitPrice': tariffPerUnit > 0 ? tariffPerUnit : defaultUnitPrice,
     };
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'clientName': clientName,
+        'meterUsername': meterUsername,
+        'meterNumber': meterNumber,
+        'phone': phone,
+        'email': email,
+        'password': password,
+        'previousReading': previousReading,
+        'currentReading': currentReading,
+        'tariffPerUnit': tariffPerUnit,
+        'billedMonths': _sortMonthsChronologically(billedMonths),
+        'paidMonths': paidMonths.toList(),
+        'lastPaidAmount': lastPaidAmount,
+        'lastPaidDate': lastPaidDate,
+        'createdMonth': createdMonth,
+        'createdAt': createdAt,
+        'walletBalance': walletBalance,
+        'invoiceNote': invoiceNote,
+        'customMonthAmounts': customMonthAmounts,
+        'monthNotes': monthNotes,
+        'monthPreviousReadings': monthPreviousReadings,
+        'monthCurrentReadings': monthCurrentReadings,
+        'accountNumber': accountNumber,
+        'zoneName': zoneName,
+        'squareName': squareName,
+        'collectorName': collectorName,
+        'collectorPhone': collectorPhone,
+        'subscriptionFee': subscriptionFee,
+        'otherFees': otherFees,
+        'previousArrears': previousArrears,
+        'paidInPeriod': paidInPeriod,
+        'receiptSerial': receiptSerial,
+        'disconnectionWarning': disconnectionWarning,
+        'isArchived': isArchived,
+        'archivedAt': archivedAt,
+        'archivedBy': archivedBy,
+      };
+
+  factory MeterRecord.fromJson(Map<String, dynamic> json) {
+    final customMap = <String, double>{};
+    if (json['customMonthAmounts'] is Map) {
+      (json['customMonthAmounts'] as Map).forEach((k, v) {
+        customMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
+    final notesMap = <String, String>{};
+    if (json['monthNotes'] is Map) {
+      (json['monthNotes'] as Map).forEach((k, v) {
+        notesMap[k.toString()] = v?.toString() ?? '';
+      });
+    }
+    final prevReadingsMap = <String, double>{};
+    if (json['monthPreviousReadings'] is Map) {
+      (json['monthPreviousReadings'] as Map).forEach((k, v) {
+        prevReadingsMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
+    final currReadingsMap = <String, double>{};
+    if (json['monthCurrentReadings'] is Map) {
+      (json['monthCurrentReadings'] as Map).forEach((k, v) {
+        currReadingsMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
+    return MeterRecord(
+      id: (json['id'] ?? '').toString(),
+      clientName: (json['clientName'] ?? json['meterUsername'] ?? '').toString(),
+      meterUsername: (json['meterUsername'] ?? '').toString(),
+      meterNumber: (json['meterNumber'] ?? '').toString(),
+      phone: (json['phone'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      password: (json['password'] ?? '1111').toString(),
+      previousReading: (json['previousReading'] ?? 0).toDouble(),
+      currentReading: (json['currentReading'] ?? 0).toDouble(),
+      tariffPerUnit: (json['tariffPerUnit'] ?? 3.5).toDouble(),
+      billedMonths: _sortMonthsChronologically(
+        (json['billedMonths'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            ['ديسمبر 2026'],
+      ),
+      paidMonths: (json['paidMonths'] as List?)
+              ?.map((e) => e.toString())
+              .toSet() ??
+          <String>{},
+      lastPaidAmount: (json['lastPaidAmount'] ?? 0).toDouble(),
+      lastPaidDate: (json['lastPaidDate'] ?? '-').toString(),
+      createdMonth: (json['createdMonth'] ?? 'ديسمبر 2026').toString(),
+      createdAt: (json['createdAt'] ?? formatFullTimestamp(DateTime.now()))
+          .toString(),
+      walletBalance: (json['walletBalance'] ?? 0.0).toDouble(),
+      invoiceNote: (json['invoiceNote'] ?? '').toString(),
+      customMonthAmounts: customMap,
+      monthNotes: notesMap,
+      monthPreviousReadings: prevReadingsMap,
+      monthCurrentReadings: currReadingsMap,
+      accountNumber: (json['accountNumber'] ?? '').toString(),
+      zoneName: (json['zoneName'] ?? '').toString(),
+      squareName: (json['squareName'] ?? '').toString(),
+      collectorName: (json['collectorName'] ?? '').toString(),
+      collectorPhone: (json['collectorPhone'] ?? '').toString(),
+      subscriptionFee: (json['subscriptionFee'] ?? 0.0).toDouble(),
+      otherFees: (json['otherFees'] ?? 0.0).toDouble(),
+      previousArrears: (json['previousArrears'] ?? 0.0).toDouble(),
+      paidInPeriod: (json['paidInPeriod'] ?? 0.0).toDouble(),
+      receiptSerial: (json['receiptSerial'] ?? '').toString(),
+      disconnectionWarning: json['disconnectionWarning'] == true,
+      isArchived: json['isArchived'] == true,
+      archivedAt: (json['archivedAt'] ?? '').toString(),
+      archivedBy: (json['archivedBy'] ?? '').toString(),
+    );
+  }
 }
 
-class WaterSystemApp extends StatelessWidget {
-  const WaterSystemApp({super.key});
+class AuditLogEntry {
+  final String id;
+  final String category;
+  final String monthKey;
+  final String title;
+  final String details;
+  final String actor;
+  final String timestamp;
+
+  AuditLogEntry({
+    required this.id,
+    required this.category,
+    required this.monthKey,
+    required this.title,
+    required this.details,
+    required this.actor,
+    required this.timestamp,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'category': category,
+        'monthKey': monthKey,
+        'title': title,
+        'details': details,
+        'actor': actor,
+        'timestamp': timestamp,
+      };
+
+  factory AuditLogEntry.fromJson(Map<String, dynamic> json) => AuditLogEntry(
+        id: (json['id'] ?? '').toString(),
+        category: (json['category'] ?? 'general').toString(),
+        monthKey: (json['monthKey'] ?? 'ديسمبر 2026').toString(),
+        title: (json['title'] ?? '').toString(),
+        details: (json['details'] ?? '').toString(),
+        actor: (json['actor'] ?? 'النظام').toString(),
+        timestamp: (json['timestamp'] ?? formatFullTimestamp(DateTime.now()))
+            .toString(),
+      );
+}
+
+class SecurityLockState {
+  int failedAttempts;
+  int escalationLevel;
+  DateTime? lockedUntil;
+
+  SecurityLockState({
+    this.failedAttempts = 0,
+    this.escalationLevel = 0,
+    this.lockedUntil,
+  });
+
+  bool get isLocked =>
+      lockedUntil != null && DateTime.now().isBefore(lockedUntil!);
+
+  Duration get remainingLock {
+    if (!isLocked) return Duration.zero;
+    return lockedUntil!.difference(DateTime.now());
+  }
+
+  Map<String, dynamic> toJson() => {
+        'failedAttempts': failedAttempts,
+        'escalationLevel': escalationLevel,
+        'lockedUntil': lockedUntil?.toIso8601String(),
+      };
+
+  factory SecurityLockState.fromJson(Map<String, dynamic> json) =>
+      SecurityLockState(
+        failedAttempts: (json['failedAttempts'] ?? 0) as int,
+        escalationLevel: (json['escalationLevel'] ?? 0) as int,
+        lockedUntil: json['lockedUntil'] != null
+            ? DateTime.tryParse(json['lockedUntil'].toString())
+            : null,
+      );
+}
+
+class DawadiyaStore {
+  String adminUsername = 'admin';
+  String adminDisplayName = 'المسؤول العام';
+  String adminPassword;
+  String adminEmail;
+  bool adminTwoFactorEnabled = false;
+  String adminTwoFactorPin = '2026';
+  double defaultUnitPrice = 3.5;
+  String kuraimiAccount = '';
+  String jaibWalletAccount = '';
+  String customPaymentAccount = '';
+  List<StaffAccount> staffAccounts = [];
+  List<MeterRecord> meters = [];
+  List<AuditLogEntry> logs = [];
+  List<DepositReceiptSubmission> depositSubmissions = [];
+  List<AdminLoginSession> adminSessions = [];
+  List<SecurityEventLog> securityEvents = [];
+  List<MaintenanceExpense> maintenanceExpenses = [];
+  SupportAndAiConfig supportConfig = const SupportAndAiConfig();
+  SecurityLockState securityLock = SecurityLockState();
+
+  DawadiyaStore({
+    String? adminPassword,
+    String? adminEmail,
+  })  : adminPassword = adminPassword ?? PasswordSecurityUtil.hashPassword('1234'),
+        adminEmail = adminEmail ?? '';
+
+  Map<String, dynamic> toJson() => {
+        'adminUsername': adminUsername,
+        'adminDisplayName': adminDisplayName,
+        'adminPassword': adminPassword,
+        'adminEmail': adminEmail,
+        'adminTwoFactorEnabled': adminTwoFactorEnabled,
+        'adminTwoFactorPin': adminTwoFactorPin,
+        'defaultUnitPrice': defaultUnitPrice,
+        'kuraimiAccount': kuraimiAccount,
+        'jaibWalletAccount': jaibWalletAccount,
+        'customPaymentAccount': customPaymentAccount,
+        'staffAccounts': staffAccounts.map((e) => e.toJson()).toList(),
+        'meters': meters.map((e) => e.toJson()).toList(),
+        'logs': logs.map((e) => e.toJson()).toList(),
+        'depositSubmissions': depositSubmissions.map((e) => e.toJson()).toList(),
+        'adminSessions': adminSessions.map((e) => e.toJson()).toList(),
+        'securityEvents': securityEvents.map((e) => e.toJson()).toList(),
+        'maintenanceExpenses':
+            maintenanceExpenses.map((e) => e.toJson()).toList(),
+        'supportConfig': supportConfig.toJson(),
+        'securityLock': securityLock.toJson(),
+      };
+
+  factory DawadiyaStore.fromJson(Map<String, dynamic> json) {
+    final rawPass =
+        (json['adminPassword'] ?? json['ownerPassword'] ?? '1234').toString();
+    final hashedPass = PasswordSecurityUtil.isHashed(rawPass)
+        ? rawPass
+        : PasswordSecurityUtil.hashPassword(rawPass);
+
+    final s = DawadiyaStore(
+      adminPassword: hashedPass,
+      adminEmail: (json['adminEmail'] ?? '').toString(),
+    );
+    s.adminUsername =
+        (json['adminUsername'] ?? json['ownerUsername'] ?? 'admin').toString();
+    s.adminDisplayName =
+        (json['adminDisplayName'] ?? 'المسؤول العام').toString();
+    s.adminTwoFactorEnabled = json['adminTwoFactorEnabled'] is bool
+        ? json['adminTwoFactorEnabled'] as bool
+        : false;
+    s.adminTwoFactorPin = (json['adminTwoFactorPin'] ?? '2026').toString();
+    s.defaultUnitPrice = (json['defaultUnitPrice'] ?? 3.5).toDouble();
+    s.kuraimiAccount = (json['kuraimiAccount'] ?? '').toString();
+    s.jaibWalletAccount = (json['jaibWalletAccount'] ?? '').toString();
+    s.customPaymentAccount = (json['customPaymentAccount'] ?? '').toString();
+    if (json['staffAccounts'] is List) {
+      s.staffAccounts = (json['staffAccounts'] as List)
+          .where((e) =>
+              e is Map &&
+              (e['jobRole'] ?? 'collector').toString() != 'maintenance')
+          .map((e) => StaffAccount.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['meters'] is List) {
+      s.meters = (json['meters'] as List)
+          .map((e) => MeterRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['logs'] is List) {
+      s.logs = (json['logs'] as List)
+          .map((e) => AuditLogEntry.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['depositSubmissions'] is List) {
+      s.depositSubmissions = (json['depositSubmissions'] as List)
+          .map((e) =>
+              DepositReceiptSubmission.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['adminSessions'] is List) {
+      s.adminSessions = (json['adminSessions'] as List)
+          .map((e) => AdminLoginSession.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['securityEvents'] is List) {
+      s.securityEvents = (json['securityEvents'] as List)
+          .map((e) => SecurityEventLog.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['maintenanceExpenses'] is List) {
+      s.maintenanceExpenses = (json['maintenanceExpenses'] as List)
+          .map((e) => MaintenanceExpense.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['supportConfig'] is Map) {
+      s.supportConfig = SupportAndAiConfig.fromJson(
+        Map<String, dynamic>.from(json['supportConfig']),
+      );
+    }
+    if (json['securityLock'] is Map) {
+      s.securityLock = SecurityLockState.fromJson(
+        Map<String, dynamic>.from(json['securityLock']),
+      );
+    }
+    return s;
+  }
+}
+
+String arabicNumberToWords(int number) {
+  if (number == 0) return 'صفر';
+  if (number < 0) return 'سالب ${arabicNumberToWords(-number)}';
+
+  const ones = [
+    '',
+    'واحد',
+    'اثنان',
+    'ثلاثة',
+    'أربعة',
+    'خمسة',
+    'ستة',
+    'سبعة',
+    'ثمانية',
+    'تسعة',
+    'عشرة',
+    'أحد عشر',
+    'اثنا عشر',
+    'ثلاثة عشر',
+    'أربعة عشر',
+    'خمسة عشر',
+    'ستة عشر',
+    'سبعة عشر',
+    'ثمانية عشر',
+    'تسعة عشر',
+  ];
+  const tens = [
+    '',
+    '',
+    'عشرون',
+    'ثلاثون',
+    'أربعون',
+    'خمسون',
+    'ستون',
+    'سبعون',
+    'ثمانون',
+    'تسعون',
+  ];
+  const hundreds = [
+    '',
+    'مائة',
+    'مائتان',
+    'ثلاثمائة',
+    'أربعمائة',
+    'خمسمائة',
+    'ستمائة',
+    'سبعمائة',
+    'ثمانمائة',
+    'تسعمائة',
+  ];
+
+  String underThousand(int n) {
+    final parts = <String>[];
+    final h = n ~/ 100;
+    final rem = n % 100;
+    if (h > 0) parts.add(hundreds[h]);
+    if (rem > 0) {
+      if (rem < 20) {
+        parts.add(ones[rem]);
+      } else {
+        final t = rem ~/ 10;
+        final o = rem % 10;
+        if (o > 0) {
+          parts.add('${ones[o]} و${tens[t]}');
+        } else {
+          parts.add(tens[t]);
+        }
+      }
+    }
+    return parts.join(' و');
+  }
+
+  final parts = <String>[];
+  final thousands = number ~/ 1000;
+  final remainder = number % 1000;
+
+  if (thousands > 0) {
+    if (thousands == 1) {
+      parts.add('ألف');
+    } else if (thousands == 2) {
+      parts.add('ألفان');
+    } else if (thousands >= 3 && thousands <= 10) {
+      parts.add('${underThousand(thousands)} آلاف');
+    } else {
+      parts.add('${underThousand(thousands)} ألف');
+    }
+  }
+  if (remainder > 0) {
+    parts.add(underThousand(remainder));
+  }
+  return parts.join(' و');
+}
+
+class OfficialWaterInvoiceSheet extends StatelessWidget {
+  final MeterRecord meter;
+  final String monthLabel;
+  final double unitPrice;
+  final bool singlePageCompact;
+
+  const OfficialWaterInvoiceSheet({
+    super.key,
+    required this.meter,
+    required this.monthLabel,
+    required this.unitPrice,
+    this.singlePageCompact = false,
+  });
+
+  Widget _cell(
+    String text, {
+    bool isHeader = false,
+    Color? textColor,
+    Color? bgColor,
+    Alignment align = Alignment.center,
+    double fontSize = 8.5,
+    FontWeight? weight,
+    EdgeInsets padding =
+        const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+  }) {
+    return Container(
+      alignment: align,
+      padding: padding,
+      color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          softWrap: true,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight:
+                weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
+            color: textColor ??
+                (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double prevReadingDisplay =
+        meter.monthPreviousReadings[monthLabel] ?? meter.previousReading;
+    final double currReadingDisplay =
+        meter.monthCurrentReadings[monthLabel] ?? meter.currentReading;
+    final double consumption = (currReadingDisplay - prevReadingDisplay) > 0
+        ? (currReadingDisplay - prevReadingDisplay)
+        : 0.0;
+
+    final int consumptionCostHalalas =
+        meter.customMonthAmounts.containsKey(monthLabel)
+            ? riyalsToHalalas(meter.customMonthAmounts[monthLabel]!)
+            : riyalsToHalalas(consumption * unitPrice);
+    final int subFeeHalalas = riyalsToHalalas(meter.subscriptionFee);
+    final int otherFeeHalalas = riyalsToHalalas(meter.otherFees);
+    final int arrearsHalalas = meter.previousArrears > 0
+        ? riyalsToHalalas(meter.previousArrears)
+        : ((riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas) >
+                0
+            ? (riyalsToHalalas(meter.totalUnpaidAmount) - consumptionCostHalalas)
+            : 0);
+    final int grandTotalHalalas =
+        consumptionCostHalalas + subFeeHalalas + otherFeeHalalas + arrearsHalalas;
+    final int paidValHalalas = meter.isMonthPaid(monthLabel)
+        ? grandTotalHalalas
+        : riyalsToHalalas(meter.paidInPeriod);
+    final int balanceDueHalalas = grandTotalHalalas - paidValHalalas;
+
+    final consumptionCost =
+        double.parse(halalasToRiyalsText(consumptionCostHalalas));
+    final subFee = double.parse(halalasToRiyalsText(subFeeHalalas));
+    final otherFee = double.parse(halalasToRiyalsText(otherFeeHalalas));
+    final arrears = double.parse(halalasToRiyalsText(arrearsHalalas));
+    final grandTotal = double.parse(halalasToRiyalsText(grandTotalHalalas));
+    final paidVal = double.parse(halalasToRiyalsText(paidValHalalas));
+    final balanceDue = double.parse(halalasToRiyalsText(balanceDueHalalas));
+    final intTotal = (balanceDueHalalas / 100).round();
+    final wordsAmount = '${arabicNumberToWords(intTotal)} ريال يمني لاغير';
+
+    const borderSide = BorderSide(color: Color(0xFF2B4C7E), width: 0.85);
+    const tableBorder = TableBorder(
+      top: borderSide,
+      bottom: borderSide,
+      left: borderSide,
+      right: borderSide,
+      horizontalInside: borderSide,
+      verticalInside: borderSide,
+    );
+
+    final fHeader = singlePageCompact ? 7.5 : 8.5;
+    final fBody = singlePageCompact ? 7.8 : 9.0;
+    final cellPad = singlePageCompact
+        ? const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2)
+        : const EdgeInsets.symmetric(horizontal: 3, vertical: 3);
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(singlePageCompact ? 5 : 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFF1B365D), width: 1.3),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'مشروع مياه الداودية',
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 9.5 : 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      'الحديدة - القناوص - الداودية',
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 8.0 : 9.5,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      '733448205-783366926',
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 7.8 : 9.0,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  children: [
+                    Container(
+                      width: singlePageCompact ? 26 : 36,
+                      height: singlePageCompact ? 26 : 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFFE3F2FD),
+                        border: Border.all(
+                          color: const Color(0xFF1565C0),
+                          width: 1.3,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.water_drop,
+                        color: const Color(0xFF1565C0),
+                        size: singlePageCompact ? 15 : 20,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: singlePageCompact ? 6 : 10,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: const Color(0xFF1B365D),
+                          width: 1.0,
+                        ),
+                        borderRadius: BorderRadius.circular(4),
+                        color: const Color(0xFFF0F6FC),
+                      ),
+                      child: Text(
+                        'فاتورة المياه',
+                        style: TextStyle(
+                          fontSize: singlePageCompact ? 8.5 : 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF0F2D52),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'Aldawdia Water Project',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 8.2 : 10.0,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      'Alhodidah - Alqanawis - Aldawdia',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 7.2 : 8.5,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                    Text(
+                      '733448205-783366926',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 7.2 : 8.5,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF102A43),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: singlePageCompact ? 3 : 5),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'الرقم : ${meter.receiptSerial.isEmpty ? '-' : meter.receiptSerial}  |  تاريخ الإصدار: $monthLabel',
+                  style: TextStyle(
+                    fontSize: singlePageCompact ? 7.8 : 9.2,
+                    fontWeight: FontWeight.bold,
+                    color: const Color(0xFF102A43),
+                  ),
+                ),
+              ),
+              if (meter.disconnectionWarning)
+                Text(
+                  'إنذار فصل الخدمة',
+                  style: TextStyle(
+                    fontSize: singlePageCompact ? 7.8 : 9.2,
+                    fontWeight: FontWeight.bold,
+                    color: const Color(0xFFC62828),
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(height: singlePageCompact ? 3 : 5),
+          Table(
+            border: tableBorder,
+            columnWidths: const {
+              0: FlexColumnWidth(1.1),
+              1: FlexColumnWidth(1.1),
+              2: FlexColumnWidth(1.8),
+              3: FlexColumnWidth(1.2),
+              4: FlexColumnWidth(1.0),
+              5: FlexColumnWidth(1.2),
+              6: FlexColumnWidth(1.2),
+              7: FlexColumnWidth(1.0),
+            },
+            children: [
+              TableRow(
+                children: [
+                  _cell('رقم المشترك',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.meterNumber.isEmpty ? '-' : meter.meterNumber,
+                      fontSize: fBody, padding: cellPad),
+                  _cell('اسم المشترك',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.clientName.isEmpty ? '-' : meter.clientName,
+                      fontSize: fBody, padding: cellPad),
+                  _cell('رقم العداد',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.meterNumber.isEmpty ? '-' : meter.meterNumber,
+                      fontSize: fBody, padding: cellPad),
+                  _cell('رقم الحساب',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.accountNumber.isEmpty ? '-' : meter.accountNumber,
+                      fontSize: fBody, padding: cellPad),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell('المنطقة',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.zoneName.isEmpty ? '-' : meter.zoneName,
+                      fontSize: fBody, padding: cellPad),
+                  _cell('المربع',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(
+                    meter.squareName.trim().isNotEmpty
+                        ? meter.squareName
+                        : (meter.zoneName.isEmpty ? '-' : meter.zoneName),
+                    fontSize: fBody,
+                    padding: cellPad,
+                  ),
+                  _cell('رقم التلفون',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.phone.isEmpty ? '0' : meter.phone,
+                      fontSize: fBody, padding: cellPad),
+                  _cell('الحالة',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(
+                    meter.isMonthPaid(monthLabel) ? 'مسدد' : 'غير مسدد',
+                    fontSize: fBody,
+                    padding: cellPad,
+                    textColor: meter.isMonthPaid(monthLabel)
+                        ? const Color(0xFF1B5E20)
+                        : const Color(0xFFC62828),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          SizedBox(height: singlePageCompact ? 3 : 5),
+          Table(
+            border: tableBorder,
+            columnWidths: const {
+              0: FlexColumnWidth(1.15),
+              1: FlexColumnWidth(1.1),
+              2: FlexColumnWidth(1.0),
+              3: FlexColumnWidth(1.0),
+              4: FlexColumnWidth(1.2),
+              5: FlexColumnWidth(1.1),
+              6: FlexColumnWidth(1.0),
+              7: FlexColumnWidth(1.0),
+              8: FlexColumnWidth(1.1),
+            },
+            children: [
+              TableRow(
+                children: [
+                  _cell('القراءة السابقة',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('القراءة الحالية',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('الاستهلاك',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('سعر الوحدة',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('تكلفة الاستهلاك',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('رسوم الاشتراك',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('رسوم أخرى',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('المتأخرات',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell('الإجمالي',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell(prevReadingDisplay.toStringAsFixed(2),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(currReadingDisplay.toStringAsFixed(2),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(consumption.toStringAsFixed(2),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(unitPrice.toStringAsFixed(2),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(consumptionCost.toStringAsFixed(0),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(subFee.toStringAsFixed(0),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(otherFee.toStringAsFixed(0),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(arrears.toStringAsFixed(0),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(
+                    grandTotal.toStringAsFixed(0),
+                    fontSize: fBody,
+                    padding: cellPad,
+                    weight: FontWeight.bold,
+                    textColor: const Color(0xFF0F2D52),
+                  ),
+                ],
+              ),
+              TableRow(
+                children: [
+                  _cell('المتبقـي عدات السـابقة',
+                      isHeader: true,
+                      fontSize: singlePageCompact ? 7.0 : 8.0,
+                      padding: cellPad),
+                  _cell(arrears.toStringAsFixed(2),
+                      fontSize: fBody, padding: cellPad),
+                  _cell('المحصل',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(meter.collectorName.isEmpty ? '-' : meter.collectorName,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      padding: cellPad),
+                  _cell('رقم التلفون',
+                      isHeader: true, fontSize: fHeader, padding: cellPad),
+                  _cell(
+                      meter.collectorPhone.isEmpty ? '-' : meter.collectorPhone,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      padding: cellPad),
+                  _cell('المدفوعات +',
+                      isHeader: true,
+                      fontSize: fHeader,
+                      padding: cellPad,
+                      textColor: const Color(0xFFC62828)),
+                  _cell(paidVal.toStringAsFixed(0),
+                      fontSize: fBody, padding: cellPad),
+                  _cell(
+                    balanceDue.toStringAsFixed(0),
+                    fontSize: fBody,
+                    padding: cellPad,
+                    bgColor: const Color(0xFFFFEBEE),
+                    textColor: const Color(0xFFC62828),
+                    weight: FontWeight.bold,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          SizedBox(height: singlePageCompact ? 3 : 5),
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: singlePageCompact ? 4 : 6,
+              vertical: singlePageCompact ? 2 : 3.5,
+            ),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFF2B4C7E), width: 0.85),
+              color: const Color(0xFFF8FAFC),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'عليكم مبلغ وقدره : ',
+                      style: TextStyle(
+                        fontSize: singlePageCompact ? 7.8 : 9.0,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF1565C0),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        wordsAmount,
+                        style: TextStyle(
+                          fontSize: singlePageCompact ? 7.8 : 9.0,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0xFFC62828)),
+                        color: const Color(0xFFFFEBEE),
+                      ),
+                      child: Text(
+                        'عليكم: ${balanceDue.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: singlePageCompact ? 7.8 : 9.0,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFFC62828),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'ملاحظات: ${meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع'}',
+                  style: TextStyle(
+                    fontSize: singlePageCompact ? 7.4 : 8.5,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFC62828),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: singlePageCompact ? 2 : 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'عدد الدفعات : 1',
+                style: TextStyle(
+                  fontSize: singlePageCompact ? 7.2 : 8.2,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'تاريخ المركز الرئيسي : 01337573  |  الموظف: مدير المركز',
+                    style: TextStyle(
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DawadiyaApp extends StatelessWidget {
+  const DawadiyaApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Water Billing System',
+      title: 'الداودية',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
+        colorSchemeSeed: const Color(0xFF0E6BA8),
+        scaffoldBackgroundColor: const Color(0xFFF3F7FA),
+        fontFamily: 'Roboto',
       ),
-      home: const BillingDashboardScreen(),
+      builder: (context, child) {
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: const DawadiyaControllerScreen(),
     );
   }
 }
 
-class BillingDashboardScreen extends StatefulWidget {
-  const BillingDashboardScreen({super.key});
+class QuranMarqueeBanner extends StatefulWidget {
+  final String text;
+  const QuranMarqueeBanner({super.key, required this.text});
 
   @override
-  State<BillingDashboardScreen> createState() => _BillingDashboardScreenState();
+  State<QuranMarqueeBanner> createState() => _QuranMarqueeBannerState();
 }
 
-class _BillingDashboardScreenState extends State<BillingDashboardScreen> {
-  final BillingLedgerService _ledgerService = BillingLedgerService();
-
-  final TextEditingController _meterIdController =
-      TextEditingController(text: 'MTR-001');
-  final TextEditingController _monthController =
-      TextEditingController(text: '2026-12');
-  final TextEditingController _currentReadingController =
-      TextEditingController();
-  final TextEditingController _rateController =
-      TextEditingController(text: '1.5');
-  final TextEditingController _fixedFeeController =
-      TextEditingController(text: '10.0');
-
-  String? _statusMessage;
-  bool _isError = false;
+class _QuranMarqueeBannerState extends State<QuranMarqueeBanner> {
+  final ScrollController _scrollController = ScrollController();
+  Timer? _timer;
+  double _position = 0;
 
   @override
   void initState() {
     super.initState();
-    try {
-      _ledgerService.addMonthlyReading(
-        recordId: 'REC-2026-11-MTR-001',
-        meterId: 'MTR-001',
-        billingMonth: '2026-11',
-        currentReading: 120.0,
-        ratePerUnit: 1.0,
-        fixedFee: 10.0,
-      );
-    } catch (_) {}
+    _timer = Timer.periodic(const Duration(milliseconds: 35), (_) {
+      if (!_scrollController.hasClients) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      _position += 1.15;
+      if (_position >= maxExtent) {
+        _position = 0;
+      }
+      _scrollController.jumpTo(_position);
+    });
   }
 
   @override
   void dispose() {
-    _meterIdController.dispose();
-    _monthController.dispose();
-    _currentReadingController.dispose();
-    _rateController.dispose();
-    _fixedFeeController.dispose();
-    _ledgerService.dispose();
+    _timer?.cancel();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _showFeedback(String message, {bool isError = false}) {
-    setState(() {
-      _statusMessage = message;
-      _isError = isError;
+  @override
+  Widget build(BuildContext context) {
+    final repeatedText =
+        '${widget.text}     ✦     ${widget.text}     ✦     ${widget.text}';
+    return Container(
+      height: 40,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF0A2540), Color(0xFF145374), Color(0xFF0A2540)],
+        ),
+        border: Border(
+          bottom: BorderSide(
+            color: const Color(0xFFFFD54F).withOpacity(0.55),
+            width: 1.2,
+          ),
+        ),
+      ),
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        scrollDirection: Axis.horizontal,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Text(
+              repeatedText,
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(
+                color: Color(0xFFFFF1A8),
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class RoyalBackground extends StatelessWidget {
+  final Widget child;
+  const RoyalBackground({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [
+            Color(0xFFEAF2F8),
+            Color(0xFFF6F9FC),
+            Color(0xFFE2ECF5),
+          ],
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+enum UserRoleType { none, admin, staff, client }
+
+class SessionInfo {
+  final UserRoleType role;
+  final String displayName;
+  final String username;
+  final String sessionId;
+  final StaffAccount? staffAccount;
+  final MeterRecord? clientMeter;
+
+  const SessionInfo({
+    required this.role,
+    required this.displayName,
+    required this.username,
+    this.sessionId = '',
+    this.staffAccount,
+    this.clientMeter,
+  });
+}
+
+class DawadiyaControllerScreen extends StatefulWidget {
+  const DawadiyaControllerScreen({super.key});
+
+  @override
+  State<DawadiyaControllerScreen> createState() =>
+      _DawadiyaControllerScreenState();
+}
+
+class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
+  static const String _storageKey = 'dawadiya_system_store_v2026_v20';
+  DawadiyaStore _store = DawadiyaStore();
+  bool _loading = true;
+  SessionInfo? _session;
+  Timer? _lockTicker;
+  DateTime? _lastBackPressAt;
+  MeterRecord? _focusedMeter;
+
+  final TextEditingController _clientNameCtrl = TextEditingController();
+  final TextEditingController _meterNumCtrl = TextEditingController();
+  final TextEditingController _passCtrl = TextEditingController();
+  bool _changePassAfterAuth = false;
+
+  int _navIndex = 0;
+  String _selectedMonthFilter = 'ديسمبر 2026';
+  bool _revenueAllMonths = false;
+  String _revenueSpecificMonth = 'ديسمبر 2026';
+  String _revenueCategoryFilter = 'جميع الأصناف';
+  String _searchQuery = '';
+  String _auditMonthFilter = 'الكل';
+  String _auditSectionFilter = 'الكل';
+
+  String _adminActiveModule = 'dashboard';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStore();
+    _lockTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _store.securityLock.isLocked) {
+        setState(() {});
+      }
     });
   }
 
-  void _handleAddReading() {
-    final meterId = _meterIdController.text.trim();
-    final month = _monthController.text.trim();
-    final currentReading = double.tryParse(_currentReadingController.text.trim());
-    final rate = double.tryParse(_rateController.text.trim());
-    final fixedFee = double.tryParse(_fixedFeeController.text.trim()) ?? 0.0;
+  @override
+  void dispose() {
+    _lockTicker?.cancel();
+    _clientNameCtrl.dispose();
+    _meterNumCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
 
-    if (meterId.isEmpty ||
-        month.isEmpty ||
-        currentReading == null ||
-        rate == null) {
-      _showFeedback(
-        'Please enter valid meter ID, billing month, current reading, and rate.',
+  List<String> _collectKnownMonths({bool includeNextYearAfterDecember = false}) {
+    final extra = <String>[
+      _selectedMonthFilter,
+      _revenueSpecificMonth,
+      _auditMonthFilter,
+      for (final m in _store.meters) ...[
+        ...m.billedMonths,
+        ...m.paidMonths,
+        ...m.customMonthAmounts.keys,
+        ...m.monthPreviousReadings.keys,
+        ...m.monthCurrentReadings.keys,
+        m.createdMonth,
+      ],
+      for (final e in _store.maintenanceExpenses) e.monthKey,
+      for (final l in _store.logs) l.monthKey,
+    ];
+    return availableMonthsSequence(
+      maxYear: 2026,
+      extraMonths: extra,
+      includeNextYearAfterDecember: includeNextYearAfterDecember,
+    );
+  }
+
+  Future<void> _loadStore() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _store = DawadiyaStore.fromJson(decoded);
+        for (final m in _store.meters) {
+          m.normalizeMonthsSequence();
+        }
+      } catch (_) {
+        _store = DawadiyaStore();
+      }
+    } else {
+      _addLog(
+        category: 'general',
+        monthKey: 'ديسمبر 2026',
+        title: 'تهيئة نظام الداودية (2026)',
+        details:
+            'تم تهيئة نظام الداودية لعام 2026 مع الحفظ المحلي وإدارة المسؤول والموظفين والعملاء وسجل الرقابة.',
+        actor: 'النظام',
+      );
+      await _saveStore(persistOnly: true);
+    }
+    if (mounted) {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _saveStore({bool persistOnly = false}) async {
+    for (final m in _store.meters) {
+      m.normalizeMonthsSequence();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_storageKey, jsonEncode(_store.toJson()));
+    if (!persistOnly && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _addLog({
+    required String category,
+    required String monthKey,
+    required String title,
+    required String details,
+    required String actor,
+  }) {
+    _store.logs.insert(
+      0,
+      AuditLogEntry(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        category: category,
+        monthKey: monthKey,
+        title: title,
+        details: details,
+        actor: actor,
+        timestamp: formatFullTimestamp(DateTime.now()),
+      ),
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final hours = d.inHours;
+    final mins = d.inMinutes.remainder(60);
+    final secs = d.inSeconds.remainder(60);
+    if (hours > 0) {
+      return '$hours ساعة و $mins دقيقة و $secs ثانية';
+    }
+    return '$mins دقيقة و $secs ثانية';
+  }
+
+  Duration _lockDurationForLevel(int level) {
+    switch (level) {
+      case 1:
+        return const Duration(minutes: 30);
+      case 2:
+        return const Duration(minutes: 60);
+      case 3:
+        return const Duration(hours: 12);
+      default:
+        return const Duration(hours: 24);
+    }
+  }
+
+  Future<void> _recordFailedAttempt(String label) async {
+    final lock = _store.securityLock;
+    lock.failedAttempts += 1;
+    if (lock.failedAttempts < 3) {
+      final remaining = 3 - lock.failedAttempts;
+      await _saveStore();
+      _showSnack(
+        'بيانات الدخول غير صحيحة. محاولة رقم ${lock.failedAttempts} من 3 — متبقي لك $remaining محاولات (يسري الحظر على جميع الحسابات).',
+        isError: true,
+      );
+    } else {
+      lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+      final dur = _lockDurationForLevel(lock.escalationLevel);
+      lock.lockedUntil = DateTime.now().add(dur);
+      lock.failedAttempts = 0;
+
+      _addLog(
+        category: 'general',
+        monthKey: _selectedMonthFilter,
+        title: 'تنبيه أمني: حظر شامل لمحاولات الدخول',
+        details:
+            'تم تجاوز المحاولات الخاطئة (المستوى ${lock.escalationLevel}) للمدخل "$label" وتم حظر جميع محاولات الدخول مؤقتاً لمدة ${_formatDuration(dur)}.',
+        actor: 'النظام الأمني',
+      );
+      await _saveStore();
+      _showSnack(
+        'تم تجاوز المحاولات المسموحة! تم حظر جميع محاولات الدخول لمدة ${_formatDuration(dur)}.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleCustomerLogin() async {
+    final lock = _store.securityLock;
+    if (lock.isLocked) {
+      _showSnack(
+        'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(lock.remainingLock)}',
         isError: true,
       );
       return;
     }
 
+    final cName = _clientNameCtrl.text.trim();
+    final mNum = _meterNumCtrl.text.trim();
+    final p = _passCtrl.text;
+
+    if (cName.isEmpty || mNum.isEmpty || p.isEmpty) {
+      _showSnack('يرجى إدخال اسم العميل، رقم العداد، وكلمة المرور.',
+          isError: true);
+      return;
+    }
+
+    MeterRecord? matchedMeter;
+    for (final m in _store.meters) {
+      if (m.meterNumber.trim() == mNum &&
+          m.clientName.trim() == cName &&
+          m.password == p) {
+        matchedMeter = m;
+        break;
+      }
+    }
+
+    if (matchedMeter == null) {
+      await _recordFailedAttempt('عميل: $cName / $mNum');
+      return;
+    }
+
+    lock.failedAttempts = 0;
+    lock.lockedUntil = null;
+    await _saveStore(persistOnly: true);
+
+    final session = SessionInfo(
+      role: UserRoleType.client,
+      displayName: matchedMeter.clientName,
+      username: matchedMeter.meterUsername,
+      clientMeter: matchedMeter,
+    );
+
+    if (_changePassAfterAuth) {
+      final newPass = await _promptNewPassword(session.displayName);
+      if (newPass != null && newPass.isNotEmpty) {
+        matchedMeter.password = newPass;
+        _addLog(
+          category: 'password',
+          monthKey: _selectedMonthFilter,
+          title: 'تغيير كلمة المرور بعد التحقق',
+          details:
+              'قام العميل (${matchedMeter.clientName} - عداد ${matchedMeter.meterNumber}) بتغيير كلمة المرور وحفظها.',
+          actor: matchedMeter.clientName,
+        );
+        await _saveStore();
+      }
+    }
+
+    _passCtrl.clear();
+    setState(() {
+      _session = session;
+      _focusedMeter = null;
+      _lastBackPressAt = null;
+      _navIndex = 0;
+    });
+
+    _showSnack('مرحبا ${session.displayName} ${utcGreeting()}');
+  }
+
+  void _addSecurityEvent({
+    required String eventType,
+    required String description,
+    String deviceInfo = 'الجهاز الحالي (Android)',
+  }) {
+    _store.securityEvents.insert(
+      0,
+      SecurityEventLog(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        eventType: eventType,
+        description: description,
+        deviceInfo: deviceInfo,
+        timestamp: formatFullTimestamp(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<bool> _verifyAdminIdentityDialog(
+      {String reason = 'تأكيد هوية المسؤول'}) async {
+    final passCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.verified_user, color: Color(0xFF0A2540)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  reason,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'لأمان حساب المسؤول، يرجى إدخال كلمة المرور الحالية للمتابعة.',
+                style: TextStyle(fontSize: 13, color: Colors.black87),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة مرور المسؤول الحالية',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (_store.adminTwoFactorEnabled) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'رمز التحقق بخطوتين (2FA)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  err!,
+                  style: const TextStyle(
+                    color: Color(0xFFB3261E),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final passOk = PasswordSecurityUtil.verifyPassword(
+                  passCtrl.text,
+                  _store.adminPassword,
+                );
+                final pinOk = !_store.adminTwoFactorEnabled ||
+                    pinCtrl.text.trim() == _store.adminTwoFactorPin.trim();
+                if (!passOk || !pinOk) {
+                  setLocal(() {
+                    err = !passOk
+                        ? 'كلمة مرور المسؤول غير صحيحة.'
+                        : 'رمز التحقق بخطوتين (2FA) غير صحيح.';
+                  });
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('تأكيد الهوية'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _openEmployeeSwipeLogin() async {
+    await _loadStore();
+    if (!mounted) return;
+
+    if (_store.securityLock.isLocked) {
+      _showSnack(
+        'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+        isError: true,
+      );
+      return;
+    }
+
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    String? errorMsg;
+    bool submitting = false;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isLockedNow = _store.securityLock.isLocked;
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 18,
+              right: 18,
+              top: 18,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.badge_outlined, color: Color(0xFF0E6BA8)),
+                    SizedBox(width: 8),
+                    Text(
+                      'دخول الموظف (محصّل)',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0A2540),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'أدخل اسم المستخدم (عربي أو إنجليزي أو كلاهما مع أرقام ورموز) وكلمة المرور.',
+                  style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                ),
+                const SizedBox(height: 14),
+                if (isLockedNow)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEDEA),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFB3261E)),
+                    ),
+                    child: Text(
+                      'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                      style: const TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                TextField(
+                  controller: userCtrl,
+                  enabled: !isLockedNow,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم المستخدم',
+                    prefixIcon: Icon(Icons.person_outline),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  enabled: !isLockedNow,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور',
+                    prefixIcon: Icon(Icons.lock_outline),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: const TextStyle(
+                      color: Color(0xFFB3261E),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: (submitting || isLockedNow)
+                      ? null
+                      : () async {
+                          setLocal(() {
+                            submitting = true;
+                            errorMsg = null;
+                          });
+                          await _loadStore();
+                          if (_store.securityLock.isLocked) {
+                            setLocal(() {
+                              submitting = false;
+                              errorMsg =
+                                  'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}';
+                            });
+                            return;
+                          }
+                          final u = userCtrl.text.trim();
+                          final p = passCtrl.text;
+
+                          if (!isValidMultilingualUsername(u) || p.isEmpty) {
+                            await _recordFailedAttempt(
+                                'موظف (إدخال ناقص/غير صالح): $u');
+                            setLocal(() {
+                              submitting = false;
+                              errorMsg = _store.securityLock.isLocked
+                                  ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
+                                  : 'يرجى إدخال اسم مستخدم صحيح وكلمة المرور.';
+                            });
+                            return;
+                          }
+
+                          StaffAccount? matchedStaff;
+                          for (final st in _store.staffAccounts) {
+                            if (st.username.trim() == u &&
+                                PasswordSecurityUtil.verifyPassword(
+                                    p, st.password)) {
+                              matchedStaff = st;
+                              break;
+                            }
+                          }
+
+                          if (matchedStaff == null) {
+                            await _recordFailedAttempt('موظف: $u');
+                            setLocal(() {
+                              submitting = false;
+                              errorMsg = _store.securityLock.isLocked
+                                  ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
+                                  : 'بيانات دخول الموظف غير صحيحة أو غير مسجلة.';
+                            });
+                            return;
+                          }
+
+                          if (!matchedStaff.isActive) {
+                            setLocal(() {
+                              submitting = false;
+                              errorMsg =
+                                  'تم إيقاف حساب هذا الموظف مؤقتاً من قبل المسؤول.';
+                            });
+                            return;
+                          }
+
+                          _store.securityLock.failedAttempts = 0;
+                          _store.securityLock.lockedUntil = null;
+                          _addLog(
+                            category: 'staff_ops',
+                            monthKey: _selectedMonthFilter,
+                            title: 'تسجيل دخول موظف (محصّل)',
+                            details:
+                                'دخول الموظف: ${matchedStaff.name} (${matchedStaff.username}) بوظيفة محصّل.',
+                            actor: 'موظف: ${matchedStaff.name}',
+                          );
+                          await _saveStore(persistOnly: true);
+
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          setState(() {
+                            _session = SessionInfo(
+                              role: UserRoleType.staff,
+                              displayName: matchedStaff!.name.trim().isNotEmpty
+                                  ? matchedStaff.name.trim()
+                                  : matchedStaff.username.trim(),
+                              username: matchedStaff.username.trim(),
+                              staffAccount: matchedStaff,
+                            );
+                            _focusedMeter = null;
+                            _lastBackPressAt = null;
+                            _navIndex = 0;
+                          });
+                          _showSnack(
+                            'مرحبا ${_session!.displayName} (محصّل) ${utcGreeting()}',
+                          );
+                        },
+                  icon: const Icon(Icons.login),
+                  label: const Text('دخول إلى واجهة الموظف'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openAdminLoginSheet() async {
+    await _loadStore();
+    if (!mounted) return;
+
+    if (_store.securityLock.isLocked) {
+      _showSnack(
+        'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+        isError: true,
+      );
+      return;
+    }
+
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final twoFactorCtrl = TextEditingController();
+    String? errMsg;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isLockedNow = _store.securityLock.isLocked;
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.admin_panel_settings, color: Color(0xFF0A2540)),
+                SizedBox(width: 8),
+                Text('دخول المسؤول'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isLockedNow)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        'تم حظر جميع محاولات الدخول مؤقتاً. المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                        style: const TextStyle(
+                          color: Color(0xFFB3261E),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  TextField(
+                    controller: userCtrl,
+                    enabled: !isLockedNow,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم الخاص بالمسؤول',
+                      hintText: 'يدعم العربية والإنجليزية والأرقام و @ # _ -',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    enabled: !isLockedNow,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة المرور الخاصة بالمسؤول',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (_store.adminTwoFactorEnabled) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: twoFactorCtrl,
+                      enabled: !isLockedNow,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'رمز التحقق بخطوتين (2FA)',
+                        prefixIcon: Icon(Icons.phonelink_lock),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  if (errMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errMsg!,
+                      style: const TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: isLockedNow
+                    ? null
+                    : () async {
+                        final u = userCtrl.text.trim();
+                        final p = passCtrl.text;
+                        final usernameMatch = u == _store.adminUsername.trim();
+                        final passwordMatch =
+                            PasswordSecurityUtil.verifyPassword(
+                                p, _store.adminPassword);
+                        final twoFactorMatch = !_store.adminTwoFactorEnabled ||
+                            twoFactorCtrl.text.trim() ==
+                                _store.adminTwoFactorPin.trim();
+
+                        if (usernameMatch && passwordMatch && twoFactorMatch) {
+                          _store.securityLock.failedAttempts = 0;
+                          _store.securityLock.lockedUntil = null;
+                          final nowStr = formatFullTimestamp(DateTime.now());
+                          final newSessionId =
+                              'ADM-${DateTime.now().microsecondsSinceEpoch}';
+                          _store.adminSessions.insert(
+                            0,
+                            AdminLoginSession(
+                              sessionId: newSessionId,
+                              deviceLabel: 'جهاز المسؤول الحالي (Android)',
+                              loginTime: nowStr,
+                              lastActivity: nowStr,
+                              isActive: true,
+                            ),
+                          );
+                          _addSecurityEvent(
+                            eventType: 'تسجيل دخول ناجح',
+                            description:
+                                'تم تسجيل دخول المسؤول (${_store.adminUsername}) بنجاح.',
+                          );
+                          _addLog(
+                            category: 'admin_ops',
+                            monthKey: _selectedMonthFilter,
+                            title: 'تسجيل دخول المسؤول',
+                            details:
+                                'تسجيل دخول المسؤول (${_store.adminUsername}) وبدء جلسة آمنة.',
+                            actor: 'المسؤول',
+                          );
+                          await _saveStore(persistOnly: true);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          setState(() {
+                            _session = SessionInfo(
+                              role: UserRoleType.admin,
+                              displayName: _store.adminDisplayName,
+                              username: _store.adminUsername,
+                              sessionId: newSessionId,
+                            );
+                            _focusedMeter = null;
+                            _lastBackPressAt = null;
+                            _adminActiveModule = 'dashboard';
+                            _navIndex = 0;
+                          });
+                          _showSnack(
+                              'مرحبا ${_store.adminDisplayName} ${utcGreeting()}');
+                        } else {
+                          _addSecurityEvent(
+                            eventType: 'محاولة دخول فاشلة',
+                            description:
+                                'محاولة دخول فاشلة لحساب المسؤول باسم: "$u".',
+                          );
+                          await _recordFailedAttempt('مسؤول: $u');
+                          setLocal(() {
+                            if (_store.securityLock.isLocked) {
+                              errMsg =
+                                  'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}';
+                            } else if (usernameMatch &&
+                                passwordMatch &&
+                                !twoFactorMatch) {
+                              errMsg = 'رمز التحقق بخطوتين (2FA) غير صحيح.';
+                            } else {
+                              errMsg =
+                                  'اسم المستخدم أو كلمة المرور الخاصة بالمسؤول غير صحيحة.';
+                            }
+                          });
+                        }
+                      },
+                child: const Text('دخول المسؤول'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openForgotPasswordEmailDialog() async {
+    if (_store.securityLock.isLocked) {
+      _showSnack(
+        'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+        isError: true,
+      );
+      return;
+    }
+
+    final accountCtrl = TextEditingController(text: _meterNumCtrl.text.trim());
+    final emailCtrl = TextEditingController();
+    final newPassCtrl = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تعديل كلمة المرور عبر البريد الإلكتروني'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: accountCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اسم المستخدم أو رقم العداد',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'البريد الإلكتروني المسجل للعميل',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: newPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة المرور الجديدة',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final acc = accountCtrl.text.trim();
+              final mail = emailCtrl.text.trim().toLowerCase();
+              final np = newPassCtrl.text.trim();
+              if (acc.isEmpty || mail.isEmpty || np.isEmpty) {
+                _showSnack(
+                  'أدخل اسم المستخدم/العداد، البريد الإلكتروني، وكلمة المرور الجديدة.',
+                  isError: true,
+                );
+                return;
+              }
+              MeterRecord? target;
+              for (final m in _store.meters) {
+                final idMatch = m.meterUsername == acc || m.meterNumber == acc;
+                final mailMatch = m.email.trim().toLowerCase() == mail;
+                if (idMatch && mailMatch) {
+                  target = m;
+                  break;
+                }
+              }
+              if (target == null) {
+                _showSnack(
+                  'لم يتم العثور على حساب عميل مطابق لهذا البريد الإلكتروني.',
+                  isError: true,
+                );
+                return;
+              }
+              target.password = np;
+              _addLog(
+                category: 'password',
+                monthKey: _selectedMonthFilter,
+                title: 'تعديل كلمة المرور عبر البريد الإلكتروني',
+                details:
+                    'تم تحديث كلمة مرور العميل (${target.clientName} - عداد ${target.meterNumber}) عبر البريد الإلكتروني (${target.email}).',
+                actor: target.clientName,
+              );
+              await _saveStore();
+              if (mounted) Navigator.pop(ctx);
+              _showSnack(
+                'تم تعديل كلمة المرور بنجاح عبر البريد الإلكتروني. يمكنك تسجيل الدخول الآن.',
+              );
+            },
+            child: const Text('تحديث كلمة المرور'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _promptNewPassword(String userLabel) async {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text('تغيير كلمة المرور — $userLabel'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'كلمة المرور الجديدة',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openMeterMonthsHistoryDialog(MeterRecord meter,
+      {bool allowInvoiceOpen = true}) {
+    final sortedMonths = MeterRecord._sortMonthsChronologically(
+      {
+        ...meter.billedMonths,
+        ...meter.customMonthAmounts.keys,
+        ...meter.paidMonths
+      }.toList(),
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.history_edu, color: Color(0xFF0A2540)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'سجل الفواتير والأشهر — عداد ${meter.meterNumber}',
+                style: const TextStyle(
+                    fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 650,
+          child: sortedMonths.isEmpty
+              ? const Text('لا توجد فواتير أو أشهر مسجلة لهذا العداد بعد.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF2F8),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'العميل: ${meter.clientName} | إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.س | المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.س | المتبقي: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                          style: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      ...sortedMonths.map((m) {
+                        final entry = meter.historyEntryForMonth(
+                            m, _store.defaultUnitPrice);
+                        final bool paid = entry['isPaid'] as bool;
+                        final double prevR = entry['previousReading'] as double;
+                        final double currR = entry['currentReading'] as double;
+                        final double consR = entry['consumption'] as double;
+                        final double amtR = entry['amount'] as double;
+                        final String noteR = entry['note'] as String;
+
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          color: paid
+                              ? const Color(0xFFF3FBF5)
+                              : const Color(0xFFFFFBF4),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'شهر الفاتورة: $m',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: Color(0xFF0A2540),
+                                      ),
+                                    ),
+                                    Chip(
+                                      label: Text(paid ? 'مسدد' : 'غير مسدد'),
+                                      backgroundColor: paid
+                                          ? Colors.green.withOpacity(0.16)
+                                          : Colors.orange.withOpacity(0.20),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'القراءة السابقة: ${prevR.toStringAsFixed(2)} | القراءة الحالية: ${currR.toStringAsFixed(2)} | الاستهلاك: ${consR.toStringAsFixed(2)} م³',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                Text(
+                                  'قيمة الفاتورة: ${amtR.toStringAsFixed(2)} ر.س | تاريخ التسجيل/الاعتماد: ${meter.createdAt}',
+                                  style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600),
+                                ),
+                                if (noteR.isNotEmpty)
+                                  Text(
+                                    'ملاحظة الشهر: $noteR',
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Colors.black87),
+                                  ),
+                                if (allowInvoiceOpen) ...[
+                                  const SizedBox(height: 6),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _openOfficialInvoiceDialog(meter, m);
+                                      },
+                                      icon: const Icon(Icons.receipt_long,
+                                          size: 16),
+                                      label:
+                                          const Text('عرض الفاتورة الرسمية'),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Future<String?> _pickImagePath({bool fromCamera = false}) async {
     try {
-      final record = _ledgerService.addMonthlyReading(
-        recordId: 'REC-$month-$meterId-${DateTime.now().millisecondsSinceEpoch}',
-        meterId: meterId,
-        billingMonth: month,
-        currentReading: currentReading,
-        ratePerUnit: rate,
-        fixedFee: fixedFee,
+      final XFile? picked = await _imagePicker.pickImage(
+        source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 82,
       );
-      _currentReadingController.clear();
-      _showFeedback(
-        'Saved independent invoice for ${record.billingMonth}: Total = ${record.totalAmount.toStringAsFixed(2)}',
-      );
+      if (picked == null) return null;
+      return picked.path;
     } catch (e) {
-      _showFeedback(e.toString(), isError: true);
+      _showSnack('تعذر الوصول إلى الصور أو الكاميرا: $e', isError: true);
+      return null;
     }
   }
 
-  void _handleEditSelectedMonth(MonthlyBillingRecord record) {
-    final newCurrent =
-        double.tryParse(_currentReadingController.text.trim()) ??
-            record.currentReading;
-    final newRate =
-        double.tryParse(_rateController.text.trim()) ?? record.ratePerUnit;
-    final newFixed =
-        double.tryParse(_fixedFeeController.text.trim()) ?? record.fixedFee;
+  void _openFullImagePreview(String title, String imagePath) {
+    final file = File(imagePath);
+    final exists = imagePath.trim().isNotEmpty && file.existsSync();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        content: SizedBox(
+          width: 520,
+          child: exists
+              ? InteractiveViewer(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Text('تعذر عرض الصورة المحددة.'),
+                      ),
+                    ),
+                  ),
+                )
+              : const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'ملف الصورة غير متوفر على هذا الجهاز حالياً.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
 
-    try {
-      final updated = _ledgerService.editMonthlyReadingForCurrentPeriodOnly(
-        meterId: record.meterId,
-        targetBillingMonth: record.billingMonth,
-        newCurrentReading: newCurrent,
-        newRatePerUnit: newRate,
-        newFixedFee: newFixed,
+  Widget _buildImageStrip({
+    required String label,
+    required List<String> imagePaths,
+    required void Function(int index) onRemove,
+  }) {
+    if (imagePaths.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        child: Text(
+          'لا توجد $label مرفقة بعد.',
+          style: const TextStyle(fontSize: 12, color: Colors.black54),
+        ),
       );
-      _currentReadingController.clear();
-      _showFeedback(
-        'Updated ONLY ${updated.billingMonth} invoice: Total = ${updated.totalAmount.toStringAsFixed(2)}',
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: List.generate(imagePaths.length, (idx) {
+          final path = imagePaths[idx];
+          final file = File(path);
+          final exists = path.trim().isNotEmpty && file.existsSync();
+          return Stack(
+            children: [
+              InkWell(
+                onTap: () => _openFullImagePreview('$label (${idx + 1})', path),
+                child: Container(
+                  width: 78,
+                  height: 78,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F6FC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF0E6BA8).withOpacity(0.4)),
+                  ),
+                  child: exists
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(9),
+                          child: Image.file(
+                            file,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.broken_image_outlined,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        )
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.image_not_supported_outlined,
+                                size: 20, color: Colors.black54),
+                            const SizedBox(height: 2),
+                            Text(
+                              path.split('/').last.split('\\').last,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 9.5),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+              Positioned(
+                top: 2,
+                left: 2,
+                child: InkWell(
+                  onTap: () => onRemove(idx),
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFB3261E),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close,
+                      size: 13,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
+  void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor:
+            isError ? const Color(0xFFB3261E) : const Color(0xFF0E6BA8),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  String _actorLabel(SessionInfo session) {
+    if (session.role == UserRoleType.admin) {
+      return 'المسؤول';
+    }
+    return 'موظف: ${session.displayName}';
+  }
+
+  Future<void> _logout() async {
+    final current = _session;
+    if (current != null && current.role == UserRoleType.admin) {
+      for (final s in _store.adminSessions) {
+        if (s.sessionId == current.sessionId) {
+          s.isActive = false;
+          s.lastActivity = formatFullTimestamp(DateTime.now());
+        }
+      }
+      _addSecurityEvent(
+        eventType: 'تسجيل خروج',
+        description: 'تم تسجيل خروج المسؤول (${current.username}) من الجلسة.',
       );
-    } catch (e) {
-      _showFeedback(e.toString(), isError: true);
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'تسجيل خروج المسؤول',
+        details: 'قام المسؤول (${current.username}) بتسجيل الخروج من النظام.',
+        actor: 'المسؤول',
+      );
+      await _saveStore(persistOnly: true);
+    } else if (current != null && current.role == UserRoleType.staff) {
+      _addLog(
+        category: 'staff_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'تسجيل خروج موظف',
+        details: 'قام الموظف (${current.displayName}) بتسجيل الخروج.',
+        actor: 'موظف: ${current.displayName}',
+      );
+      await _saveStore(persistOnly: true);
+    }
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _focusedMeter = null;
+      _lastBackPressAt = null;
+      _adminActiveModule = 'dashboard';
+      _navIndex = 0;
+      _passCtrl.clear();
+    });
+  }
+
+  Future<void> _handleBackNavigation() async {
+    if (_session == null) return;
+
+    if (_focusedMeter != null) {
+      setState(() {
+        _focusedMeter = null;
+        _lastBackPressAt = null;
+      });
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_lastBackPressAt != null &&
+        now.difference(_lastBackPressAt!) <= const Duration(seconds: 2)) {
+      _lastBackPressAt = null;
+      await _logout();
+    } else {
+      _lastBackPressAt = now;
+      _showSnack('اضغط مرة أخرى على زر الرجوع لتسجيل الخروج من الحساب.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final meterId = _meterIdController.text.trim().isEmpty
-        ? 'MTR-001'
-        : _meterIdController.text.trim();
+    if (_loading) {
+      return const Scaffold(
+        body: RoyalBackground(
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
 
-    return AnimatedBuilder(
-      animation: _ledgerService,
-      builder: (context, _) {
-        final records = _ledgerService.getRecordsForMeter(meterId);
+    return PopScope(
+      canPop: _session == null,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _handleBackNavigation();
+      },
+      child: SafeArea(
+        top: true,
+        bottom: false,
+        child: Column(
+          children: [
+            const QuranMarqueeBanner(
+              text:
+                  'تعالى: ﴿وَجَعَلْنَا مِنَ الْمَاءِ كُلَّ شَيْءٍ حَيٍّ أَفَلَا يُؤْمِنُونَ﴾',
+            ),
+            Expanded(
+              child: _session == null
+                  ? _buildLoginScaffold()
+                  : _buildMainScaffold(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Water Meter & Independent Invoices'),
+  Widget _buildLoginScaffold() {
+    final isLocked = _store.securityLock.isLocked;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0A2540),
+        foregroundColor: Colors.white,
+        centerTitle: true,
+        leadingWidth: 112,
+        leading: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: TextButton.icon(
+            onPressed: isLocked ? null : _openEmployeeSwipeLogin,
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            icon: const Icon(Icons.badge_outlined, size: 18),
+            label: const Text(
+              'دخول الموظف',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+            ),
           ),
-          body: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: _meterIdController,
-                  decoration: const InputDecoration(
-                    labelText: 'Meter ID',
-                    border: OutlineInputBorder(),
+        ),
+        title: const Text(
+          'الداودية — إدارة المياه',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'دخول المسؤول',
+            icon: const Icon(Icons.admin_panel_settings),
+            onPressed: isLocked ? null : _openAdminLoginSheet,
+          ),
+        ],
+      ),
+      body: RoyalBackground(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E6BA8).withOpacity(0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.water_drop,
+                      size: 46,
+                      color: Color(0xFF0E6BA8),
+                    ),
                   ),
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _monthController,
-                        decoration: const InputDecoration(
-                          labelText: 'Month (e.g. 2026-12)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _currentReadingController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Current Reading',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _rateController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Rate / Unit',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _fixedFeeController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Fixed Fee',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: _handleAddReading,
-                  child: const Text('Add Monthly Reading (Independent Invoice)'),
-                ),
-                if (_statusMessage != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _statusMessage!,
+                  const SizedBox(height: 12),
+                  const Text(
+                    'الداودية',
                     style: TextStyle(
-                      color: _isError ? Colors.red : Colors.green.shade800,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'مرحبا عزيزي العميل يمكنك ادخال اسم العميل ورقم العداد وكلمة المرور',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      color: Color(0xFF334E68),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Card(
+                    elevation: 3,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (isLocked)
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              margin: const EdgeInsets.only(bottom: 14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFEDEA),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFB3261E),
+                                ),
+                              ),
+                              child: Text(
+                                'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                                style: const TextStyle(
+                                  color: Color(0xFFB3261E),
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          TextField(
+                            controller: _clientNameCtrl,
+                            enabled: !isLocked,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم العميل',
+                              prefixIcon: Icon(Icons.person_outline),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _meterNumCtrl,
+                            enabled: !isLocked,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم العداد',
+                              prefixIcon: Icon(Icons.speed_outlined),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _passCtrl,
+                            enabled: !isLocked,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'كلمة المرور',
+                              prefixIcon: Icon(Icons.lock_outline),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          CheckboxListTile(
+                            value: _changePassAfterAuth,
+                            onChanged: isLocked
+                                ? null
+                                : (v) => setState(
+                                      () => _changePassAfterAuth = v ?? false,
+                                    ),
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text(
+                              'تغيير كلمة المرور بعد التحقق',
+                              style: TextStyle(fontSize: 13.5),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: isLocked
+                                  ? null
+                                  : _openForgotPasswordEmailDialog,
+                              child: const Text(
+                                'نسيت كلمة المرور؟ تعديل عبر البريد الإلكتروني',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            height: 48,
+                            child: FilledButton.icon(
+                              onPressed: isLocked ? null : _handleCustomerLogin,
+                              icon: const Icon(Icons.login),
+                              label: const Text(
+                                'دخول إلى النظام',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'اضغط على «دخول الموظف» بالأعلى لفتح واجهة الموظف',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      onPressed: _openSupportDialog,
+                      icon: const Icon(Icons.support_agent),
+                      label: const Text(
+                        'الدعم الفني',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 14),
-                const Text(
-                  'Independent Monthly Records',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSupportDialog() {
+    final cfg = _store.supportConfig;
+    MeterRecord? matchedByPhone;
+    if (_session?.role == UserRoleType.client &&
+        _session?.clientMeter != null &&
+        _session!.clientMeter!.phone.trim().isNotEmpty) {
+      matchedByPhone = _session!.clientMeter;
+    } else if (_store.meters.isNotEmpty) {
+      for (final m in _store.meters) {
+        if (!m.isArchived && m.phone.trim().isNotEmpty) {
+          matchedByPhone = m;
+          break;
+        }
+      }
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.support_agent, color: Color(0xFF0E6BA8)),
+            SizedBox(width: 8),
+            Text('الدعم الفني وواتساب الداودية'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              cfg.whatsappNumber.trim().isNotEmpty
+                  ? 'رقم واتساب التطبيق: ${cfg.whatsappNumber}'
+                  : (cfg.supportPhone.trim().isEmpty
+                      ? 'رقم الدعم الفني / واتساب: لم يتم إرفاق رقم بعد.'
+                      : 'رقم الدعم الفني: ${cfg.supportPhone}'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              matchedByPhone != null
+                  ? 'التعرف التلقائي عبر رقم الجوال: تم التعرف على العميل (${matchedByPhone.clientName} — عداد ${matchedByPhone.meterNumber}) برقم الجوال (${matchedByPhone.phone}).'
+                  : 'التعرف التلقائي عبر رقم الجوال: سيتعرف واتساب التطبيق على العميل تلقائياً بمجرد إرفاق رقم جواله في ملفه الشخصي.',
+              style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'حالة الرد الذكي / الذكاء الاصطناعي للاستعلام عن الفواتير: ${cfg.aiEnabled ? 'مفعّل' : 'جاهز للربط لاحقاً'}',
+              style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainScaffold() {
+    final s = _session!;
+    final isClient = s.role == UserRoleType.client;
+    final isAdmin = s.role == UserRoleType.admin;
+
+    if (!isAdmin && !isClient) {
+      _navIndex = 0;
+    }
+
+    final navDestinations = isClient
+        ? <NavigationDestination>[
+            const NavigationDestination(
+              icon: Icon(Icons.receipt_long),
+              label: 'فواتيري والعداد',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.account_balance_wallet),
+              label: 'الملف الشخصي والمحفظة',
+            ),
+          ]
+        : isAdmin
+            ? <NavigationDestination>[
+                const NavigationDestination(
+                  icon: Icon(Icons.speed),
+                  label: 'العدادات والسداد',
                 ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: records.isEmpty
-                      ? const Center(child: Text('No records yet.'))
-                      : ListView.builder(
-                          itemCount: records.length,
-                          itemBuilder: (context, index) {
-                            final r = records[index];
-                            return Card(
-                              child: ListTile(
-                                title: Text(
-                                  '${r.billingMonth} | Total: ${r.totalAmount.toStringAsFixed(2)}',
-                                ),
-                                subtitle: Text(
-                                  'Prev: ${r.previousReading} -> Curr: ${r.currentReading} | Usage: ${r.consumption} | Rate: ${r.ratePerUnit}',
-                                ),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.edit),
-                                  tooltip: 'Edit this month only',
-                                  onPressed: () => _handleEditSelectedMonth(r),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                const NavigationDestination(
+                  icon: Icon(Icons.analytics),
+                  label: 'الإيرادات والأرشيف',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.history),
+                  label: 'سجل الرقابة',
+                ),
+              ]
+            : const <NavigationDestination>[];
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0A2540),
+        foregroundColor: Colors.white,
+        leading: _focusedMeter != null
+            ? IconButton(
+                tooltip: 'العودة إلى قائمة العدادات',
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => setState(() => _focusedMeter = null),
+              )
+            : null,
+        title: Text(
+          'الداودية — ${isAdmin ? 'المسؤول' : (isClient ? s.displayName : 'موظف: ${s.displayName}')}',
+          softWrap: true,
+          overflow: TextOverflow.visible,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'الدعم الفني',
+            icon: const Icon(Icons.support_agent),
+            onPressed: _openSupportDialog,
+          ),
+        ],
+      ),
+      body: RoyalBackground(
+        child: isClient
+            ? _buildClientMainBody(s.clientMeter)
+            : _buildAdminStaffBody(s),
+      ),
+      bottomNavigationBar: navDestinations.length < 2
+          ? null
+          : NavigationBar(
+              selectedIndex: _navIndex.clamp(0, navDestinations.length - 1),
+              onDestinationSelected: (idx) => setState(() {
+                _navIndex = idx;
+                _focusedMeter = null;
+              }),
+              destinations: navDestinations,
+            ),
+    );
+  }
+
+  Widget _buildClientMainBody(MeterRecord? meter) {
+    if (meter == null) {
+      return const Center(child: Text('لا توجد بيانات مرتبطة بهذا العداد.'));
+    }
+    if (_navIndex == 1) {
+      return _buildClientProfileAndWalletTab(meter);
+    }
+    return _buildClientInvoicesTab(meter);
+  }
+
+  Widget _buildClientInvoicesTab(MeterRecord meter) {
+    final hasKuraimi = _store.kuraimiAccount.trim().isNotEmpty;
+    final hasJaib = _store.jaibWalletAccount.trim().isNotEmpty;
+    final hasCustom = _store.customPaymentAccount.trim().isNotEmpty;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'مرحبا ${meter.clientName} ${utcGreeting()}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0A2540),
+                  ),
+                ),
+                const Divider(height: 20),
+                Text('اسم العميل: ${meter.clientName}'),
+                Text('العداد (اسم المستخدم): ${meter.meterUsername}'),
+                Text('رقم العداد: ${meter.meterNumber}'),
+                Text(
+                    'سعر الوحدة المعتمد: ${_store.defaultUnitPrice.toStringAsFixed(2)} ر.س'),
+                Text('القراءة السابقة: ${meter.previousReading}'),
+                Text('القراءة الحالية: ${meter.currentReading}'),
+                Text('الاستهلاك: ${meter.consumption} م³'),
+                Text(
+                  'إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.س',
+                ),
+                Text(
+                  'المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.س',
+                ),
+                Text(
+                  'المتبقي المستحق: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: meter.totalUnpaidAmount < 0
+                        ? const Color(0xFF0E6BA8)
+                        : const Color(0xFFB3261E),
+                  ),
+                ),
+                Text(
+                  'رصيد المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1B5E20),
+                  ),
+                ),
+                if (meter.invoiceNote.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('ملاحظة الفاتورة: ${meter.invoiceNote}'),
+                ],
+                const SizedBox(height: 12),
+                const Text(
+                  'حسابات الدفع المعتمدة من المسؤول:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                if (!hasKuraimi && !hasJaib && !hasCustom)
+                  const Text(
+                    'لم يقم المسؤول بإضافة حسابات الدفع بعد.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  )
+                else ...[
+                  if (hasKuraimi)
+                    Text('• حساب بنك الكريمي: ${_store.kuraimiAccount}'),
+                  if (hasJaib)
+                    Text('• حساب محفظة جيب: ${_store.jaibWalletAccount}'),
+                  if (hasCustom)
+                    Text('• حساب آخر للدفع: ${_store.customPaymentAccount}'),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'سجل الفواتير والأشهر السابقة:',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _openMeterMonthsHistoryDialog(meter),
+                      icon: const Icon(Icons.calendar_month, size: 18),
+                      label: Text(
+                        'مراجعة كل الشهور (${MeterRecord._sortMonthsChronologically(meter.billedMonths).length})',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: MeterRecord._sortMonthsChronologically(
+                          meter.billedMonths)
+                      .map((m) {
+                    final paid = meter.isMonthPaid(m);
+                    final note = meter.monthNotes[m];
+                    return ActionChip(
+                      label: Text(
+                        '$m: ${paid ? 'مسدد' : 'غير مسدد'} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
+                      ),
+                      backgroundColor: paid
+                          ? Colors.green.withOpacity(0.15)
+                          : Colors.orange.withOpacity(0.18),
+                      onPressed: () => _openOfficialInvoiceDialog(meter, m),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => _openOfficialInvoiceDialog(
+                      meter,
+                      meter.billedMonths.isNotEmpty
+                          ? meter.billedMonths.last
+                          : 'ديسمبر 2026',
+                    ),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text(
+                        'عرض الفاتورة الرسمية القابلة للتعديل والطباعة'),
+                  ),
                 ),
               ],
             ),
           ),
-        );
-      },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildClientProfileAndWalletTab(MeterRecord meter) {
+    final phoneCtrl = TextEditingController(text: meter.phone);
+    final emailCtrl = TextEditingController(text: meter.email);
+    final newPassCtrl = TextEditingController();
+    final rechargeAmtCtrl = TextEditingController();
+    final receiptLabelCtrl = TextEditingController();
+    String rechargeChannel = 'جيب';
+    String attachedDepositImagePath = '';
+
+    final myReceipts = _store.depositSubmissions
+        .where(
+            (d) => d.clientId == meter.id || d.meterNumber == meter.meterNumber)
+        .toList();
+
+    return StatefulBuilder(
+      builder: (ctx, setLocal) => ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'محفظة العميل الخاصة',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'الرصيد الحالي في المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF1B5E20),
+                    ),
+                  ),
+                  const Text(
+                    'ملاحظة: إضافة/اعتماد الرصيد في المحفظة يتم فقط من قِبل المسؤول بعد التحقق.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'إضافة مبلغ للمحفظة عبر:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment<String>(value: 'جيب', label: Text('جيب')),
+                      ButtonSegment<String>(
+                        value: 'الكريمي',
+                        label: Text('الكريمي'),
+                      ),
+                      ButtonSegment<String>(
+                        value: 'تحويل بنكي',
+                        label: Text('تحويل بنكي'),
+                      ),
+                    ],
+                    selected: {rechargeChannel},
+                    onSelectionChanged: (sel) {
+                      setLocal(() => rechargeChannel = sel.first);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: rechargeAmtCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'المبلغ المراد إضافته للمحفظة',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: receiptLabelCtrl,
+                    decoration: InputDecoration(
+                      labelText: rechargeChannel == 'تحويل بنكي'
+                          ? 'إرفاق / وصف صورة الإيداع البنكي (مثال: إيصال_إيداع_01.jpg)'
+                          : 'رقم العملية / مرجع الإيداع (اختياري)',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final path = await _pickImagePath(fromCamera: false);
+                            if (path != null && path.isNotEmpty) {
+                              setLocal(() {
+                                attachedDepositImagePath = path;
+                                if (receiptLabelCtrl.text.trim().isEmpty) {
+                                  receiptLabelCtrl.text =
+                                      path.split('/').last.split('\\').last;
+                                }
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('اختيار صورة الإيداع'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final path = await _pickImagePath(fromCamera: true);
+                          if (path != null && path.isNotEmpty) {
+                            setLocal(() {
+                              attachedDepositImagePath = path;
+                              if (receiptLabelCtrl.text.trim().isEmpty) {
+                                receiptLabelCtrl.text =
+                                    path.split('/').last.split('\\').last;
+                              }
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: const Text('تصوير'),
+                      ),
+                    ],
+                  ),
+                  _buildImageStrip(
+                    label: 'صورة الإيداع',
+                    imagePaths: attachedDepositImagePath.isEmpty
+                        ? const []
+                        : [attachedDepositImagePath],
+                    onRemove: (_) =>
+                        setLocal(() => attachedDepositImagePath = ''),
+                  ),
+                  const SizedBox(height: 6),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final amt = double.tryParse(rechargeAmtCtrl.text.trim());
+                      if (amt == null || amt <= 0) {
+                        _showSnack('يرجى إدخال مبلغ صحيح أكبر من صفر.',
+                            isError: true);
+                        return;
+                      }
+                      final label = receiptLabelCtrl.text.trim().isEmpty
+                          ? (attachedDepositImagePath.isNotEmpty
+                              ? attachedDepositImagePath
+                                  .split('/')
+                                  .last
+                                  .split('\\')
+                                  .last
+                              : (rechargeChannel == 'تحويل بنكي'
+                                  ? 'صورة_إيداع_بنكي_${DateTime.now().millisecondsSinceEpoch}.jpg'
+                                  : 'إشعار_$rechargeChannel'))
+                          : receiptLabelCtrl.text.trim();
+
+                      final sub = DepositReceiptSubmission(
+                        id: DateTime.now().microsecondsSinceEpoch.toString(),
+                        clientId: meter.id,
+                        clientName: meter.clientName,
+                        meterNumber: meter.meterNumber,
+                        phone: meter.phone,
+                        channel: rechargeChannel,
+                        amount: double.parse(amt.toStringAsFixed(2)),
+                        receiptLabel: label,
+                        receiptImagePath: attachedDepositImagePath,
+                        timestamp: formatFullTimestamp(DateTime.now()),
+                        status: 'قيد المراجعة',
+                      );
+                      _store.depositSubmissions.insert(0, sub);
+                      _addLog(
+                        category: 'general',
+                        monthKey: _selectedMonthFilter,
+                        title:
+                            'طلب شحن محفظة ($rechargeChannel) — ${meter.clientName}',
+                        details:
+                            'العميل ${meter.clientName} (عداد ${meter.meterNumber}) أرسل طلب إضافة ${amt.toStringAsFixed(2)} ر.س عبر $rechargeChannel (المرفق: $label) بانتظار اعتماد المسؤول.',
+                        actor: meter.clientName,
+                      );
+                      rechargeAmtCtrl.clear();
+                      receiptLabelCtrl.clear();
+                      attachedDepositImagePath = '';
+                      await _saveStore();
+                      setLocal(() {});
+                      _showSnack(
+                        'تم إرسال طلب الشحن وصورة/إشعار الإيداع إلى قائمة المسؤول للاعتماد.',
+                      );
+                    },
+                    icon: const Icon(Icons.upload_file),
+                    label: Text(
+                      rechargeChannel == 'تحويل بنكي'
+                          ? 'رفع صورة الإيداع وإرسال للمسؤول'
+                          : 'إرسال طلب الشحن للمسؤول',
+                    ),
+                  ),
+                  if (myReceipts.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'طلبات الإيداع والشحن الخاصة بك:',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    ...myReceipts.map(
+                      (r) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '• ${r.channel}: ${r.amount.toStringAsFixed(2)} ر.س | المرفق: ${r.receiptLabel} | الحالة: ${r.status}',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                            if (r.receiptImagePath.isNotEmpty)
+                              TextButton(
+                                onPressed: () => _openFullImagePreview(
+                                    'صورة الإيداع — ${r.receiptLabel}',
+                                    r.receiptImagePath),
+                                child: const Text('عرض الصورة'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'الملف الشخصي للعميل',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'رقم الجوال (للتعرف عليه عند التواصل مع واتساب التطبيق)',
+                      prefixIcon: Icon(Icons.phone_android),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'البريد الإلكتروني (لتعديل كلمة المرور عند نسيانها)',
+                      prefixIcon: Icon(Icons.email_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newPassCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'كلمة مرور جديدة (اختياري لتعديل كلمة المرور)',
+                      prefixIcon: Icon(Icons.lock_reset),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      meter.phone = phoneCtrl.text.trim();
+                      meter.email = emailCtrl.text.trim();
+                      final np = newPassCtrl.text.trim();
+                      if (np.isNotEmpty) {
+                        meter.password = np;
+                      }
+                      newPassCtrl.clear();
+                      _addLog(
+                        category: 'general',
+                        monthKey: _selectedMonthFilter,
+                        title:
+                            'تحديث الملف الشخصي للعميل — ${meter.clientName}',
+                        details:
+                            'تم تحديث بيانات العميل (${meter.clientName} — عداد ${meter.meterNumber}) | الجوال: ${meter.phone.isEmpty ? 'غير مرفق' : meter.phone} | البريد: ${meter.email.isEmpty ? 'غير مرفق' : meter.email}.',
+                        actor: meter.clientName,
+                      );
+                      await _saveStore();
+                      _showSnack('تم حفظ بيانات الملف الشخصي بنجاح.');
+                    },
+                    icon: const Icon(Icons.save),
+                    label: const Text('حفظ بيانات الملف الشخصي'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdminStaffBody(SessionInfo session) {
+    if (session.role != UserRoleType.admin) {
+      return _buildStaffWorkspace(session);
+    }
+    if (_navIndex == 0) {
+      return _buildMetersAndPaymentsTab(session);
+    } else if (_navIndex == 1) {
+      return _buildRevenueArchiveTab(session);
+    } else {
+      return _buildAuditTab();
+    }
+  }
+
+  Widget _buildMetersAndPaymentsTab(SessionInfo session) {
+    final bool isAdmin = session.role == UserRoleType.admin;
+    final bool isStaff = session.role == UserRoleType.staff;
+    final bool canAddMeter = isAdmin;
+
+    final monthsList = _collectKnownMonths();
+    if (_selectedMonthFilter != 'جميع الشهور' &&
+        !monthsList.contains(_selectedMonthFilter)) {
+      _selectedMonthFilter =
+          monthsList.isNotEmpty ? monthsList.last : 'ديسمبر 2026';
+    }
+
+    final filteredMeters = _store.meters.where((m) {
+      if (m.isArchived) return false;
+      if (_focusedMeter != null && m.id != _focusedMeter!.id) return false;
+      final matchesMonth = _selectedMonthFilter == 'جميع الشهور' ||
+          m.billedMonths.contains(_selectedMonthFilter) ||
+          m.createdMonth == _selectedMonthFilter;
+      final q = _searchQuery.trim().toLowerCase();
+      final matchesQuery = q.isEmpty ||
+          m.clientName.toLowerCase().contains(q) ||
+          m.meterNumber.toLowerCase().contains(q) ||
+          m.meterUsername.toLowerCase().contains(q);
+      return matchesMonth && matchesQuery;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+          child: Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  if (isStaff && session.staffAccount != null) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _focusedMeter != null
+                                ? 'الموظف: ${session.displayName} • عداد محدد: ${_focusedMeter!.meterNumber} (اضغط رجوع للعودة للقائمة)'
+                                : 'الموظف: ${session.displayName} • الوظيفة: محصّل (إضافة قراءة جديدة فقط)',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Color(0xFF0A2540),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _selectedMonthFilter,
+                          decoration: const InputDecoration(
+                            labelText: 'فلترة الشهر والسنوات',
+                            border: OutlineInputBorder(),
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                          items: ['جميع الشهور', ...monthsList]
+                              .map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _selectedMonthFilter = v);
+                            }
+                          },
+                        ),
+                      ),
+                      if (canAddMeter) ...[
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: () => _openAddMeterDialog(
+                            session,
+                            defaultMonth: _selectedMonthFilter == 'جميع الشهور'
+                                ? 'ديسمبر 2026'
+                                : _selectedMonthFilter,
+                          ),
+                          icon: const Icon(Icons.add),
+                          label: const Text('إضافة عداد'),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText:
+                          'بحث باسم العميل أو رقم العداد أو اسم المستخدم',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: filteredMeters.isEmpty
+              ? const Center(
+                  child:
+                      Text('لا توجد عدادات نشطة مطابقة للفلترة أو البحث الحالي.'),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 20),
+                  itemCount: filteredMeters.length,
+                  itemBuilder: (ctx, i) {
+                    final m = filteredMeters[i];
+                    final sortedMonths =
+                        MeterRecord._sortMonthsChronologically(m.billedMonths);
+                    final activeMonth = _selectedMonthFilter == 'جميع الشهور'
+                        ? (sortedMonths.isNotEmpty
+                            ? sortedMonths.last
+                            : 'ديسمبر 2026')
+                        : _selectedMonthFilter;
+                    final monthPaid = m.isMonthPaid(activeMonth);
+                    final monthAmt = m.amountForMonth(activeMonth);
+
+                    final double dispPrev =
+                        m.monthPreviousReadings[activeMonth] ?? m.previousReading;
+                    final double dispCurr =
+                        m.monthCurrentReadings[activeMonth] ?? m.currentReading;
+                    final double dispCons = (dispCurr - dispPrev) > 0
+                        ? (dispCurr - dispPrev)
+                        : 0.0;
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: isStaff
+                            ? () => setState(() => _focusedMeter = m)
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'العميل: ${m.clientName} — رقم العداد: ${m.meterNumber}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                  ),
+                                  Chip(
+                                    label: Text(monthPaid ? 'مسدد' : 'غير مسدد'),
+                                    backgroundColor: monthPaid
+                                        ? Colors.green.withOpacity(0.15)
+                                        : Colors.red.withOpacity(0.14),
+                                  ),
+                                ],
+                              ),
+                              Text('العداد (اسم المستخدم): ${m.meterUsername}'),
+                              Text(
+                                'القراءة القديمة (التلقائية): $dispPrev | القراءة الحالية: $dispCurr | الاستهلاك: $dispCons م³',
+                              ),
+                              Text(
+                                'الأشهر المنسّقة: ${sortedMonths.join(' ← ')}',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.black54),
+                              ),
+                              Text(
+                                'الشهر المحدد ($activeMonth): ${monthAmt.toStringAsFixed(2)} ر.س | المتبقي الكلي: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                              ),
+                              Text(
+                                'رصيد المحفظة: ${m.walletBalance.toStringAsFixed(2)} ر.س',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1B5E20),
+                                ),
+                              ),
+                              if ((m.monthNotes[activeMonth] ?? '').isNotEmpty)
+                                Text(
+                                  'ملاحظة ($activeMonth): ${m.monthNotes[activeMonth]}',
+                                  style: const TextStyle(
+                                      fontSize: 12.5, color: Colors.black87),
+                                ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      if (isStaff) {
+                                        setState(() => _focusedMeter = m);
+                                      }
+                                      _openAddNewReadingDialog(session, m);
+                                    },
+                                    icon:
+                                        const Icon(Icons.add_chart, size: 18),
+                                    label: Text(
+                                      isStaff
+                                          ? 'إضافة قراءة جديدة'
+                                          : 'إضافة قراءة / فاتورة جديدة',
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        _openMeterMonthsHistoryDialog(m),
+                                    icon: const Icon(Icons.calendar_month,
+                                        size: 18),
+                                    label: Text(
+                                      'مراجعة الشهور (${sortedMonths.length})',
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _openOfficialInvoiceDialog(
+                                      m,
+                                      activeMonth,
+                                      canEdit: isAdmin,
+                                    ),
+                                    icon: const Icon(Icons.receipt_long,
+                                        size: 18),
+                                    label: const Text('الفاتورة الرسمية'),
+                                  ),
+                                  if (!monthPaid || isAdmin)
+                                    FilledButton.icon(
+                                      onPressed: () => _handlePaymentAction(
+                                        session,
+                                        m,
+                                        activeMonth,
+                                      ),
+                                      icon: Icon(
+                                        monthPaid
+                                            ? Icons.undo
+                                            : Icons.payments_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        monthPaid
+                                            ? 'إلغاء سداد ($activeMonth)'
+                                            : 'تسديد ($activeMonth)',
+                                      ),
+                                    ),
+                                  if (isAdmin)
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFB3261E),
+                                        side: const BorderSide(
+                                            color: Color(0xFFB3261E)),
+                                      ),
+                                      onPressed: () => _archiveMeter(
+                                          session, m, activeMonth),
+                                      icon: const Icon(Icons.archive_outlined,
+                                          size: 18),
+                                      label: const Text('أرشفة العداد'),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openOfficialInvoiceDialog(
+    MeterRecord meter,
+    String monthLabel, {
+    bool canEdit = false,
+  }) async {
+    final serialCtrl = TextEditingController(text: meter.receiptSerial);
+    final accCtrl = TextEditingController(text: meter.accountNumber);
+    final zoneCtrl = TextEditingController(text: meter.zoneName);
+    final squareCtrl = TextEditingController(text: meter.squareName);
+    final collectorCtrl = TextEditingController(text: meter.collectorName);
+    final collectorPhoneCtrl = TextEditingController(text: meter.collectorPhone);
+    final subFeeCtrl =
+        TextEditingController(text: meter.subscriptionFee.toStringAsFixed(0));
+    final otherFeeCtrl =
+        TextEditingController(text: meter.otherFees.toStringAsFixed(0));
+    final arrearsCtrl =
+        TextEditingController(text: meter.previousArrears.toStringAsFixed(0));
+    final paidPeriodCtrl =
+        TextEditingController(text: meter.paidInPeriod.toStringAsFixed(0));
+    final noteCtrl = TextEditingController(text: meter.invoiceNote);
+    bool warning = meter.disconnectionWarning;
+    bool editMode = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'فاتورة المياه الرسمية — الداودية',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 720,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canEdit && editMode) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: serialCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الفاتورة / الإيصال',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: accCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الحساب',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: zoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'المنطقة',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: squareCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'المربع',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: collectorCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المحصل',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: collectorPhoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم تلفون المحصل',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: subFeeCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم الاشتراك',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: otherFeeCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم أخرى',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: arrearsCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'المتأخرات',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: paidPeriodCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'المدفوعات +',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: noteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'الملاحظات أسفل الفاتورة',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    SwitchListTile(
+                      value: warning,
+                      onChanged: (v) => setLocal(() => warning = v),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('إظهار عبارة: إنذار فصل الخدمة'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        meter.receiptSerial = serialCtrl.text.trim();
+                        meter.accountNumber = accCtrl.text.trim();
+                        meter.zoneName = zoneCtrl.text.trim();
+                        meter.squareName = squareCtrl.text.trim();
+                        meter.collectorName = collectorCtrl.text.trim();
+                        meter.collectorPhone = collectorPhoneCtrl.text.trim();
+                        meter.subscriptionFee =
+                            double.tryParse(subFeeCtrl.text.trim()) ?? 0;
+                        meter.otherFees =
+                            double.tryParse(otherFeeCtrl.text.trim()) ?? 0;
+                        meter.previousArrears =
+                            double.tryParse(arrearsCtrl.text.trim()) ?? 0;
+                        meter.paidInPeriod =
+                            double.tryParse(paidPeriodCtrl.text.trim()) ?? 0;
+                        meter.invoiceNote = noteCtrl.text.trim();
+                        meter.disconnectionWarning = warning;
+                        await _saveStore();
+                        setLocal(() => editMode = false);
+                        _showSnack('تم حفظ وتحديث بيانات الفاتورة الرسمية.');
+                      },
+                      icon: const Icon(Icons.save),
+                      label: const Text('حفظ التعديلات على الفاتورة'),
+                    ),
+                    const Divider(height: 20),
+                  ],
+                  OfficialWaterInvoiceSheet(
+                    meter: meter,
+                    monthLabel: monthLabel,
+                    unitPrice: _store.defaultUnitPrice,
+                    singlePageCompact: true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _archiveMeter(
+    SessionInfo session,
+    MeterRecord meter,
+    String activeMonth,
+  ) async {
+    if (session.role != UserRoleType.admin) {
+      _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأكيد أرشفة العداد'),
+        content: Text(
+          'سيتم نقل العداد رقم ${meter.meterNumber} الخاص بالعميل (${meter.clientName}) إلى الأرشيف مع الحفاظ الكامل على فواتيره وحساباته وسجلاته دون حذف.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('أرشفة العداد'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    final nowStamp = formatFullTimestamp(DateTime.now());
+    meter.isArchived = true;
+    meter.archivedAt = nowStamp;
+    meter.archivedBy = _actorLabel(session);
+
+    _addLog(
+      category: 'meter_archive',
+      monthKey: activeMonth,
+      title: 'أرشفة عداد — ${_actorLabel(session)}',
+      details:
+          'تم أرشفة العداد رقم ${meter.meterNumber} للعميل: ${meter.clientName} (اسم المستخدم: ${meter.meterUsername}) بواسطة ${_actorLabel(session)} دون حذف حساباته أو فواتيره.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    _showSnack('تم نقل العداد إلى الأرشيف وتوثيق العملية في سجل الرقابة.');
+  }
+
+  Future<void> _restoreArchivedMeter(
+    SessionInfo session,
+    MeterRecord meter,
+  ) async {
+    if (session.role != UserRoleType.admin) return;
+    meter.isArchived = false;
+    meter.archivedAt = '';
+    meter.archivedBy = '';
+    final targetMonth = meter.billedMonths.isNotEmpty
+        ? meter.billedMonths.last
+        : 'ديسمبر 2026';
+
+    _addLog(
+      category: 'meter_archive',
+      monthKey: targetMonth,
+      title: 'استعادة عداد من الأرشيف — ${_actorLabel(session)}',
+      details:
+          'تمت استعادة العداد رقم ${meter.meterNumber} للعميل: ${meter.clientName} إلى العدادات النشطة بواسطة ${_actorLabel(session)}.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    _showSnack('تمت استعادة العداد من الأرشيف بنجاح.');
+  }
+
+  Future<void> _openAddMeterDialog(
+    SessionInfo session, {
+    required String defaultMonth,
+  }) async {
+    if (session.role != UserRoleType.admin) {
+      _showSnack('إضافة العدادات متاحة للمسؤول/المالك فقط.', isError: true);
+      return;
+    }
+
+    final clientNameCtrl = TextEditingController();
+    final meterUserCtrl = TextEditingController();
+    final meterNumCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final passCtrl = TextEditingController(text: '1111');
+
+    final receiptSerialCtrl = TextEditingController();
+    final accountNumCtrl = TextEditingController();
+    final zoneCtrl = TextEditingController();
+    final squareCtrl = TextEditingController();
+    final collectorCtrl = TextEditingController();
+    final collectorPhoneCtrl = TextEditingController();
+    final prevCtrl = TextEditingController(text: '0');
+    final currCtrl = TextEditingController();
+    final unitPriceCtrl =
+        TextEditingController(text: _store.defaultUnitPrice.toString());
+    final subFeeCtrl = TextEditingController();
+    final otherFeeCtrl = TextEditingController();
+    final arrearsCtrl = TextEditingController();
+    final paidPeriodCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+
+    String chosenMonth = defaultMonth;
+    final selectedMonths = <String>{defaultMonth};
+    bool disconnectionWarning = false;
+
+    const fieldLabelStyle = TextStyle(fontSize: 10.5);
+    const fieldTextStyle = TextStyle(fontSize: 11.5);
+    const fieldPad = EdgeInsets.symmetric(horizontal: 8, vertical: 8);
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final prevVal = double.tryParse(prevCtrl.text.trim()) ?? 0.0;
+          final currVal = double.tryParse(currCtrl.text.trim()) ?? 0.0;
+          final priceVal = double.tryParse(unitPriceCtrl.text.trim()) ??
+              _store.defaultUnitPrice;
+          final subVal = double.tryParse(subFeeCtrl.text.trim()) ?? 0.0;
+          final otherVal = double.tryParse(otherFeeCtrl.text.trim()) ?? 0.0;
+          final arrearsVal = double.tryParse(arrearsCtrl.text.trim()) ?? 0.0;
+          final paidVal = double.tryParse(paidPeriodCtrl.text.trim()) ?? 0.0;
+
+          final selectableMonths = availableMonthsSequence(
+            maxYear: 2026,
+            extraMonths: [...selectedMonths, chosenMonth, ..._collectKnownMonths()],
+            includeNextYearAfterDecember: chosenMonth.startsWith('ديسمبر'),
+          );
+
+          final sortedDraftMonths =
+              MeterRecord._sortMonthsChronologically(selectedMonths.toList());
+
+          final draftMeter = MeterRecord(
+            id: 'draft',
+            clientName: clientNameCtrl.text.trim(),
+            meterUsername: meterUserCtrl.text.trim(),
+            meterNumber: meterNumCtrl.text.trim(),
+            phone: phoneCtrl.text.trim(),
+            email: '',
+            password:
+                passCtrl.text.trim().isEmpty ? '1111' : passCtrl.text.trim(),
+            previousReading: prevVal,
+            currentReading: currVal,
+            tariffPerUnit: priceVal,
+            billedMonths: sortedDraftMonths,
+            createdMonth: chosenMonth,
+            monthPreviousReadings: {chosenMonth: prevVal},
+            monthCurrentReadings: {chosenMonth: currVal},
+            accountNumber: accountNumCtrl.text.trim(),
+            zoneName: zoneCtrl.text.trim(),
+            squareName: squareCtrl.text.trim(),
+            collectorName: collectorCtrl.text.trim(),
+            collectorPhone: collectorPhoneCtrl.text.trim(),
+            subscriptionFee: subVal,
+            otherFees: otherVal,
+            previousArrears: arrearsVal,
+            paidInPeriod: paidVal,
+            receiptSerial: receiptSerialCtrl.text.trim(),
+            invoiceNote: noteCtrl.text.trim(),
+            disconnectionWarning: disconnectionWarning,
+          );
+
+          void refreshDraft() => setLocal(() {});
+
+          return AlertDialog(
+            title: const Text(
+              'أضف عداد وحساب عميل + الفاتورة',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            content: SizedBox(
+              width: 780,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'بيانات العميل والعداد:',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: clientNameCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المشترك / العميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: meterNumCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رقم العداد',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: meterUserCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المستخدم للعميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: accountNumCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الحساب',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: phoneCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: TextInputType.phone,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رقم التلفون / الجوال',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: passCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'كلمة مرور العميل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: receiptSerialCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الفاتورة / الإيصال',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: zoneCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'المنطقة',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: squareCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'المربع',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: collectorCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'المحصل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: collectorPhoneCtrl,
+                            style: fieldTextStyle,
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'تلفون المحصل',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: prevCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'القراءة السابقة (الافتتاحية)',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: currCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'القراءة الحالية',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: unitPriceCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'سعر الوحدة',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: subFeeCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم الاشتراك',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: otherFeeCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'رسوم أخرى',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: arrearsCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'المتأخرات',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: paidPeriodCtrl,
+                            style: fieldTextStyle,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => refreshDraft(),
+                            decoration: const InputDecoration(
+                              labelText: 'المدفوعات +',
+                              labelStyle: fieldLabelStyle,
+                              contentPadding: fieldPad,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: selectableMonths.contains(chosenMonth)
+                          ? chosenMonth
+                          : selectableMonths.last,
+                      style: fieldTextStyle.copyWith(color: Colors.black87),
+                      decoration: const InputDecoration(
+                        labelText: 'تاريخ الإصدار / الشهر',
+                        labelStyle: fieldLabelStyle,
+                        contentPadding: fieldPad,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: selectableMonths
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          setLocal(() {
+                            chosenMonth = v;
+                            selectedMonths.add(v);
+                          });
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: noteCtrl,
+                      style: fieldTextStyle,
+                      onChanged: (_) => refreshDraft(),
+                      decoration: const InputDecoration(
+                        labelText: 'الملاحظات',
+                        labelStyle: fieldLabelStyle,
+                        contentPadding: fieldPad,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    SwitchListTile(
+                      value: disconnectionWarning,
+                      onChanged: (v) => setLocal(() => disconnectionWarning = v),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'إظهار إنذار فصل الخدمة على الفاتورة',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'الأشهر المرفقة للفاتورة (تُنسّق تلقائياً بالترتيب الزمني):',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      children: selectableMonths.map((m) {
+                        final active = selectedMonths.contains(m);
+                        return FilterChip(
+                          label: Text(m, style: const TextStyle(fontSize: 10.5)),
+                          selected: active,
+                          onSelected: (sel) {
+                            setLocal(() {
+                              if (sel) {
+                                selectedMonths.add(m);
+                              } else if (selectedMonths.length > 1) {
+                                selectedMonths.remove(m);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const Divider(height: 18),
+                    const Text(
+                      'معاينة الفاتورة الرسمية (صفحة واحدة A4 — حساب تلقائي):',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 8),
+                    OfficialWaterInvoiceSheet(
+                      meter: draftMeter,
+                      monthLabel: chosenMonth,
+                      unitPrice: priceVal,
+                      singlePageCompact: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.save),
+                onPressed: () async {
+                  final cName = clientNameCtrl.text.trim();
+                  final mUser = meterUserCtrl.text.trim().isEmpty
+                      ? meterNumCtrl.text.trim()
+                      : meterUserCtrl.text.trim();
+                  final mNum = meterNumCtrl.text.trim();
+                  if (cName.isEmpty || mNum.isEmpty) {
+                    _showSnack(
+                      'يرجى إدخال اسم المشترك/العميل ورقم العداد.',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final duplicateMeter = _store.meters.any(
+                    (existing) =>
+                        existing.meterNumber.trim().toLowerCase() ==
+                        mNum.toLowerCase(),
+                  );
+                  if (duplicateMeter) {
+                    _showSnack(
+                      'هذا العداد موجود سابقاً',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final duplicateClient = _store.meters.any(
+                    (existing) =>
+                        existing.clientName.trim().toLowerCase() ==
+                        cName.toLowerCase(),
+                  );
+                  if (duplicateClient) {
+                    _showSnack(
+                      'اسم المشترك موجود سابقاً',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final prev = double.tryParse(prevCtrl.text.trim()) ?? 0;
+                  final curr = double.tryParse(currCtrl.text.trim()) ?? 0;
+                  if (curr < prev) {
+                    _showSnack(
+                      'القراءة الحالية لا يمكن أن تكون أقل من القراءة السابقة.',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final effectivePrice =
+                      priceVal > 0 ? priceVal : _store.defaultUnitPrice;
+                  final cons = (curr - prev) > 0 ? (curr - prev) : 0.0;
+                  final computedMonthCost = cons * effectivePrice;
+
+                  final sortedMonths = MeterRecord._sortMonthsChronologically(
+                      selectedMonths.toList());
+
+                  final rec = MeterRecord(
+                    id: DateTime.now().microsecondsSinceEpoch.toString(),
+                    clientName: cName,
+                    meterUsername: mUser,
+                    meterNumber: mNum,
+                    phone: phoneCtrl.text.trim(),
+                    email: '',
+                    password: passCtrl.text.trim().isEmpty
+                        ? '1111'
+                        : passCtrl.text.trim(),
+                    previousReading: prev,
+                    currentReading: curr,
+                    tariffPerUnit: effectivePrice,
+                    billedMonths: sortedMonths,
+                    createdMonth: chosenMonth,
+                    monthPreviousReadings: {chosenMonth: prev},
+                    monthCurrentReadings: {chosenMonth: curr},
+                    accountNumber: accountNumCtrl.text.trim(),
+                    zoneName: zoneCtrl.text.trim(),
+                    squareName: squareCtrl.text.trim(),
+                    collectorName: collectorCtrl.text.trim(),
+                    collectorPhone: collectorPhoneCtrl.text.trim(),
+                    subscriptionFee: subVal,
+                    otherFees: otherVal,
+                    previousArrears: arrearsVal,
+                    paidInPeriod: paidVal,
+                    receiptSerial: receiptSerialCtrl.text.trim(),
+                    invoiceNote: noteCtrl.text.trim(),
+                    disconnectionWarning: disconnectionWarning,
+                  );
+
+                  if (computedMonthCost > 0) {
+                    rec.customMonthAmounts[chosenMonth] =
+                        double.parse(computedMonthCost.toStringAsFixed(2));
+                  }
+
+                  _store.meters.add(rec);
+                  _addLog(
+                    category: 'meter_add',
+                    monthKey: chosenMonth,
+                    title: 'تسجيل عداد وفاتورة — ${_actorLabel(session)}',
+                    details:
+                        'تم تسجيل العداد رقم ${rec.meterNumber} للعميل: ${rec.clientName} (العداد: ${rec.meterUsername}) بقراءة سابقة $prev وحالية $curr وربط الفاتورة في شهر $chosenMonth بواسطة ${_actorLabel(session)} | المستحق: ${rec.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                    actor: _actorLabel(session),
+                  );
+                  await _saveStore();
+                  if (mounted) Navigator.pop(ctx);
+                  _showSnack(
+                      'تم حفظ الفاتورة وربطها بالعداد الجديد وبيانات المشترك بنجاح.');
+                },
+                label: const Text('حفظ الفاتورة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openAddNewReadingDialog(
+    SessionInfo session,
+    MeterRecord meter,
+  ) async {
+    final bool isAdmin = session.role == UserRoleType.admin;
+    final bool isStaff = session.role == UserRoleType.staff;
+
+    if (isStaff &&
+        session.staffAccount != null &&
+        !session.staffAccount!.canRecordPayments &&
+        !session.staffAccount!.canManageMeters) {
+      _showSnack('لا تملك صلاحية إضافة قراءة جديدة.', isError: true);
+      return;
+    }
+
+    meter.normalizeMonthsSequence();
+    final double autoPrevReading = meter.currentReading;
+
+    final baseMonths = _collectKnownMonths(includeNextYearAfterDecember: true);
+    String defaultNextMonth =
+        baseMonths.contains('ديسمبر 2026') ? 'ديسمبر 2026' : baseMonths.last;
+
+    final existingRanks = meter.billedMonths
+        .map((m) => _monthSortRank(m))
+        .whereType<int>()
+        .toList();
+    if (existingRanks.isNotEmpty) {
+      existingRanks.sort();
+      final nextRank = existingRanks.last + 1;
+      final nextYear = nextRank ~/ 12;
+      final nextMonthIdx = nextRank % 12;
+      defaultNextMonth = '${kArabicMonthNames[nextMonthIdx]} $nextYear';
+    }
+
+    String chosenMonth = defaultNextMonth;
+    final newReadingCtrl = TextEditingController();
+    final noteCtrl =
+        TextEditingController(text: meter.monthNotes[chosenMonth] ?? '');
+    final manualAmountCtrl = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final selectableMonths = availableMonthsSequence(
+            maxYear: 2026,
+            extraMonths: [...baseMonths, chosenMonth],
+            includeNextYearAfterDecember: true,
+          );
+          if (!selectableMonths.contains(chosenMonth)) {
+            chosenMonth = selectableMonths.first;
+          }
+
+          final enteredNew = double.tryParse(newReadingCtrl.text.trim());
+          final hasNewReading = enteredNew != null;
+          final isValidReading =
+              hasNewReading && enteredNew >= autoPrevReading;
+          final consumption =
+              isValidReading ? (enteredNew - autoPrevReading) : 0.0;
+          final tariff = _store.defaultUnitPrice;
+          final computedAmount =
+              double.parse((consumption * tariff).toStringAsFixed(2));
+
+          return AlertDialog(
+            title: Text(
+              'إضافة قراءة / فاتورة جديدة — عداد ${meter.meterNumber}',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF2F8),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'العميل: ${meter.clientName} (${meter.meterUsername})',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'الأشهر المنسّقة للعداد: ${meter.billedMonths.join(' ← ')}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: chosenMonth,
+                    decoration: const InputDecoration(
+                      labelText: 'شهر القراءة / الفاتورة الجديدة (2026 وما بعدها)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: selectableMonths
+                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setLocal(() {
+                          chosenMonth = v;
+                          noteCtrl.text = meter.monthNotes[v] ?? '';
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        final curYear = _parseYearFromMonthLabel(chosenMonth) ?? 2026;
+                        final nextYearMonth = 'يناير ${curYear + 1}';
+                        setLocal(() {
+                          chosenMonth = nextYearMonth;
+                          noteCtrl.text = meter.monthNotes[nextYearMonth] ?? '';
+                        });
+                      },
+                      icon: const Icon(Icons.date_range, size: 18),
+                      label: Text(
+                        'الانتقال إلى سنة ${(_parseYearFromMonthLabel(chosenMonth) ?? 2026) + 1}',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TextFormField(
+                    key: ValueKey('prev_locked_$autoPrevReading'),
+                    initialValue: autoPrevReading.toString(),
+                    readOnly: true,
+                    enabled: false,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'القراءة القديمة (تلقائية من الشهر السابق / تسجيل العداد)',
+                      border: OutlineInputBorder(),
+                      filled: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newReadingCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'أدخل القراءة الجديدة (الحالية)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (hasNewReading && !isValidReading)
+                    const Text(
+                      'القراءة الجديدة يجب أن تكون أكبر من أو تساوي القراءة القديمة التلقائية.',
+                      style: TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    )
+                  else
+                    Text(
+                      'الاستهلاك المحسوب: ${consumption.toStringAsFixed(2)} م³ | قيمة الفاتورة التلقائية: ${computedAmount.toStringAsFixed(2)} ر.س',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                        color: Color(0xFF0A2540),
+                      ),
+                    ),
+                  if (isAdmin) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: manualAmountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText:
+                            'تخصيص مبلغ يدوي للشهر (اختياري للمسؤول — الافتراضي: ${computedAmount.toStringAsFixed(2)})',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة القراءة / الفاتورة (اختياري)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.save),
+                onPressed: () async {
+                  if (newReadingCtrl.text.trim().isEmpty ||
+                      enteredNew == null ||
+                      enteredNew < autoPrevReading) {
+                    _showSnack(
+                      'يرجى إدخال قراءة جديدة صحيحة أكبر من أو تساوي القراءة القديمة ($autoPrevReading).',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final double prevLocked = autoPrevReading;
+                  final double currNew = enteredNew;
+                  final double cons = (currNew - prevLocked) > 0
+                      ? (currNew - prevLocked)
+                      : 0.0;
+                  final double tariffRate = _store.defaultUnitPrice;
+
+                  double monthBillAmount =
+                      double.parse((cons * tariffRate).toStringAsFixed(2));
+                  if (isAdmin && manualAmountCtrl.text.trim().isNotEmpty) {
+                    final parsedManual =
+                        double.tryParse(manualAmountCtrl.text.trim());
+                    if (parsedManual != null && parsedManual >= 0) {
+                      monthBillAmount =
+                          double.parse(parsedManual.toStringAsFixed(2));
+                    }
+                  }
+
+                  meter.previousReading = prevLocked;
+                  meter.currentReading = currNew;
+                  meter.tariffPerUnit = tariffRate;
+                  meter.monthPreviousReadings[chosenMonth] = prevLocked;
+                  meter.monthCurrentReadings[chosenMonth] = currNew;
+
+                  if (!meter.billedMonths.contains(chosenMonth)) {
+                    meter.billedMonths.add(chosenMonth);
+                  }
+                  meter.normalizeMonthsSequence();
+
+                  if (monthBillAmount > 0 ||
+                      meter.customMonthAmounts.containsKey(chosenMonth)) {
+                    meter.customMonthAmounts[chosenMonth] = monthBillAmount;
+                  }
+
+                  final noteVal = noteCtrl.text.trim();
+                  if (noteVal.isEmpty) {
+                    meter.monthNotes.remove(chosenMonth);
+                  } else {
+                    meter.monthNotes[chosenMonth] = noteVal;
+                  }
+
+                  _addLog(
+                    category: 'meter_edit',
+                    monthKey: chosenMonth,
+                    title:
+                        'إضافة قراءة / فاتورة جديدة ($chosenMonth) — ${_actorLabel(session)}',
+                    details:
+                        'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $chosenMonth | القراءة القديمة التلقائية: $prevLocked | القراءة الجديدة: $currNew | الاستهلاك: ${cons.toStringAsFixed(2)} م³ | قيمة الفاتورة: ${monthBillAmount.toStringAsFixed(2)} ر.س.',
+                    actor: _actorLabel(session),
+                  );
+
+                  await _saveStore();
+                  if (mounted) Navigator.pop(ctx);
+                  _showSnack(
+                      'تمت إضافة القراءة الجديدة وتنسيق الأشهر وحفظ الفاتورة.');
+                },
+                label: const Text('حفظ القراءة الجديدة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _handlePaymentAction(
+    SessionInfo session,
+    MeterRecord meter,
+    String month,
+  ) async {
+    final alreadyPaid = meter.isMonthPaid(month);
+    if (alreadyPaid) {
+      if (session.role != UserRoleType.admin) {
+        _showSnack('إلغاء السداد متاح للمسؤول فقط وليس للموظف.',
+            isError: true);
+        return;
+      }
+      final prevAmt = meter.amountForMonth(month);
+      meter.paidMonths.remove(month);
+      _addLog(
+        category: 'payment',
+        monthKey: month,
+        title: 'إلغاء سداد فاتورة — ${_actorLabel(session)}',
+        details:
+            'تم إلغاء سداد شهر $month للعميل ${meter.clientName} (عداد رقم ${meter.meterNumber}) بمبلغ ${prevAmt.toStringAsFixed(2)} ر.س.',
+        actor: _actorLabel(session),
+      );
+      await _saveStore();
+      _showSnack('تم إلغاء سداد شهر $month.');
+      return;
+    }
+
+    final dueAmount = meter.amountForMonth(month);
+    final hasWallet = meter.walletBalance > 0;
+    String paymentMethod = 'كاش';
+    final amountCtrl = TextEditingController(
+      text: dueAmount > 0 ? dueAmount.toStringAsFixed(2) : '',
+    );
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isWalletMode = paymentMethod == 'من رصيد المحفظة';
+          final maxAllowed =
+              isWalletMode ? meter.walletBalance : double.infinity;
+          final entered = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+          final diff = entered - dueAmount;
+
+          String statusPreview = isWalletMode
+              ? 'رصيد المحفظة المتاح: ${meter.walletBalance.toStringAsFixed(2)} ر.س — اكتب المبلغ المراد خصمه من المحفظة.'
+              : 'أدخل المبلغ لتحديد حالة السداد.';
+          Color statusColor = Colors.black87;
+
+          if (amountCtrl.text.trim().isNotEmpty) {
+            if (isWalletMode && entered > meter.walletBalance) {
+              statusPreview =
+                  'المبلغ أكبر من رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.س).';
+              statusColor = const Color(0xFFB3261E);
+            } else if (diff.abs() < 0.009) {
+              statusPreview =
+                  'المبلغ كامل (${dueAmount.toStringAsFixed(2)} ر.س) — سيتم تسديد الفاتورة بالكامل.';
+              statusColor = const Color(0xFF1B5E20);
+            } else if (diff > 0) {
+              statusPreview = isWalletMode
+                  ? 'سيتم خصم ${entered.toStringAsFixed(2)} ر.س من المحفظة وتسديد الفاتورة.'
+                  : 'المبلغ زائد بمقدار +${diff.toStringAsFixed(2)} ر.س — سيتم تسديد الفاتورة وإضافة الزائد إلى رصيد المحفظة.';
+              statusColor = const Color(0xFF0E6BA8);
+            } else {
+              statusPreview =
+                  'المبلغ ناقص — سيبقى الفرق مسجلاً بعلامة السالب (${diff.toStringAsFixed(2)} ر.س).';
+              statusColor = const Color(0xFFB3261E);
+            }
+          }
+
+          return AlertDialog(
+            title: Text('تسديد فاتورة — $month'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'العميل: ${meter.clientName} | رقم العداد: ${meter.meterNumber}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                      'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.س'),
+                  Text(
+                    'رصيد محفظة العميل: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1B5E20),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'اختر طريقة السداد:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('كاش'),
+                        selected: paymentMethod == 'كاش',
+                        onSelected: (_) {
+                          setLocal(() {
+                            paymentMethod = 'كاش';
+                            if (dueAmount > 0) {
+                              amountCtrl.text = dueAmount.toStringAsFixed(2);
+                            }
+                          });
+                        },
+                      ),
+                      ChoiceChip(
+                        label: const Text('حوالة بنكية'),
+                        selected: paymentMethod == 'حوالة بنكية',
+                        onSelected: (_) {
+                          setLocal(() {
+                            paymentMethod = 'حوالة بنكية';
+                            if (dueAmount > 0) {
+                              amountCtrl.text = dueAmount.toStringAsFixed(2);
+                            }
+                          });
+                        },
+                      ),
+                      if (hasWallet)
+                        ChoiceChip(
+                          label: const Text('من رصيد المحفظة'),
+                          selected: paymentMethod == 'من رصيد المحفظة',
+                          onSelected: (_) {
+                            setLocal(() {
+                              paymentMethod = 'من رصيد المحفظة';
+                              final suggested = dueAmount <= meter.walletBalance
+                                  ? dueAmount
+                                  : meter.walletBalance;
+                              amountCtrl.text = suggested.toStringAsFixed(2);
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'اكتب المبلغ',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: statusColor.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: statusColor.withOpacity(0.5)),
+                    ),
+                    child: Text(
+                      statusPreview,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  if (amountCtrl.text.trim().isEmpty ||
+                      double.tryParse(amountCtrl.text.trim()) == null) {
+                    _showSnack('يرجى كتابة المبلغ أولاً.', isError: true);
+                    return;
+                  }
+                  if (isWalletMode && entered > maxAllowed + 0.0001) {
+                    _showSnack(
+                      'المبلغ يتجاوز رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.س).',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  final int paidHalalas = riyalsToHalalas(entered);
+                  final int dueHalalas = riyalsToHalalas(dueAmount);
+                  final int deltaHalalas = paidHalalas - dueHalalas;
+
+                  final paidAmt =
+                      double.parse(halalasToRiyalsText(paidHalalas));
+
+                  if (isWalletMode) {
+                    final int currentWalletHalalas =
+                        riyalsToHalalas(meter.walletBalance);
+                    meter.walletBalance = double.parse(
+                      halalasToRiyalsText(currentWalletHalalas - paidHalalas),
+                    );
+                  }
+
+                  if (!meter.billedMonths.contains(month)) {
+                    meter.billedMonths.add(month);
+                  }
+                  meter.normalizeMonthsSequence();
+                  meter.paidMonths.add(month);
+                  meter.lastPaidAmount = paidAmt;
+                  meter.lastPaidDate = formatFullTimestamp(DateTime.now());
+
+                  String outcomeDesc;
+                  if (deltaHalalas.abs() < 1) {
+                    outcomeDesc =
+                        'سداد كامل (${halalasToRiyalsText(paidHalalas)} ر.ي)';
+                  } else if (deltaHalalas > 0) {
+                    if (!isWalletMode) {
+                      final int currentWalletHalalas =
+                          riyalsToHalalas(meter.walletBalance);
+                      meter.walletBalance = double.parse(
+                        halalasToRiyalsText(
+                            currentWalletHalalas + deltaHalalas),
+                      );
+                    }
+                    outcomeDesc = isWalletMode
+                        ? 'سداد من المحفظة (المتبقي في المحفظة: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)'
+                        : 'دفع زيادة (${halalasToRiyalsText(deltaHalalas)} ر.ي) إلى رصيد المحفظة (الرصيد الحالي: ${halalasToRiyalsText(riyalsToHalalas(meter.walletBalance))} ر.ي)';
+                  } else {
+                    meter.customMonthAmounts[month] = paidAmt;
+                    outcomeDesc =
+                        'سداد جزئي (${halalasToRiyalsText(paidHalalas)} ر.ي من أصل ${halalasToRiyalsText(dueHalalas)} ر.ي) - الفرق المتبقي بالسالب: ${halalasToRiyalsText(deltaHalalas)} ر.ي';
+                  }
+
+                  _addLog(
+                    category: 'payment',
+                    monthKey: month,
+                    title:
+                        'تسديد فاتورة ($paymentMethod) — ${_actorLabel(session)}',
+                    details:
+                        'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $month | الطريقة: $paymentMethod | $outcomeDesc',
+                    actor: _actorLabel(session),
+                  );
+
+                  await _saveStore();
+                  if (mounted) Navigator.pop(ctx);
+                  _showSnack('تم تسجيل السداد ($paymentMethod) بنجاح.');
+                },
+                child: const Text('تأكيد التسديد'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildRevenueArchiveTab(SessionInfo session) {
+    final isAdmin = session.role == UserRoleType.admin;
+    final activeMeters = _store.meters.where((m) => !m.isArchived).toList();
+    final archivedMeters = _store.meters.where((m) => m.isArchived).toList();
+    final totalMetersCount = activeMeters.length;
+
+    final monthsList = _collectKnownMonths();
+    if (!monthsList.contains(_revenueSpecificMonth)) {
+      _revenueSpecificMonth =
+          monthsList.isNotEmpty ? monthsList.last : 'ديسمبر 2026';
+    }
+
+    final paidMetersForMonth = activeMeters
+        .where((m) => m.isMonthPaid(_revenueSpecificMonth))
+        .toList();
+    final unpaidMetersForMonth = activeMeters
+        .where(
+          (m) =>
+              m.billedMonths.contains(_revenueSpecificMonth) &&
+              !m.isMonthPaid(_revenueSpecificMonth),
+        )
+        .toList();
+
+    int monthIncomeHalalas = 0;
+    int monthRemainingHalalas = 0;
+    for (final m in activeMeters) {
+      final int amtHalalas =
+          riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
+      if (m.isMonthPaid(_revenueSpecificMonth)) {
+        monthIncomeHalalas += amtHalalas;
+      } else if (m.billedMonths.contains(_revenueSpecificMonth)) {
+        monthRemainingHalalas += amtHalalas;
+      }
+    }
+    final double monthIncome =
+        double.parse(halalasToRiyalsText(monthIncomeHalalas));
+    final double monthRemaining =
+        double.parse(halalasToRiyalsText(monthRemainingHalalas));
+
+    int monthExpensesHalalas = 0;
+    int allExpensesHalalas = 0;
+    for (final e in _store.maintenanceExpenses) {
+      final int expHalalas = riyalsToHalalas(e.amount);
+      allExpensesHalalas += expHalalas;
+      if (e.monthKey == _revenueSpecificMonth) {
+        monthExpensesHalalas += expHalalas;
+      }
+    }
+    final double monthExpenses =
+        double.parse(halalasToRiyalsText(monthExpensesHalalas));
+    final double allExpenses =
+        double.parse(halalasToRiyalsText(allExpensesHalalas));
+
+    final int scopeExpensesHalalas =
+        _revenueAllMonths ? allExpensesHalalas : monthExpensesHalalas;
+    final int monthNetHalalas = monthIncomeHalalas - monthExpensesHalalas;
+    final double scopeExpenses =
+        double.parse(halalasToRiyalsText(scopeExpensesHalalas));
+    final double monthNet = double.parse(halalasToRiyalsText(monthNetHalalas));
+
+    int projectTotalBilledHalalas = 0;
+    int projectTotalArrearsHalalas = 0;
+    if (_revenueAllMonths) {
+      for (final m in activeMeters) {
+        projectTotalBilledHalalas += riyalsToHalalas(m.totalBilledAmount);
+        projectTotalArrearsHalalas += riyalsToHalalas(m.totalUnpaidAmount);
+      }
+    } else {
+      for (final m in activeMeters) {
+        final int amtHalalas =
+            riyalsToHalalas(m.amountForMonth(_revenueSpecificMonth));
+        projectTotalBilledHalalas += amtHalalas;
+        if (m.billedMonths.contains(_revenueSpecificMonth) &&
+            !m.isMonthPaid(_revenueSpecificMonth)) {
+          projectTotalArrearsHalalas += amtHalalas;
+        }
+      }
+    }
+    final double projectTotalBilled =
+        double.parse(halalasToRiyalsText(projectTotalBilledHalalas));
+    final double projectTotalArrears =
+        double.parse(halalasToRiyalsText(projectTotalArrearsHalalas));
+
+    const categories = [
+      'جميع الأصناف',
+      'مجموع عدد العدادات المسجلة',
+      'الحسابات المسددة',
+      'العدادات التي لم تدفع',
+      'مجموع الدخل لهذا الشهر',
+      'مجموع المتبقي لهذا الشهر',
+      'مجموع المشروع بالكامل',
+      'مجموع المتأخرات بالكامل',
+      'مصروفات الصيانة',
+      'صافي الدخل بعد المصروفات',
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'أرشيف الحسابات والإيرادات — الداودية',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0A2540),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (isAdmin) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _openAdminControlCenterDialog,
+                        icon:
+                            const Icon(Icons.admin_panel_settings, size: 18),
+                        label: const Text('مركز تحكم المسؤول والأمان'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _openMaintenanceExpensesDialog,
+                        icon:
+                            const Icon(Icons.build_circle_outlined, size: 18),
+                        label: const Text('مصروفات الصيانة'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  value: _revenueSpecificMonth,
+                  decoration: const InputDecoration(
+                    labelText: 'الشهر والسنوات',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                  items: monthsList
+                      .map((m) => DropdownMenuItem(
+                            value: m,
+                            child: Text(
+                              m,
+                              softWrap: true,
+                              overflow: TextOverflow.visible,
+                              style: const TextStyle(fontSize: 13.5),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _revenueSpecificMonth = v);
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  menuMaxHeight: 480,
+                  value: _revenueCategoryFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'الصنف / الفلترة',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                  selectedItemBuilder: (context) {
+                    return categories
+                        .map((c) => Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                c,
+                                softWrap: true,
+                                overflow: TextOverflow.visible,
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ))
+                        .toList();
+                  },
+                  items: categories
+                      .map((c) => DropdownMenuItem(
+                            value: c,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 5),
+                              child: Text(
+                                c,
+                                softWrap: true,
+                                overflow: TextOverflow.visible,
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _revenueCategoryFilter = v);
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'مجموع عدد العدادات المسجلة')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد العدادات النشطة المسجلة بالنظام: $totalMetersCount (المؤرشفة: ${archivedMeters.length})',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                    ),
+                  ),
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'الحسابات المسددة')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد الحسابات المسددة ($_revenueSpecificMonth): ${paidMetersForMonth.length}',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                    ),
+                  ),
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'العدادات التي لم تدفع') ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع عدد العدادات التي لم تدفع ($_revenueSpecificMonth): ${unpaidMetersForMonth.length}',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
+                  if (unpaidMetersForMonth.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    ...unpaidMetersForMonth.map(
+                      (u) => Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.amountForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
+                          softWrap: true,
+                          overflow: TextOverflow.visible,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'مجموع الدخل لهذا الشهر') ...[
+                  const Divider(height: 18),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع الدخل لهذا الشهر ($_revenueSpecificMonth): ${monthIncome.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'مجموع المتبقي لهذا الشهر')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'مجموع المتبقي لهذا الشهر ($_revenueSpecificMonth): ${monthRemaining.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'مصروفات الصيانة'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'مصروفات الصيانة ($_revenueSpecificMonth): ${monthExpenses.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'صافي الدخل بعد المصروفات'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'صافي الدخل بعد خصم المصروفات ($_revenueSpecificMonth): ${monthNet.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: monthNet >= 0
+                            ? const Color(0xFF1B5E20)
+                            : const Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment<bool>(
+                      value: false,
+                      label: Text(
+                        'شهر منفصل',
+                        softWrap: true,
+                        overflow: TextOverflow.visible,
+                      ),
+                    ),
+                    ButtonSegment<bool>(
+                      value: true,
+                      label: Text(
+                        'جميع الشهور',
+                        softWrap: true,
+                        overflow: TextOverflow.visible,
+                      ),
+                    ),
+                  ],
+                  selected: {_revenueAllMonths},
+                  onSelectionChanged: (sel) {
+                    setState(() => _revenueAllMonths = sel.first);
+                  },
+                ),
+                const SizedBox(height: 10),
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'مجموع المشروع بالكامل')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع المشروع بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalBilled.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                if (_revenueCategoryFilter == 'جميع الأصناف' ||
+                    _revenueCategoryFilter == 'مجموع المتأخرات بالكامل')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
+                if (isAdmin &&
+                    (_revenueCategoryFilter == 'جميع الأصناف' ||
+                        _revenueCategoryFilter == 'مصروفات الصيانة'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'إجمالي مصروفات الصيانة (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${scopeExpenses.toStringAsFixed(2)} ر.س',
+                      softWrap: true,
+                      overflow: TextOverflow.visible,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB3261E),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (isAdmin && archivedMeters.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'أرشيف العدادات المحفوظة (${archivedMeters.length})',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...archivedMeters.map(
+                    (am) => Card(
+                      color: const Color(0xFFF7FAFD),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        title: Text(
+                          '${am.clientName} — عداد رقم ${am.meterNumber}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                        ),
+                        trailing: TextButton.icon(
+                          onPressed: () =>
+                              _restoreArchivedMeter(session, am),
+                          icon: const Icon(Icons.unarchive),
+                          label: const Text('استعادة'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (isAdmin) ...[
+          const SizedBox(height: 12),
+          _buildAdminDepositApprovalsCard(),
+          const SizedBox(height: 12),
+          _buildAdminManagementCard(session),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _confirmDepositSubmission(DepositReceiptSubmission sub) async {
+    if (sub.status != 'قيد المراجعة') {
+      _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
+      return;
+    }
+    MeterRecord? targetMeter;
+    for (final m in _store.meters) {
+      if (m.id == sub.clientId || m.meterNumber == sub.meterNumber) {
+        targetMeter = m;
+        break;
+      }
+    }
+    if (targetMeter != null) {
+      final int currentWalletHalalas = riyalsToHalalas(targetMeter.walletBalance);
+      final int addedHalalas = riyalsToHalalas(sub.amount);
+      targetMeter.walletBalance = double.parse(
+        halalasToRiyalsText(currentWalletHalalas + addedHalalas),
+      );
+    }
+    sub.status = 'مؤكد';
+    _addLog(
+      category: 'wallet_recharge',
+      monthKey: _revenueSpecificMonth,
+      title: 'تأكيد طلب شحن محفظة — المسؤول',
+      details:
+          'أكد المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم تأكيد الطلب وإضافة المبلغ إلى محفظة العميل.');
+  }
+
+  Future<void> _rejectDepositSubmission(DepositReceiptSubmission sub) async {
+    if (sub.status != 'قيد المراجعة') {
+      _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
+      return;
+    }
+    sub.status = 'مرفوض';
+    _addLog(
+      category: 'wallet_recharge',
+      monthKey: _revenueSpecificMonth,
+      title: 'رفض طلب شحن محفظة — المسؤول',
+      details:
+          'رفض المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم رفض طلب شحن المحفظة.');
+  }
+
+  void _openAdminWalletRequestsModal() {
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF0A2540)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'قائمة طلبات شحن المحافظ المستقلة (للمسؤول)',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 660,
+            child: _store.depositSubmissions.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('لا توجد طلبات شحن محفظة واردة حالياً.'),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _store.depositSubmissions.map((sub) {
+                        final isPending = sub.status == 'قيد المراجعة';
+                        return Card(
+                          color: const Color(0xFFF7FAFD),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'العميل: ${sub.clientName} — عداد رقم ${sub.meterNumber}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.س | المرفق: ${sub.receiptLabel}',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                Text(
+                                  'الحالة: ${sub.status} • ${sub.timestamp}',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: Colors.black54),
+                                ),
+                                if (sub.receiptImagePath.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  TextButton.icon(
+                                    onPressed: () => _openFullImagePreview(
+                                        'صورة الإيداع — ${sub.receiptLabel}',
+                                        sub.receiptImagePath),
+                                    icon: const Icon(Icons.image_outlined, size: 17),
+                                    label: const Text('معاينة صورة الإيداع'),
+                                  ),
+                                ],
+                                if (isPending) ...[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      FilledButton.icon(
+                                        onPressed: () async {
+                                          await _confirmDepositSubmission(sub);
+                                          setLocal(() {});
+                                        },
+                                        icon: const Icon(Icons.check_circle_outline,
+                                            size: 18),
+                                        label: const Text('تأكيد'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: const Color(0xFFB3261E),
+                                          side: const BorderSide(
+                                              color: Color(0xFFB3261E)),
+                                        ),
+                                        onPressed: () async {
+                                          await _rejectDepositSubmission(sub);
+                                          setLocal(() {});
+                                        },
+                                        icon: const Icon(Icons.cancel_outlined,
+                                            size: 18),
+                                        label: const Text('رفض'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdminDepositApprovalsCard() {
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'قائمة صور الإيداعات وشحن المحافظ (للمسؤول فقط)',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0A2540),
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _openAdminWalletRequestsModal,
+                  icon: const Icon(Icons.open_in_new, size: 17),
+                  label: const Text('نافذة مستقلة'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_store.depositSubmissions.isEmpty)
+              const Text(
+                'لا توجد إيداعات أو طلبات شحن واردة حالياً.',
+                style: TextStyle(fontSize: 13, color: Colors.black54),
+              )
+            else
+              ..._store.depositSubmissions.map((sub) {
+                final isPending = sub.status == 'قيد المراجعة';
+                return Card(
+                  color: const Color(0xFFF7FAFD),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'العميل: ${sub.clientName} — عداد رقم ${sub.meterNumber}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.س | المرفق: ${sub.receiptLabel}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        Text(
+                          'الحالة: ${sub.status} • ${sub.timestamp}',
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.black54),
+                        ),
+                        if (sub.receiptImagePath.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          TextButton.icon(
+                            onPressed: () => _openFullImagePreview(
+                                'صورة الإيداع — ${sub.receiptLabel}',
+                                sub.receiptImagePath),
+                            icon: const Icon(Icons.image_outlined, size: 17),
+                            label: const Text('معاينة صورة الإيداع'),
+                          ),
+                        ],
+                        if (isPending) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              FilledButton.icon(
+                                onPressed: () => _confirmDepositSubmission(sub),
+                                icon: const Icon(Icons.check_circle_outline,
+                                    size: 18),
+                                label: const Text('تأكيد'),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFB3261E),
+                                  side: const BorderSide(
+                                      color: Color(0xFFB3261E)),
+                                ),
+                                onPressed: () => _rejectDepositSubmission(sub),
+                                icon: const Icon(Icons.cancel_outlined,
+                                    size: 18),
+                                label: const Text('رفض'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdminManagementCard(SessionInfo session) {
+    final unitPriceCtrl =
+        TextEditingController(text: _store.defaultUnitPrice.toString());
+    final kuraimiCtrl = TextEditingController(text: _store.kuraimiAccount);
+    final jaibCtrl = TextEditingController(text: _store.jaibWalletAccount);
+    final customPayCtrl =
+        TextEditingController(text: _store.customPaymentAccount);
+
+    final adminEmailCtrl = TextEditingController(text: _store.adminEmail);
+    final adminPassCtrl = TextEditingController();
+
+    final empNameCtrl = TextEditingController();
+    final empNumCtrl = TextEditingController();
+    final empUserCtrl = TextEditingController();
+    final empPassCtrl = TextEditingController();
+
+    final phoneCtrl =
+        TextEditingController(text: _store.supportConfig.supportPhone);
+    final waCtrl =
+        TextEditingController(text: _store.supportConfig.whatsappNumber);
+    final providerCtrl =
+        TextEditingController(text: _store.supportConfig.aiProvider);
+    bool aiEnabled = _store.supportConfig.aiEnabled;
+
+    return StatefulBuilder(
+      builder: (ctx, setLocal) => Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'قائمة المسؤول — الأسعار وحسابات الدفع للعميل',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: unitPriceCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'سعر الوحدة الواحدة (ر.س) — يُطبق على العدادات',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: kuraimiCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'حساب بنك الكريمي (يُعرض للعميل للدفع)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: jaibCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'حساب محفظة جيب (يُعرض للعميل للدفع)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: customPayCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'حساب آخر للدفع يوضحه المسؤول ويظهر للعميل',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                onPressed: () async {
+                  final parsed = double.tryParse(unitPriceCtrl.text.trim());
+                  if (parsed == null || parsed <= 0) {
+                    _showSnack('أدخل سعر وحدات صحيحاً أكبر من صفر.',
+                        isError: true);
+                    return;
+                  }
+                  _store.defaultUnitPrice = parsed;
+                  for (final m in _store.meters) {
+                    m.tariffPerUnit = parsed;
+                  }
+                  _store.kuraimiAccount = kuraimiCtrl.text.trim();
+                  _store.jaibWalletAccount = jaibCtrl.text.trim();
+                  _store.customPaymentAccount = customPayCtrl.text.trim();
+                  _addLog(
+                    category: 'general',
+                    monthKey: _revenueSpecificMonth,
+                    title: 'تحديث سعر الوحدات وحسابات الدفع — المسؤول',
+                    details:
+                        'تم تعيين سعر الوحدة: ${parsed.toStringAsFixed(2)} ر.س وتحديث حسابات الدفع للعملاء.',
+                    actor: 'المسؤول',
+                  );
+                  await _saveStore();
+                  _showSnack(
+                      'تم حفظ سعر الوحدات وتطبيقه على العدادات وحفظ حسابات الدفع.');
+                },
+                child: const Text('حفظ وتطبيق السعر وحسابات الدفع'),
+              ),
+              const Divider(height: 28),
+              const Text(
+                'إعدادات حساب المسؤول (البريد الإلكتروني وكلمة المرور)',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: adminEmailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'البريد الإلكتروني الخاص بالمسؤول',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: adminPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة المرور الجديدة الخاصة بالمسؤول',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final newEmail = adminEmailCtrl.text.trim();
+                  final newPass = adminPassCtrl.text.trim();
+                  if (newEmail.isEmpty && newPass.isEmpty) {
+                    _showSnack(
+                        'أدخل بريداً إلكترونياً أو كلمة مرور جديدة للمسؤول.',
+                        isError: true);
+                    return;
+                  }
+                  if (newEmail.isNotEmpty) {
+                    _store.adminEmail = newEmail;
+                  }
+                  if (newPass.isNotEmpty) {
+                    _store.adminPassword =
+                        PasswordSecurityUtil.hashPassword(newPass);
+                  }
+                  adminPassCtrl.clear();
+                  _addLog(
+                    category: 'password',
+                    monthKey: _revenueSpecificMonth,
+                    title: 'تحديث بيانات حساب المسؤول',
+                    details:
+                        'تم تحديث بيانات حساب المسؤول${newEmail.isNotEmpty ? ' (البريد: $newEmail)' : ''}${newPass.isNotEmpty ? ' وكلمة المرور' : ''}.',
+                    actor: 'المسؤول',
+                  );
+                  await _saveStore();
+                  _showSnack('تم تحديث بيانات حساب المسؤول وحفظها.');
+                },
+                icon: const Icon(Icons.admin_panel_settings_outlined),
+                label: const Text('حفظ بيانات المسؤول'),
+              ),
+              const Divider(height: 28),
+              Text(
+                'إدارة الموظفين (العدد الحالي: ${_store.staffAccounts.length})',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: empNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اسم الموظف',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: empNumCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'رقم الموظف',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: empUserCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'الاسم المستخدم الخاص بالموظف',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: empPassCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة المرور',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () async {
+                  final name = empNameCtrl.text.trim();
+                  final empNo = empNumCtrl.text.trim();
+                  final u = empUserCtrl.text.trim();
+                  final p = empPassCtrl.text.trim();
+
+                  if (name.isEmpty ||
+                      empNo.isEmpty ||
+                      !isValidMultilingualUsername(u) ||
+                      p.isEmpty) {
+                    _showSnack(
+                      'أدخل اسم الموظف، رقم الموظف، اسم مستخدم صالح (عربي/إنجليزي/أرقام)، وكلمة المرور.',
+                      isError: true,
+                    );
+                    return;
+                  }
+
+                  _store.staffAccounts.add(
+                    StaffAccount(
+                      name: name,
+                      employeeNumber: empNo,
+                      username: u,
+                      password: PasswordSecurityUtil.hashPassword(p),
+                      canManageMeters: false,
+                      canRecordPayments: true,
+                      canViewArchive: true,
+                    ),
+                  );
+                  _addLog(
+                    category: 'general',
+                    monthKey: _selectedMonthFilter,
+                    title: 'إضافة موظف — ${_actorLabel(session)}',
+                    details:
+                        'تمت إضافة الموظف: $name (رقم الموظف: $empNo | اسم المستخدم: $u) بصلاحية إضافة قراءة جديدة وتسديد فقط.',
+                    actor: _actorLabel(session),
+                  );
+                  empNameCtrl.clear();
+                  empNumCtrl.clear();
+                  empUserCtrl.clear();
+                  empPassCtrl.clear();
+                  await _saveStore();
+                  setLocal(() {});
+                  _showSnack(
+                      'تمت إضافة الموظف وحفظ بياناته فوراً في المخزن المحلي.');
+                },
+                icon: const Icon(Icons.person_add),
+                label: const Text('إضافة موظف'),
+              ),
+              const SizedBox(height: 12),
+              if (_store.staffAccounts.isEmpty)
+                const Text(
+                  'لا يوجد موظفون مضافون حالياً.',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                )
+              else
+                ...List.generate(_store.staffAccounts.length, (idx) {
+                  final st = _store.staffAccounts[idx];
+                  return Card(
+                    color: const Color(0xFFF7FAFD),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      title: Text('${st.name} (رقم: ${st.employeeNumber})'),
+                      subtitle: Text('اسم المستخدم: ${st.username}'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'تغيير كلمة مرور الموظف',
+                            icon: const Icon(Icons.key),
+                            onPressed: () async {
+                              final newPass = await _promptNewPassword(
+                                  '${st.name} (${st.username})');
+                              if (newPass != null && newPass.isNotEmpty) {
+                                st.password =
+                                    PasswordSecurityUtil.hashPassword(newPass);
+                                _addLog(
+                                  category: 'password',
+                                  monthKey: _selectedMonthFilter,
+                                  title: 'تغيير كلمة مرور موظف — المسؤول',
+                                  details:
+                                      'تم تغيير كلمة مرور الموظف (${st.name} / ${st.username}) وتحديثها فوراً.',
+                                  actor: 'المسؤول',
+                                );
+                                await _saveStore();
+                                setLocal(() {});
+                                _showSnack(
+                                    'تم تحديث كلمة مرور الموظف وحفظها فوراً.');
+                              }
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'حذف موظف',
+                            icon: const Icon(Icons.delete_outline,
+                                color: Color(0xFFB3261E)),
+                            onPressed: () async {
+                              final removed =
+                                  _store.staffAccounts.removeAt(idx);
+                              _addLog(
+                                category: 'general',
+                                monthKey: _selectedMonthFilter,
+                                title: 'حذف موظف — المسؤول',
+                                details:
+                                    'تم حذف الموظف (${removed.name} / ${removed.username}) من المخزن المحلي.',
+                                actor: 'المسؤول',
+                              );
+                              await _saveStore();
+                              setLocal(() {});
+                              _showSnack('تم حذف الموظف.');
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              const Divider(height: 28),
+              const Text(
+                'إعدادات الدعم الفني وواتساب التطبيق (خاص بالمسؤول)',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: phoneCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'رقم الدعم الفني',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: waCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'رقم واتساب الخاص بالتطبيق',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: providerCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'معيار / مزوّد الرد الذكي (AI / Webhook)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              SwitchListTile(
+                value: aiEnabled,
+                onChanged: (v) => setLocal(() => aiEnabled = v),
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                    'تفعيل معيار الرد الذكي للاستعلام عن الفواتير عبر الجوال'),
+              ),
+              OutlinedButton(
+                onPressed: () async {
+                  _store.supportConfig = SupportAndAiConfig(
+                    supportPhone: phoneCtrl.text.trim(),
+                    whatsappNumber: waCtrl.text.trim(),
+                    aiEnabled: aiEnabled,
+                    aiProvider: providerCtrl.text.trim().isEmpty
+                        ? 'webhook_ai'
+                        : providerCtrl.text.trim(),
+                  );
+                  await _saveStore();
+                  _showSnack('تم حفظ إعدادات الدعم الفني والواتساب.');
+                },
+                child: const Text('حفظ إعدادات الدعم الفني'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAuditTab() {
+    final monthsList = _collectKnownMonths();
+    if (_auditMonthFilter != 'الكل' && !monthsList.contains(_auditMonthFilter)) {
+      _auditMonthFilter = 'الكل';
+    }
+
+    final monthScopedLogs = _store.logs.where((e) {
+      return _auditMonthFilter == 'الكل' || e.monthKey == _auditMonthFilter;
+    }).toList();
+
+    final addedLogs =
+        monthScopedLogs.where((e) => e.category == 'meter_add').toList();
+    final archivedLogs =
+        monthScopedLogs.where((e) => e.category == 'meter_archive').toList();
+
+    final generalAuditLogs = monthScopedLogs
+        .where((e) =>
+            e.category != 'wallet_recharge' &&
+            !e.title.contains('طلب شحن محفظة') &&
+            !e.title.contains('اعتماد إيداع'))
+        .toList();
+
+    final displayedEntries = generalAuditLogs.where((e) {
+      if (_auditSectionFilter == 'تسجيل العدادات') {
+        return e.category == 'meter_add';
+      } else if (_auditSectionFilter == 'أرشفة العدادات') {
+        return e.category == 'meter_archive';
+      } else if (_auditSectionFilter == 'تعديلات كلمات المرور') {
+        return e.category == 'password';
+      }
+      return true;
+    }).toList();
+
+    final monthLabel =
+        _auditMonthFilter == 'الكل' ? 'جميع الشهور' : _auditMonthFilter;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+      children: [
+        Card(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: _auditMonthFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'أرشفة سجل الرقابة حسب الشهر والسنوات',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  items: ['الكل', ...monthsList]
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _auditMonthFilter = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F6FC),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'رقابة تسجيل العدادات ($monthLabel): عدد المسجلة ${addedLogs.length}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 12.5),
+                      ),
+                      ...addedLogs.map(
+                        (l) => Text(
+                          '• ${l.details} (${l.actor})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'رقابة أرشفة العدادات ($monthLabel): عدد المؤرشفة ${archivedLogs.length}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                          color: Color(0xFF0A2540),
+                        ),
+                      ),
+                      ...archivedLogs.map(
+                        (l) => Text(
+                          '• ${l.details} (${l.actor})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('الكل', style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'الكل',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'الكل'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('رقابة تسجيل العدادات',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'تسجيل العدادات',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'تسجيل العدادات'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('رقابة أرشفة العدادات',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'أرشفة العدادات',
+                      onSelected: (_) =>
+                          setState(() => _auditSectionFilter = 'أرشفة العدادات'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('تعديلات كلمات المرور',
+                          style: TextStyle(fontSize: 12)),
+                      selected: _auditSectionFilter == 'تعديلات كلمات المرور',
+                      onSelected: (_) => setState(
+                          () => _auditSectionFilter = 'تعديلات كلمات المرور'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (displayedEntries.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('لا توجد سجلات مطابقة.')),
+          )
+        else
+          ...displayedEntries.map(
+            (item) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'الشهر: ${item.monthKey} | المنفّذ: ${item.actor}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.details,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      item.timestamp,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildStaffWorkspace(SessionInfo session) {
+    final staff = session.staffAccount;
+    if (staff == null) {
+      return _buildMetersAndPaymentsTab(session);
+    }
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          color: const Color(0xFFEAF2F8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _focusedMeter != null
+                      ? '${staff.name} (${staff.username}) • عداد: ${_focusedMeter!.meterNumber} — رجوع للعودة لقائمة العدادات'
+                      : '${staff.name} (${staff.username}) • محصّل (إضافة قراءة جديدة فقط)',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xFF0A2540),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: _buildMetersAndPaymentsTab(session)),
+      ],
+    );
+  }
+
+  Future<void> _openMaintenanceExpensesDialog() async {
+    if (_session?.role != UserRoleType.admin) return;
+
+    final titleCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    final performerCtrl = TextEditingController();
+    final monthsList = _collectKnownMonths();
+    final nowIdx = DateTime.now().month - 1;
+    String formMonth = (DateTime.now().year == 2026 && nowIdx < kMonths2026.length)
+        ? kMonths2026[nowIdx]
+        : monthsList.last;
+    String filterMonth = 'جميع الشهور';
+    String? editingId;
+    List<String> formReplacedPartsImages = [];
+    List<String> formMaintenanceInvoiceImages = [];
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filtered = _store.maintenanceExpenses
+              .where((e) =>
+                  filterMonth == 'جميع الشهور' || e.monthKey == filterMonth)
+              .toList();
+          double filteredTotal = 0;
+          for (final e in filtered) {
+            filteredTotal += e.amount;
+          }
+          double allTotal = 0;
+          for (final e in _store.maintenanceExpenses) {
+            allTotal += e.amount;
+          }
+
+          void resetForm() {
+            titleCtrl.clear();
+            amountCtrl.clear();
+            notesCtrl.clear();
+            performerCtrl.clear();
+            formReplacedPartsImages = [];
+            formMaintenanceInvoiceImages = [];
+            editingId = null;
+          }
+
+          Future<void> saveExpense() async {
+            final title = titleCtrl.text.trim();
+            final amount =
+                double.tryParse(amountCtrl.text.trim().replaceAll(',', '.'));
+            if (title.isEmpty) {
+              _showSnack('اكتب ما الذي تمت صيانته.', isError: true);
+              return;
+            }
+            if (amount == null || amount <= 0) {
+              _showSnack('أدخل مبلغاً صحيحاً أكبر من صفر.', isError: true);
+              return;
+            }
+            if (editingId == null) {
+              final exp = MaintenanceExpense(
+                id: 'EXP-${DateTime.now().microsecondsSinceEpoch}',
+                itemName: title,
+                notes: notesCtrl.text.trim(),
+                performedBy: performerCtrl.text.trim(),
+                amount: amount,
+                monthKey: formMonth,
+                createdAt: formatFullTimestamp(DateTime.now()),
+                replacedPartsImages: List<String>.from(formReplacedPartsImages),
+                maintenanceInvoiceImages:
+                    List<String>.from(formMaintenanceInvoiceImages),
+              );
+              _store.maintenanceExpenses.insert(0, exp);
+              _addLog(
+                category: 'general',
+                monthKey: formMonth,
+                title: 'إضافة مصروف صيانة (${exp.id})',
+                details:
+                    'تمت إضافة صيانة "${exp.itemName}" بمبلغ ${exp.amount.toStringAsFixed(2)} ر.س لشهر ${exp.monthKey}.',
+                actor: 'المسؤول',
+              );
+              _showSnack('تمت إضافة مصروف الصيانة.');
+            } else {
+              final idx =
+                  _store.maintenanceExpenses.indexWhere((e) => e.id == editingId);
+              if (idx >= 0) {
+                final e = _store.maintenanceExpenses[idx];
+                e.itemName = title;
+                e.notes = notesCtrl.text.trim();
+                e.performedBy = performerCtrl.text.trim();
+                e.amount = amount;
+                e.monthKey = formMonth;
+                e.replacedPartsImages =
+                    List<String>.from(formReplacedPartsImages);
+                e.maintenanceInvoiceImages =
+                    List<String>.from(formMaintenanceInvoiceImages);
+                _addLog(
+                  category: 'general',
+                  monthKey: formMonth,
+                  title: 'تعديل مصروف صيانة (${e.id})',
+                  details:
+                      'تم تعديل صيانة "${e.itemName}" إلى مبلغ ${e.amount.toStringAsFixed(2)} ر.س لشهر ${e.monthKey}.',
+                  actor: 'المسؤول',
+                );
+                _showSnack('تم حفظ التعديل.');
+              }
+            }
+            resetForm();
+            await _saveStore();
+            setLocal(() {});
+          }
+
+          Future<void> deleteExpense(MaintenanceExpense e) async {
+            final ok = await showDialog<bool>(
+              context: ctx,
+              builder: (c2) => AlertDialog(
+                title: const Text('حذف مصروف الصيانة'),
+                content: Text(
+                    'هل تريد حذف "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س؟'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(c2, false),
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(c2, true),
+                    child: const Text('حذف'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true) return;
+            _store.maintenanceExpenses.removeWhere((x) => x.id == e.id);
+            if (editingId == e.id) resetForm();
+            _addLog(
+              category: 'general',
+              monthKey: e.monthKey,
+              title: 'حذف مصروف صيانة (${e.id})',
+              details:
+                  'تم حذف صيانة "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س.',
+              actor: 'المسؤول',
+            );
+            await _saveStore();
+            setLocal(() {});
+          }
+
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.build_circle_outlined, color: Color(0xFF0A2540)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'مصروفات الصيانة',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF2F8),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'إجمالي المصروفات (${filterMonth == 'جميع الشهور' ? 'جميع الشهور' : filterMonth}): ${filteredTotal.toStringAsFixed(2)} ر.س',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFB3261E),
+                            ),
+                          ),
+                          if (filterMonth != 'جميع الشهور')
+                            Text(
+                              'إجمالي مصروفات المشروع بالكامل: ${allTotal.toStringAsFixed(2)} ر.س',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      editingId == null
+                          ? 'إضافة صيانة جديدة:'
+                          : 'تعديل الصيانة:',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText:
+                            'ما الذي تمت صيانته؟ (مثال: مضخة، عداد، خط مياه)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'المبلغ (ر.س)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: formMonth,
+                      decoration: const InputDecoration(
+                        labelText: 'الشهر المحاسبي',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: monthsList
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => formMonth = v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: performerCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم من نفّذ الصيانة (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظات / تفاصيل (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'صور القطع المستبدلة / الصيانة:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final p = await _pickImagePath(fromCamera: false);
+                              if (p != null && p.isNotEmpty) {
+                                setLocal(() => formReplacedPartsImages.add(p));
+                              }
+                            },
+                            icon: const Icon(Icons.hardware_outlined, size: 17),
+                            label: const Text('إضافة صورة قطعة'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final p = await _pickImagePath(fromCamera: true);
+                            if (p != null && p.isNotEmpty) {
+                              setLocal(() => formReplacedPartsImages.add(p));
+                            }
+                          },
+                          icon: const Icon(Icons.photo_camera_outlined, size: 17),
+                          label: const Text('تصوير'),
+                        ),
+                      ],
+                    ),
+                    _buildImageStrip(
+                      label: 'صور القطع المستبدلة',
+                      imagePaths: formReplacedPartsImages,
+                      onRemove: (idx) =>
+                          setLocal(() => formReplacedPartsImages.removeAt(idx)),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'صور فواتير الصيانة:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final p = await _pickImagePath(fromCamera: false);
+                              if (p != null && p.isNotEmpty) {
+                                setLocal(
+                                    () => formMaintenanceInvoiceImages.add(p));
+                              }
+                            },
+                            icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                            label: const Text('إضافة صورة فاتورة'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final p = await _pickImagePath(fromCamera: true);
+                            if (p != null && p.isNotEmpty) {
+                              setLocal(
+                                  () => formMaintenanceInvoiceImages.add(p));
+                            }
+                          },
+                          icon: const Icon(Icons.photo_camera_outlined, size: 17),
+                          label: const Text('تصوير'),
+                        ),
+                      ],
+                    ),
+                    _buildImageStrip(
+                      label: 'صور فواتير الصيانة',
+                      imagePaths: formMaintenanceInvoiceImages,
+                      onRemove: (idx) => setLocal(
+                          () => formMaintenanceInvoiceImages.removeAt(idx)),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: saveExpense,
+                            icon: Icon(
+                                editingId == null ? Icons.add : Icons.save),
+                            label: Text(editingId == null
+                                ? 'إضافة المصروف'
+                                : 'حفظ التعديل'),
+                          ),
+                        ),
+                        if (editingId != null) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () => setLocal(resetForm),
+                            child: const Text('إلغاء'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: filterMonth,
+                      decoration: const InputDecoration(
+                        labelText: 'عرض مصروفات شهر',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: ['جميع الشهور', ...monthsList]
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => filterMonth = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    if (filtered.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('لا توجد مصروفات صيانة مسجلة.'),
+                      )
+                    else
+                      ...filtered.map(
+                        (e) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        e.itemName,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${e.amount.toStringAsFixed(2)} ر.س',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFFB3261E),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text('الشهر: ${e.monthKey}',
+                                    style: const TextStyle(fontSize: 12.5)),
+                                if (e.performedBy.isNotEmpty)
+                                  Text('المنفّذ: ${e.performedBy}',
+                                      style: const TextStyle(fontSize: 12.5)),
+                                if (e.notes.isNotEmpty)
+                                  Text(e.notes,
+                                      style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: Colors.black87)),
+                                if (e.replacedPartsImages.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'صور القطع المستبدلة:',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: List.generate(
+                                        e.replacedPartsImages.length, (pIdx) {
+                                      final pPath = e.replacedPartsImages[pIdx];
+                                      return ActionChip(
+                                        avatar: const Icon(Icons.image, size: 15),
+                                        label: Text('قطعة ${pIdx + 1}',
+                                            style: const TextStyle(fontSize: 11.5)),
+                                        onPressed: () => _openFullImagePreview(
+                                            'صورة قطعة مستبدلة (${pIdx + 1}) — ${e.itemName}',
+                                            pPath),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                                if (e.maintenanceInvoiceImages.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'صور فواتير الصيانة:',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: List.generate(
+                                        e.maintenanceInvoiceImages.length,
+                                        (iIdx) {
+                                      final iPath =
+                                          e.maintenanceInvoiceImages[iIdx];
+                                      return ActionChip(
+                                        avatar: const Icon(Icons.receipt_long,
+                                            size: 15),
+                                        label: Text('فاتورة ${iIdx + 1}',
+                                            style: const TextStyle(fontSize: 11.5)),
+                                        onPressed: () => _openFullImagePreview(
+                                            'صورة فاتورة صيانة (${iIdx + 1}) — ${e.itemName}',
+                                            iPath),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                                const SizedBox(height: 4),
+                                Text(e.createdAt,
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Colors.black54)),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'تعديل',
+                                      icon: const Icon(Icons.edit, size: 20),
+                                      onPressed: () {
+                                        setLocal(() {
+                                          editingId = e.id;
+                                          titleCtrl.text = e.itemName;
+                                          amountCtrl.text = e.amount.toString();
+                                          notesCtrl.text = e.notes;
+                                          performerCtrl.text = e.performedBy;
+                                          formReplacedPartsImages =
+                                              List<String>.from(
+                                                  e.replacedPartsImages);
+                                          formMaintenanceInvoiceImages =
+                                              List<String>.from(
+                                                  e.maintenanceInvoiceImages);
+                                          formMonth =
+                                              monthsList.contains(e.monthKey)
+                                                  ? e.monthKey
+                                                  : formMonth;
+                                        });
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: 'حذف',
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 20,
+                                        color: Color(0xFFB3261E),
+                                      ),
+                                      onPressed: () => deleteExpense(e),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openAdminControlCenterDialog() async {
+    if (_session?.role != UserRoleType.admin) return;
+    final verified = await _verifyAdminIdentityDialog(
+      reason: 'الدخول إلى مركز تحكم المسؤول والأمان',
+    );
+    if (!verified || !mounted) return;
+
+    String activeSection = _adminActiveModule;
+    final dispNameCtrl = TextEditingController(text: _store.adminDisplayName);
+    final adminUserCtrl = TextEditingController(text: _store.adminUsername);
+    final adminEmailCtrl = TextEditingController(text: _store.adminEmail);
+    final adminPassCtrl = TextEditingController();
+    final pinCtrl = TextEditingController(text: _store.adminTwoFactorPin);
+    bool twoFaEnabled = _store.adminTwoFactorEnabled;
+
+    final staffNameCtrl = TextEditingController();
+    final staffEmpNoCtrl = TextEditingController();
+    final staffUserCtrl = TextEditingController();
+    final staffPassCtrl = TextEditingController();
+    bool canManageMeters = false;
+    bool canRecordPayments = true;
+    bool canViewArchive = true;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.shield, color: Color(0xFF0A2540)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'مركز تحكم المسؤول (الأمان، الموظفون، النسخ الاحتياطي)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 780,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('حساب المسؤول'),
+                        selected: activeSection == 'profile',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'profile';
+                          _adminActiveModule = 'profile';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('الأمان والجلسات (2FA)'),
+                        selected: activeSection == 'security',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'security';
+                          _adminActiveModule = 'security';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('الموظفون والصلاحيات'),
+                        selected: activeSection == 'staff',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'staff';
+                          _adminActiveModule = 'staff';
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('النسخ الاحتياطي'),
+                        selected: activeSection == 'backup',
+                        onSelected: (_) => setLocal(() {
+                          activeSection = 'backup';
+                          _adminActiveModule = 'backup';
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (activeSection == 'profile' ||
+                      activeSection == 'dashboard') ...[
+                    TextField(
+                      controller: dispNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'الاسم الظاهر للمسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminUserCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم مستخدم المسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminEmailCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'البريد الإلكتروني للمسؤول',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: adminPassCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'كلمة مرور جديدة للمسؤول (اختياري)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final u = adminUserCtrl.text.trim();
+                        if (!isValidAdminUsername(u)) {
+                          _showSnack('اسم مستخدم المسؤول غير صالح.',
+                              isError: true);
+                          return;
+                        }
+                        _store.adminDisplayName =
+                            dispNameCtrl.text.trim().isEmpty
+                                ? 'المسؤول العام'
+                                : dispNameCtrl.text.trim();
+                        _store.adminUsername = u;
+                        _store.adminEmail = adminEmailCtrl.text.trim();
+                        final np = adminPassCtrl.text.trim();
+                        if (np.isNotEmpty) {
+                          if (!isStrongPassword(np)) {
+                            _showSnack(
+                              'كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على حرف ورقم.',
+                              isError: true,
+                            );
+                            return;
+                          }
+                          _store.adminPassword =
+                              PasswordSecurityUtil.hashPassword(np);
+                          adminPassCtrl.clear();
+                        }
+                        _addSecurityEvent(
+                          eventType: 'تحديث بيانات المسؤول',
+                          description:
+                              'تم تحديث بيانات حساب المسؤول وحفظها.',
+                        );
+                        await _saveStore();
+                        setLocal(() {});
+                        _showSnack('تم حفظ بيانات حساب المسؤول بنجاح.');
+                      },
+                      icon: const Icon(Icons.save),
+                      label: const Text('حفظ بيانات المسؤول'),
+                    ),
+                  ] else if (activeSection == 'security') ...[
+                    SwitchListTile(
+                      value: twoFaEnabled,
+                      onChanged: (v) => setLocal(() => twoFaEnabled = v),
+                      title: const Text(
+                          'تفعيل التحقق بخطوتين (2FA) لحساب المسؤول'),
+                    ),
+                    TextField(
+                      controller: pinCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'رمز التحقق بخطوتين (PIN)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () async {
+                              _store.adminTwoFactorEnabled = twoFaEnabled;
+                              if (pinCtrl.text.trim().isNotEmpty) {
+                                _store.adminTwoFactorPin = pinCtrl.text.trim();
+                              }
+                              _addSecurityEvent(
+                                eventType: 'إعدادات التحقق بخطوتين',
+                                description:
+                                    'تم تحديث حالة 2FA إلى: ${twoFaEnabled ? 'مفعّل' : 'معطّل'}.',
+                              );
+                              await _saveStore();
+                              _showSnack('تم حفظ إعدادات الأمان (2FA).');
+                            },
+                            child: const Text('حفظ إعدادات 2FA'),
+                          ),
+                        ),
+                        if (_store.securityLock.isLocked) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () async {
+                              _store.securityLock.failedAttempts = 0;
+                              _store.securityLock.lockedUntil = null;
+                              _addSecurityEvent(
+                                eventType: 'فك الحظر المؤقت',
+                                description:
+                                    'قام المسؤول بفك الحظر المؤقت عن تسجيل الدخول.',
+                              );
+                              await _saveStore();
+                              setLocal(() {});
+                              _showSnack('تم فك الحظر المؤقت بنجاح.');
+                            },
+                            child: const Text('فك الحظر الآن'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const Divider(height: 18),
+                    const Text('الجلسات المسجلة:',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    ..._store.adminSessions.take(8).map(
+                          (s) => ListTile(
+                            dense: true,
+                            title: Text(
+                                '${s.deviceLabel} (${s.isActive ? 'نشطة' : 'منتهية'})'),
+                            subtitle: Text(
+                                'دخول: ${s.loginTime} • آخر نشاط: ${s.lastActivity}'),
+                            trailing: s.isActive
+                                ? TextButton(
+                                    onPressed: () async {
+                                      s.isActive = false;
+                                      await _saveStore();
+                                      setLocal(() {});
+                                    },
+                                    child: const Text('إنهاء'),
+                                  )
+                                : null,
+                          ),
+                        ),
+                    const Divider(height: 14),
+                    const Text('سجل الأحداث الأمنية:',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    ..._store.securityEvents.take(10).map(
+                          (ev) => Text(
+                            '• [${ev.eventType}] ${ev.description} (${ev.timestamp})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                  ] else if (activeSection == 'staff') ...[
+                    TextField(
+                      controller: staffNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم الموظف',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: staffEmpNoCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الموظف',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: staffUserCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المستخدم',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: staffPassCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'كلمة المرور',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    CheckboxListTile(
+                      value: canRecordPayments,
+                      onChanged: (v) =>
+                          setLocal(() => canRecordPayments = v ?? true),
+                      title: const Text('صلاحية تسجيل القراءات والسداد'),
+                    ),
+                    CheckboxListTile(
+                      value: canManageMeters,
+                      onChanged: (v) =>
+                          setLocal(() => canManageMeters = v ?? false),
+                      title: const Text('صلاحية إدارة العدادات'),
+                    ),
+                    CheckboxListTile(
+                      value: canViewArchive,
+                      onChanged: (v) =>
+                          setLocal(() => canViewArchive = v ?? true),
+                      title: const Text('صلاحية عرض الأرشيف'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final name = staffNameCtrl.text.trim();
+                        final empNo = staffEmpNoCtrl.text.trim();
+                        final u = staffUserCtrl.text.trim();
+                        final p = staffPassCtrl.text.trim();
+                        if (name.isEmpty ||
+                            empNo.isEmpty ||
+                            !isValidMultilingualUsername(u) ||
+                            p.isEmpty) {
+                          _showSnack(
+                            'أدخل اسم الموظف، رقم الموظف، اسم مستخدم صالح، وكلمة المرور.',
+                            isError: true,
+                          );
+                          return;
+                        }
+                        _store.staffAccounts.add(
+                          StaffAccount(
+                            name: name,
+                            employeeNumber: empNo,
+                            username: u,
+                            password: PasswordSecurityUtil.hashPassword(p),
+                            canManageMeters: canManageMeters,
+                            canRecordPayments: canRecordPayments,
+                            canViewArchive: canViewArchive,
+                          ),
+                        );
+                        staffNameCtrl.clear();
+                        staffEmpNoCtrl.clear();
+                        staffUserCtrl.clear();
+                        staffPassCtrl.clear();
+                        _addSecurityEvent(
+                          eventType: 'إضافة موظف',
+                          description:
+                              'تمت إضافة الموظف $name ($u) بواسطة المسؤول.',
+                        );
+                        await _saveStore();
+                        setLocal(() {});
+                        _showSnack('تمت إضافة الموظف وتعيين صلاحياته.');
+                      },
+                      icon: const Icon(Icons.person_add),
+                      label: const Text('إضافة موظف'),
+                    ),
+                    const Divider(height: 16),
+                    ..._store.staffAccounts.map(
+                      (st) => Card(
+                        child: ListTile(
+                          title: Text(
+                              '${st.name} (${st.username}) — ${st.isActive ? 'نشط' : 'موقوف'}'),
+                          subtitle: Text(
+                            'الرقم: ${st.employeeNumber} • قراءات/سداد: ${st.canRecordPayments ? 'نعم' : 'لا'} • عدادات: ${st.canManageMeters ? 'نعم' : 'لا'} • أرشيف: ${st.canViewArchive ? 'نعم' : 'لا'}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Switch(
+                                value: st.isActive,
+                                onChanged: (v) async {
+                                  st.isActive = v;
+                                  await _saveStore();
+                                  setLocal(() {});
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.key),
+                                onPressed: () async {
+                                  final np = await _promptNewPassword(st.name);
+                                  if (np != null && np.isNotEmpty) {
+                                    st.password =
+                                        PasswordSecurityUtil.hashPassword(np);
+                                    await _saveStore();
+                                    _showSnack('تم تحديث كلمة مرور الموظف.');
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else if (activeSection == 'backup') ...[
+                    const Text(
+                      'تصدير نسخة احتياطية مشفرة/منسّقة من بيانات النظام أو استعادتها:',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final jsonStr = const JsonEncoder.withIndent('  ')
+                            .convert(_store.toJson());
+                        final restoreCtrl = TextEditingController(text: jsonStr);
+                        _addSecurityEvent(
+                          eventType: 'تصدير نسخة احتياطية',
+                          description:
+                              'تم إنشاء نسخة احتياطية كاملة لبيانات النظام (${_store.meters.length} عداد).',
+                        );
+                        await _saveStore();
+                        if (!ctx.mounted) return;
+                        await showDialog(
+                          context: ctx,
+                          builder: (bCtx) => AlertDialog(
+                            title: const Text('النسخة الاحتياطية (JSON)'),
+                            content: SizedBox(
+                              width: 650,
+                              child: TextField(
+                                controller: restoreCtrl,
+                                maxLines: 14,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(bCtx),
+                                child: const Text('إغلاق'),
+                              ),
+                              FilledButton(
+                                onPressed: () async {
+                                  try {
+                                    final parsed = jsonDecode(restoreCtrl.text)
+                                        as Map<String, dynamic>;
+                                    _store = DawadiyaStore.fromJson(parsed);
+                                    _addSecurityEvent(
+                                      eventType: 'استعادة نسخة احتياطية',
+                                      description:
+                                          'تمت استعادة نسخة احتياطية لبيانات النظام.',
+                                    );
+                                    await _saveStore();
+                                    if (bCtx.mounted) Navigator.pop(bCtx);
+                                    setLocal(() {});
+                                    _showSnack(
+                                        'تمت استعادة النسخة الاحتياطية بنجاح.');
+                                  } catch (_) {
+                                    _showSnack(
+                                        'صيغة JSON غير صحيحة للاستعادة.',
+                                        isError: true);
+                                  }
+                                },
+                                child: const Text('استعادة من النص'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.backup),
+                      label: const Text('إنشاء / استعادة نسخة احتياطية'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
