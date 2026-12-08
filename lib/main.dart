@@ -531,6 +531,9 @@ class MeterRecord {
   Map<String, double> monthPreviousReadings;
   Map<String, double> monthCurrentReadings;
   Map<String, List<Map<String, dynamic>>> monthPayments;
+  Map<String, double> meterResetStartReadings;
+  String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
+  List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
   String zoneName;
   String squareName;
@@ -571,6 +574,9 @@ class MeterRecord {
     Map<String, double>? monthPreviousReadings,
     Map<String, double>? monthCurrentReadings,
     Map<String, List<Map<String, dynamic>>>? monthPayments,
+    Map<String, double>? meterResetStartReadings,
+    String? physicalDeviceSerial,
+    List<Map<String, dynamic>>? meterNumberHistory,
     this.accountNumber = '',
     this.zoneName = '',
     this.squareName = '',
@@ -595,7 +601,11 @@ class MeterRecord {
         monthPreviousReadings = monthPreviousReadings ?? <String, double>{},
         monthCurrentReadings = monthCurrentReadings ?? <String, double>{},
         monthPayments =
-            monthPayments ?? <String, List<Map<String, dynamic>>>{};
+            monthPayments ?? <String, List<Map<String, dynamic>>>{},
+        meterResetStartReadings =
+            meterResetStartReadings ?? <String, double>{},
+        physicalDeviceSerial = physicalDeviceSerial ?? '',
+        meterNumberHistory = meterNumberHistory ?? <Map<String, dynamic>>[];
 
   static List<String> _sortMonthsChronologically(List<String> rawMonths) {
     final unique = rawMonths.toSet().toList();
@@ -622,6 +632,11 @@ class MeterRecord {
 
   double get baseAmount => consumption * tariffPerUnit;
 
+  /// الرقم التسلسلي للجهاز الفيزيائي الحالي. إن لم يُستبدل الجهاز من قبل
+  /// فهو نفس رقم العداد (حساب العميل)، وهذا هو الوضع الطبيعي لمعظم العملاء.
+  String get currentDeviceSerial =>
+      physicalDeviceSerial.isEmpty ? meterNumber : physicalDeviceSerial;
+
   bool hasRecordedReadingForMonth(String month) {
     return monthCurrentReadings.containsKey(month) ||
         customMonthAmounts.containsKey(month);
@@ -630,6 +645,11 @@ class MeterRecord {
   double previousReadingForMonth(String month) {
     if (monthPreviousReadings.containsKey(month)) {
       return monthPreviousReadings[month]!;
+    }
+    // تم استبدال العداد الفيزيائي قبل هذا الشهر: القراءة السابقة هي قراءة
+    // بداية تشغيل الجهاز الجديد، وليست استمراراً لتاريخ العداد القديم.
+    if (meterResetStartReadings.containsKey(month)) {
+      return meterResetStartReadings[month]!;
     }
     final targetRank = _monthSortRank(month);
     if (targetRank != null) {
@@ -650,6 +670,29 @@ class MeterRecord {
       }
     }
     return currentReading;
+  }
+
+  /// استبدال العداد الفيزيائي (تلف/تغيير) دون المساس بتاريخ الفواتير
+  /// والدفعات السابقة. يُسجَّل الرقم القديم في سجل مستقل، وتبدأ القراءات
+  /// التالية من قراءة بداية تشغيل الجهاز الجديد.
+  void replaceMeterDevice({
+    required String newDeviceSerial,
+    required double startReading,
+    required String fromMonth,
+    required String by,
+  }) {
+    // رقم العداد (حساب/هوية العميل) لا يتغيّر أبداً. يتغيّر فقط الرقم
+    // التسلسلي للجهاز الفيزيائي المركَّب فعلياً.
+    meterNumberHistory.add({
+      'oldDeviceSerial': currentDeviceSerial,
+      'newDeviceSerial': newDeviceSerial,
+      'fromMonth': fromMonth,
+      'startReading': startReading,
+      'by': by,
+      'date': formatFullTimestamp(DateTime.now()),
+    });
+    meterResetStartReadings[fromMonth] = startReading;
+    physicalDeviceSerial = newDeviceSerial;
   }
 
   double standardAmountForMonth(String month) {
@@ -781,6 +824,9 @@ class MeterRecord {
         'monthPreviousReadings': monthPreviousReadings,
         'monthCurrentReadings': monthCurrentReadings,
         'monthPayments': monthPayments,
+        'meterResetStartReadings': meterResetStartReadings,
+        'physicalDeviceSerial': physicalDeviceSerial,
+        'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
         'zoneName': zoneName,
         'squareName': squareName,
@@ -836,6 +882,19 @@ class MeterRecord {
         }
       });
     }
+    final resetReadingsMap = <String, double>{};
+    if (json['meterResetStartReadings'] is Map) {
+      (json['meterResetStartReadings'] as Map).forEach((k, v) {
+        resetReadingsMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
+    final numberHistoryList = (json['meterNumberHistory'] is List)
+        ? (json['meterNumberHistory'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : <Map<String, dynamic>>[];
     return MeterRecord(
       id: (json['id'] ?? '').toString(),
       clientName: (json['clientName'] ?? json['meterUsername'] ?? '').toString(),
@@ -869,6 +928,9 @@ class MeterRecord {
       monthPreviousReadings: prevReadingsMap,
       monthCurrentReadings: currReadingsMap,
       monthPayments: paymentsMap,
+      meterResetStartReadings: resetReadingsMap,
+      physicalDeviceSerial: (json['physicalDeviceSerial'] ?? '').toString(),
+      meterNumberHistory: numberHistoryList,
       accountNumber: (json['accountNumber'] ?? '').toString(),
       zoneName: (json['zoneName'] ?? '').toString(),
       squareName: (json['squareName'] ?? '').toString(),
@@ -4304,6 +4366,20 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   if (isAdmin)
                                     OutlinedButton.icon(
                                       style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFF8A5A00),
+                                        side: const BorderSide(
+                                            color: Color(0xFF8A5A00)),
+                                      ),
+                                      onPressed: () =>
+                                          _openMeterReplaceDialog(session, m),
+                                      icon: const Icon(
+                                          Icons.swap_horizontal_circle_outlined,
+                                          size: 18),
+                                      label: const Text('استبدال العداد (تلف/تغيير)'),
+                                    ),
+                                  if (isAdmin)
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
                                         foregroundColor: const Color(0xFFB3261E),
                                         side: const BorderSide(
                                             color: Color(0xFFB3261E)),
@@ -5250,6 +5326,208 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _openMeterReplaceDialog(
+    SessionInfo session,
+    MeterRecord meter,
+  ) async {
+    if (session.role != UserRoleType.admin) {
+      _showSnack('استبدال العداد متاح للمسؤول/المالك فقط.', isError: true);
+      return;
+    }
+
+    meter.normalizeMonthsSequence();
+    final baseMonths = _collectKnownMonths(includeNextYearAfterDecember: true);
+    String defaultNextMonth =
+        baseMonths.contains('ديسمبر 2026') ? 'ديسمبر 2026' : baseMonths.last;
+    final recordedRanks = meter.monthCurrentReadings.keys
+        .map((m) => _monthSortRank(m))
+        .whereType<int>()
+        .toList();
+    final existingRanks = recordedRanks.isNotEmpty
+        ? recordedRanks
+        : meter.billedMonths
+            .map((m) => _monthSortRank(m))
+            .whereType<int>()
+            .toList();
+    if (existingRanks.isNotEmpty) {
+      existingRanks.sort();
+      final nextRank = existingRanks.last + 1;
+      final nextYear = nextRank ~/ 12;
+      final nextMonthIdx = nextRank % 12;
+      defaultNextMonth = '${kArabicMonthNames[nextMonthIdx]} $nextYear';
+    }
+
+    String chosenMonth = defaultNextMonth;
+    final oldDeviceSerial = meter.currentDeviceSerial;
+    final newNumberCtrl = TextEditingController();
+    final startReadingCtrl = TextEditingController(text: '0');
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final selectableMonths = availableMonthsSequence(
+            maxYear: 2026,
+            extraMonths: [...baseMonths, chosenMonth],
+            includeNextYearAfterDecember: true,
+          );
+          if (!selectableMonths.contains(chosenMonth)) {
+            chosenMonth = selectableMonths.first;
+          }
+          return AlertDialog(
+            title: Text(
+              'استبدال العداد (تلف/تغيير) — ${meter.clientName}',
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3E0),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'رقم عداد العميل (${meter.meterNumber}) ثابت ولا يتغيّر أبداً، '
+                      'فهو هوية العميل وموقعه. الجهاز الفيزيائي القديم رقمه '
+                      '$oldDeviceSerial، وكل فواتير وديون هذا العميل السابقة تبقى '
+                      'كما هي دون أي تغيير. هذا الإجراء يُسجَّل في سجل الرقابة ولا '
+                      'يمكن التراجع عنه تلقائياً.',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newNumberCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'الرقم التسلسلي للجهاز الجديد (مكتوب على العداد نفسه)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: startReadingCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText:
+                          'القراءة الظاهرة في العداد الجديد قبل التشغيل',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: chosenMonth,
+                    decoration: const InputDecoration(
+                      labelText: 'أول شهر تُقرأ فيه قراءة حقيقية على العداد الجديد',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: selectableMonths
+                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => chosenMonth = v);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final newSerial = newNumberCtrl.text.trim();
+                  final startReading =
+                      double.tryParse(startReadingCtrl.text.trim());
+                  if (newSerial.isEmpty) {
+                    _showSnack('أدخل الرقم التسلسلي للجهاز الجديد.',
+                        isError: true);
+                    return;
+                  }
+                  if (startReading == null || startReading < 0) {
+                    _showSnack('أدخل قراءة ابتدائية صحيحة.', isError: true);
+                    return;
+                  }
+                  Navigator.pop(ctx);
+                  _confirmMeterReplace(
+                    session,
+                    meter,
+                    newDeviceSerial: newSerial,
+                    startReading: startReading,
+                    fromMonth: chosenMonth,
+                  );
+                },
+                child: const Text('استبدال'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _confirmMeterReplace(
+    SessionInfo session,
+    MeterRecord meter, {
+    required String newDeviceSerial,
+    required double startReading,
+    required String fromMonth,
+  }) async {
+    final oldDeviceSerial = meter.currentDeviceSerial;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأكيد استبدال العداد'),
+        content: Text(
+          'رقم عداد العميل (${meter.meterNumber}) يبقى كما هو. سيتم تسجيل '
+          'الجهاز الفيزيائي القديم (رقمه التسلسلي $oldDeviceSerial) كجهاز سابق '
+          'للعميل ${meter.clientName}، واعتماد الجهاز الجديد (رقمه التسلسلي '
+          '$newDeviceSerial) بقراءة ابتدائية ${startReading.toStringAsFixed(2)}، '
+          'تبدأ منها قراءة شهر $fromMonth. فواتير ودفعات العميل السابقة لا تتأثر. '
+          'هل تؤكد؟',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('رجوع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد الاستبدال'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    meter.replaceMeterDevice(
+      newDeviceSerial: newDeviceSerial,
+      startReading: startReading,
+      fromMonth: fromMonth,
+      by: _actorLabel(session),
+    );
+    _addLog(
+      category: 'meter_replace',
+      monthKey: fromMonth,
+      title: 'استبدال عداد — ${_actorLabel(session)}',
+      details:
+          'للعميل ${meter.clientName} (رقم العداد ${meter.meterNumber}، ثابت): '
+          'تم استبدال الجهاز الفيزيائي رقمه التسلسلي $oldDeviceSerial بجهاز جديد '
+          'رقمه التسلسلي $newDeviceSerial، بقراءة ابتدائية '
+          '${startReading.toStringAsFixed(2)} اعتباراً من شهر $fromMonth.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    _showSnack('تم استبدال العداد بنجاح.');
   }
 
   Future<void> _openAddNewReadingDialog(
