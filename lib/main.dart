@@ -8080,7 +8080,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   onTap: () => _openClientNotifications(s.clientMeter!),
                 )
               else
-                const SettingsTile(
+                SettingsTile(
                   icon: Icons.notifications,
                   title: 'الإشعارات',
                   subtitle: 'تنبيهات التطبيق',
