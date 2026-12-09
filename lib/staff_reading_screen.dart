@@ -21,6 +21,7 @@ class StaffReadingScreen extends StatefulWidget {
   final bool isLocked; // شهر عليه دفعات — لا يمكن تعديل قراءته
   final String unitLabel;
   final bool alertAlreadyOn; // تنبيه السداد مفعّل مسبقاً لهذا الشهر
+  final bool showAlertOption; // إظهار خيار التنبيه (مخفي للموظف)
 
   /// يحفظ القراءة (ومع تنبيه السداد إن اختير) ويرجع رسالة خطأ أو null.
   final Future<String?> Function(double newReading, bool addAlert) onSave;
@@ -40,6 +41,7 @@ class StaffReadingScreen extends StatefulWidget {
     this.isLocked = false,
     this.unitLabel = 'متر مكعب',
     this.alertAlreadyOn = false,
+    this.showAlertOption = true,
   });
 
   @override
@@ -150,6 +152,7 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
                       const SizedBox(height: 14),
                       _consumptionCard(),
                       const SizedBox(height: 10),
+                      if (widget.showAlertOption)
                       Container(
                         decoration: BoxDecoration(
                           color: Colors.white.withOpacity(0.92),

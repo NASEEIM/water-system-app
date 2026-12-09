@@ -926,4 +926,15 @@ void main() {
     final loaded = MeterRecord.fromJson(jsonDecode(jsonEncode(m.toJson())));
     expect(loaded.monthUnitPrices[jan], 150);
   });
+
+  test('إعداد تنبيه المديونية يُحفظ ويُحمّل', () {
+    final st = DawadiyaStore()
+      ..debtAlertEnabled = true
+      ..debtAlertText = 'سدد'
+      ..debtAlertThreshold = 20000;
+    final l = DawadiyaStore.fromJson(jsonDecode(jsonEncode(st.toJson())));
+    expect(l.debtAlertEnabled, isTrue);
+    expect(l.debtAlertText, 'سدد');
+    expect(l.debtAlertThreshold, 20000);
+  });
 }

@@ -1801,6 +1801,11 @@ class DawadiyaStore {
   List<Map<String, dynamic>> invoicePhonesHistory = [];
   // قفل محاولات الدخول لكل حساب على حدة (بدل القفل الشامل)
   Map<String, SecurityLockState> accountLocks = {};
+  // تنبيه المديونية التلقائي في الفاتورة
+  bool debtAlertEnabled = false;
+  String debtAlertText =
+      'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع';
+  double debtAlertThreshold = 10000;
   // آخر نسخة احتياطية (للتذكير الأسبوعي للمالك)
   DateTime? lastBackupAt;
   bool get backupOverdue =>
@@ -1883,6 +1888,9 @@ class DawadiyaStore {
         'adminAccounts': adminAccounts.map((e) => e.toJson()).toList(),
         'accountLocks': accountLocks.map((k, v) => MapEntry(k, v.toJson())),
         'lastBackupAt': lastBackupAt?.toIso8601String(),
+        'debtAlertEnabled': debtAlertEnabled,
+        'debtAlertText': debtAlertText,
+        'debtAlertThreshold': debtAlertThreshold,
         'approvalRequests': approvalRequests,
         'adminTwoFactorEnabled': adminTwoFactorEnabled,
         'adminTwoFactorPin': adminTwoFactorPin,
@@ -1920,6 +1928,12 @@ class DawadiyaStore {
     s.adminPhone = (json['adminPhone'] ?? '').toString();
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
     s.lastBackupAt = DateTime.tryParse((json['lastBackupAt'] ?? '').toString());
+    s.debtAlertEnabled = json['debtAlertEnabled'] == true;
+    if ((json['debtAlertText'] ?? '').toString().trim().isNotEmpty) {
+      s.debtAlertText = json['debtAlertText'].toString();
+    }
+    s.debtAlertThreshold =
+        (json['debtAlertThreshold'] as num?)?.toDouble() ?? 10000;
     if (json['accountLocks'] is Map) {
       s.accountLocks = (json['accountLocks'] as Map).map((k, v) => MapEntry(
           k.toString(),
@@ -2121,7 +2135,12 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     required this.unitPrice,
     this.singlePageCompact = false,
     this.phones = const [],
+    this.debtAlertText = '',
+    this.debtAlertThreshold = 0,
   });
+  // تنبيه المديونية التلقائي: يظهر إذا وصل المستحق للمبلغ المحدد (0 = معطّل)
+  final String debtAlertText;
+  final double debtAlertThreshold;
 
   Widget _cell(
     String text, {
@@ -2624,9 +2643,13 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       color: const Color(0xFF0A2540),
                     ),
                   ),
-                if (meter.hasAlert(monthLabel))
+                if (meter.hasAlert(monthLabel) ||
+                    (debtAlertThreshold > 0 &&
+                        debtAlertText.trim().isNotEmpty &&
+                        balanceDueHalalas > 0 &&
+                        balanceDueHalalas >= riyalsToHalalas(debtAlertThreshold)))
                 Text(
-                  'ملاحظات: ${meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع'}',
+                  'ملاحظات: ${meter.hasAlert(monthLabel) && meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : (debtAlertText.trim().isNotEmpty ? debtAlertText.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع')}',
                   style: TextStyle(
                     fontSize: singlePageCompact ? 7.4 : 8.5,
                     fontWeight: FontWeight.w600,
@@ -6092,6 +6115,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             },
           ),
           SettingsTile(
+            icon: Icons.notification_important_outlined,
+            title: 'تنبيه المديونية بالفاتورة',
+            subtitle: _store.debtAlertEnabled
+                ? 'مفعّل — يظهر عند ${_store.debtAlertThreshold.toStringAsFixed(0)} ر.ي فأكثر'
+                : 'معطّل — اضغط للإعداد',
+            onTap: () async {
+              await _editDebtAlert();
+              setLocal(() {});
+            },
+          ),
+          SettingsTile(
             icon: Icons.upload_file,
             title: 'استيراد العدادات من Excel',
             subtitle: 'تنزيل النموذج، ثم استيراد كل العدادات دفعة واحدة',
@@ -6174,6 +6208,83 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   /// الأرقام الظاهرة بالفاتورة: التغيير يسري من الشهر القادم، والفواتير
   /// السابقة تبقى بأرقامها. أول إضافة تسري على كل الفواتير.
+  /// إعداد تنبيه المديونية: نص + مبلغ. يظهر بالفاتورة تلقائياً متى وصل
+  /// المستحق على العميل للمبلغ، ويختفي تلقائياً إذا سدّد ونزل عنه.
+  Future<void> _editDebtAlert() async {
+    final textCtrl = TextEditingController(text: _store.debtAlertText);
+    final amountCtrl = TextEditingController(
+        text: _store.debtAlertThreshold.toStringAsFixed(0));
+    bool enabled = _store.debtAlertEnabled;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('تنبيه المديونية بالفاتورة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: enabled,
+                  onChanged: (v) => setD(() => enabled = v),
+                  title: const Text('تفعيل التنبيه التلقائي'),
+                ),
+                TextField(
+                  controller: textCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                      labelText: 'نص التنبيه', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'يظهر عندما يصل المستحق إلى (ر.ي)',
+                      border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                    'يظهر في فاتورة العميل تلقائياً إذا وصل ما عليه لهذا المبلغ، ويختفي إذا سدّد ونزل عنه.',
+                    style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('حفظ')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (enabled && (amount <= 0 || textCtrl.text.trim().isEmpty)) {
+      _showSnack('اكتب نص التنبيه ومبلغاً أكبر من صفر.', isError: true);
+      return;
+    }
+    _store.debtAlertEnabled = enabled;
+    _store.debtAlertText = textCtrl.text.trim();
+    if (amount > 0) _store.debtAlertThreshold = amount;
+    _addLog(
+      category: 'general',
+      monthKey: _selectedMonthFilter,
+      title: 'إعداد تنبيه المديونية',
+      details: enabled
+          ? 'مفعّل عند ${_store.debtAlertThreshold.toStringAsFixed(0)} ر.ي: ${_store.debtAlertText}'
+          : 'تم تعطيل تنبيه المديونية التلقائي.',
+      actor: _session != null ? _actorLabel(_session!) : 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم حفظ تنبيه المديونية.');
+  }
+
   Future<void> _editInvoicePhones() async {
     final current = _store.currentInvoicePhones;
     final ctrls = List.generate(
@@ -9891,6 +10002,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         unitPrice: _store.defaultUnitPrice,
                         singlePageCompact: true,
                         phones: _store.invoicePhonesFor(monthLabel),
+                        debtAlertText: _store.debtAlertText,
+                        debtAlertThreshold:
+                            _store.debtAlertEnabled ? _store.debtAlertThreshold : 0,
                       ),
                     ),
                   ),
@@ -10553,6 +10667,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       unitPrice: priceVal,
                       singlePageCompact: true,
                       phones: _store.invoicePhonesFor(chosenMonth),
+                      debtAlertText: _store.debtAlertText,
+                      debtAlertThreshold:
+                          _store.debtAlertEnabled ? _store.debtAlertThreshold : 0,
                     ),
                   ],
                 ),
@@ -12853,6 +12970,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           carriedConsumption: meter.meterCarryOverConsumption[month] ?? 0,
           isLocked: meter.isMonthReadingLocked(month),
           alertAlreadyOn: meter.hasAlert(month),
+          showAlertOption: false, // الموظف للقراءات فقط
           onSave: (v, alert) =>
               _saveStaffReading(session, meter, month, v, addAlert: alert),
         ),
