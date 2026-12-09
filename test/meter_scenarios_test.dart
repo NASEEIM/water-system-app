@@ -590,4 +590,80 @@ void main() {
       expect(reload(m).avatarPreset, 'old_city');
     });
   });
+
+  group('الرصيد السابق وقاعدة السداد (آخر شهر أولاً)', () {
+    late MeterRecord saad;
+    setUp(() {
+      saad = newMeter('S', 'سعد', '5001');
+      saad.currentReading = 0;
+      saad.openingBalance = 1000; // ديون من قبل التطبيق
+    });
+
+    test('مثال سعد: الدفعة تسدد آخر شهر ثم تُنقص الدين السابق', () {
+      recordReading(saad, jan, 40, tariff: 5); // 200
+      expect(saad.totalUnpaidAmount, 1200);
+
+      final parts = saad.applyPayment(700, preferKey: jan, method: 'نقدي', by: 'المسؤول');
+      expect(saad.remainingForMonth(jan), 0);
+      expect(saad.openingRemaining, 500);
+      expect(saad.totalUnpaidAmount, 500);
+      expect(parts.map((p) => p['label']).toList(), [jan, 'رصيد سابق']);
+
+      recordReading(saad, feb, 70, tariff: 5); // 150
+      expect(saad.arrearsBefore(feb), 500, reason: 'متأخرات فاتورة فبراير');
+      expect(saad.totalUnpaidAmount, 650);
+
+      saad.applyPayment(650, preferKey: feb, method: 'نقدي', by: 'المسؤول');
+      expect(saad.totalUnpaidAmount, 0);
+      expect(saad.walletBalance, 0);
+    });
+
+    test('دفعة أقل من الفاتورة: يُسدد جزء والباقي يبقى مديونية', () {
+      recordReading(saad, jan, 40, tariff: 5); // 200
+      saad.applyPayment(120, preferKey: jan, method: 'نقدي', by: 'المسؤول');
+      expect(saad.remainingForMonth(jan), 80);
+      expect(saad.isMonthPartial(jan), isTrue);
+      expect(saad.openingRemaining, 1000);
+      expect(saad.totalUnpaidAmount, 1080);
+    });
+
+    test('ما يزيد بعد سداد كل شيء يذهب للمحفظة — ولا هللة تضيع', () {
+      recordReading(saad, jan, 40, tariff: 5); // 200
+      saad.applyPayment(1500.55, preferKey: jan, method: 'نقدي', by: 'المسؤول');
+      expect(saad.totalUnpaidAmount, 0);
+      expect(saad.walletBalance, 300.55);
+      expect(riyalsToHalalas(saad.totalPaidAmount + saad.openingPaid + saad.walletBalance),
+          riyalsToHalalas(1500.55));
+      final r = reload(saad);
+      expect(r.walletBalance, 300.55);
+      expect(r.openingRemaining, 0);
+    });
+
+    test('التسديد من المحفظة لا يتجاوز رصيدها', () {
+      recordReading(saad, jan, 40, tariff: 5);
+      saad.walletBalance = 50;
+      expect(() => saad.applyPayment(60, preferKey: jan, method: 'المحفظة', by: 'سعد', fromWallet: true),
+          throwsStateError);
+      saad.applyPayment(50, preferKey: jan, method: 'المحفظة', by: 'سعد', fromWallet: true);
+      expect(saad.walletBalance, 0);
+      expect(saad.remainingForMonth(jan), 150);
+    });
+
+    test('العميل يختار تسديد الرصيد السابق أولاً', () {
+      recordReading(saad, jan, 40, tariff: 5);
+      saad.walletBalance = 300;
+      saad.applyPayment(300, preferKey: MeterRecord.kOpeningKey, method: 'المحفظة', by: 'سعد', fromWallet: true);
+      expect(saad.openingRemaining, 700);
+      expect(saad.remainingForMonth(jan), 200);
+    });
+
+    test('بيانات قديمة: المتأخرات اليدوية تصبح رصيداً سابقاً', () {
+      final old = newMeter('O', 'قديم', '6001').toJson()
+        ..remove('openingBalance')
+        ..['previousArrears'] = 1700;
+      final m = MeterRecord.fromJson(old);
+      expect(m.openingBalance, 1700);
+      expect(m.totalUnpaidAmount, 1700);
+    });
+  });
 }
