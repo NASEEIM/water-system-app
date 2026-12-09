@@ -6150,10 +6150,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       _showSnack('أدخل سعراً صحيحاً أكبر من صفر.', isError: true);
       return;
     }
-    if (!await _ownerGate('unit_price',
-        'تعديل سعر الوحدة إلى ${parsed.toStringAsFixed(2)} ر.ي', {'price': parsed})) {
-      return;
-    }
+    // المسؤول يغيّر السعر مباشرة ويُسجَّل في الرقابة ليراه المالك
     await _applyUnitPrice(parsed);
   }
 
@@ -6166,13 +6163,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _addLog(
       category: 'general',
       monthKey: _selectedMonthFilter,
-      title: 'تعديل سعر الوحدة — المسؤول',
-      details: 'سعر الوحدة: ${old.toStringAsFixed(2)} ← ${parsed.toStringAsFixed(2)} ر.ي.',
-      actor: 'المسؤول',
+      title: 'تعديل سعر الوحدة',
+      details: 'سعر الوحدة: ${old.toStringAsFixed(2)} ← ${parsed.toStringAsFixed(2)} ر.ي (يُطبق تلقائياً على القراءات الجديدة وإضافة العدادات).',
+      actor: _session != null ? _actorLabel(_session!) : 'المسؤول',
     );
     await _saveStore();
     if (mounted) setState(() {});
-    _showSnack('تم حفظ سعر الوحدة.');
+    _showSnack('تم حفظ سعر الوحدة: ${parsed.toStringAsFixed(2)} ر.ي — يُطبق تلقائياً على القراءات الجديدة.');
   }
 
   /// الأرقام الظاهرة بالفاتورة: التغيير يسري من الشهر القادم، والفواتير
@@ -10400,11 +10397,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           child: TextField(
                             controller: unitPriceCtrl,
                             style: fieldTextStyle,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            onChanged: (_) => refreshDraft(),
+                            // السعر يأتي تلقائياً من إعدادات المشروع (يغيّره المسؤول من هناك)
+                            readOnly: true,
+                            enabled: false,
                             decoration: const InputDecoration(
-                              labelText: 'سعر الوحدة',
+                              labelText: 'سعر الوحدة (من إعدادات المشروع)',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
                               border: OutlineInputBorder(),
