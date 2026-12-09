@@ -1,0 +1,10 @@
+name: dawadiya_core
+description: Shared models and billing logic for the Dawadiya water app and server.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  crypto: ^3.0.3

@@ -17,6 +17,8 @@ dependencies:
   excel: ^4.0.6
   file_picker: ^8.1.2
   crypto: ^3.0.3
+  dawadiya_core:
+    path: packages/dawadiya_core
   flutter_secure_storage: ^9.2.2
 
 dev_dependencies:
