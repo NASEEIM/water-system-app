@@ -31,6 +31,12 @@ jobs:
             flutter create --project-name water_system_app --platforms=android .
           fi
 
+      - name: Apply app name, icon and splash (مياه الداودية)
+        run: |
+          cp -r branding/android/res/* android/app/src/main/res/
+          sed -i 's/android:label="[^"]*"/android:label="مياه الداودية"/' android/app/src/main/AndroidManifest.xml
+          grep -n 'android:label' android/app/src/main/AndroidManifest.xml
+
       - name: Configure Gradle memory and settings
         run: |
           mkdir -p android

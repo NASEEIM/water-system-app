@@ -733,4 +733,22 @@ void main() {
       expect(m.collectorNameFor(jan), 'محصل قديم');
     });
   });
+
+  group('أرقام الفاتورة', () {
+    test('التغيير يسري من الشهر المحدد والأشهر السابقة تبقى بأرقامها', () {
+      final store = DawadiyaStore();
+      expect(store.invoicePhonesFor(jan), isEmpty);
+      store.invoicePhonesHistory.add({'phones': ['733448205'], 'fromRank': 0});
+      expect(store.invoicePhonesFor(jan), ['733448205']);
+      // تغيير يسري من مارس 2026
+      store.invoicePhonesHistory.add({'phones': ['777000111', '711222333'], 'fromRank': 2026 * 12 + 2});
+      expect(store.invoicePhonesFor(feb), ['733448205']);
+      expect(store.invoicePhonesFor(mar), ['777000111', '711222333']);
+      expect(store.invoicePhonesFor(may), ['777000111', '711222333']);
+      expect(store.currentInvoicePhones, ['777000111', '711222333']);
+      final reloaded = DawadiyaStore.fromJson(
+          jsonDecode(jsonEncode(store.toJson())) as Map<String, dynamic>);
+      expect(reloaded.invoicePhonesFor(feb), ['733448205']);
+    });
+  });
 }
