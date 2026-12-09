@@ -2503,6 +2503,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   bool _staffOnlyUnread = false;
   String _staffSearch = '';
   bool _staffFiltersLoaded = false;
+  // فلاتر قائمة العدادات عند المسؤول
+  String? _adminZone;
+  String? _adminSquare;
   String _auditMonthFilter = 'الكل';
   String _auditSectionFilter = 'الكل';
 
@@ -6604,8 +6607,38 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           m.clientName.toLowerCase().contains(q) ||
           m.meterNumber.toLowerCase().contains(q) ||
           m.meterUsername.toLowerCase().contains(q);
+      if (_adminZone != null && m.zoneName.trim() != _adminZone) return false;
+      if (_adminSquare != null && m.squareName.trim() != _adminSquare) {
+        return false;
+      }
       return matchesMonth && matchesQuery;
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        final na = int.tryParse(a.meterNumber);
+        final nb = int.tryParse(b.meterNumber);
+        if (na != null && nb != null) return na.compareTo(nb);
+        return a.meterNumber.compareTo(b.meterNumber);
+      });
+
+    // قوائم المناطق والمربعات تُبنى تلقائياً من العدادات الموجودة
+    final activeForFilters = _store.meters.where((m) => !m.isArchived);
+    final adminZones = activeForFilters
+        .map((m) => m.zoneName.trim())
+        .where((z) => z.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_adminZone != null && !adminZones.contains(_adminZone)) _adminZone = null;
+    final adminSquares = activeForFilters
+        .where((m) => _adminZone == null || m.zoneName.trim() == _adminZone)
+        .map((m) => m.squareName.trim())
+        .where((q) => q.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_adminSquare != null && !adminSquares.contains(_adminSquare)) {
+      _adminSquare = null;
+    }
 
     return Column(
       children: [
@@ -6681,6 +6714,53 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ],
                     ],
                   ),
+                  if (isAdmin) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String?>(
+                            value: _adminZone,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'المنطقة',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                  value: null, child: Text('كل المناطق')),
+                              ...adminZones.map((z) => DropdownMenuItem<String?>(
+                                  value: z, child: Text(z))),
+                            ],
+                            onChanged: (v) => setState(() {
+                              _adminZone = v;
+                              _adminSquare = null;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<String?>(
+                            value: _adminSquare,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'المربع',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                  value: null, child: Text('كل المربعات')),
+                              ...adminSquares.map((q) => DropdownMenuItem<String?>(
+                                  value: q, child: Text(q))),
+                            ],
+                            onChanged: (v) => setState(() => _adminSquare = v),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                     decoration: const InputDecoration(
@@ -6718,183 +6798,172 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             ? sortedMonths.last
                             : 'ديسمبر 2026')
                         : _selectedMonthFilter;
-                    final monthPaid = m.isMonthPaid(activeMonth);
-                    final monthAmt = m.amountForMonth(activeMonth);
-
-                    final bool hasActiveReading =
-                        m.monthCurrentReadings.containsKey(activeMonth);
-                    final double dispPrev =
-                        m.previousReadingForMonth(activeMonth);
-                    final double dispCurr = hasActiveReading
-                        ? m.monthCurrentReadings[activeMonth]!
-                        : dispPrev;
-                    final double dispCons = (!hasActiveReading || dispCurr == 0)
-                        ? 0.0
-                        : ((dispCurr - dispPrev) > 0
-                            ? (dispCurr - dispPrev)
-                            : 0.0);
-
+                    // شكل مختصر: اسم العميل ورقم العداد فقط، والتفاصيل في الفاتورة
                     return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
+                      margin: const EdgeInsets.only(bottom: 6),
+                      elevation: 0.6,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: isStaff
-                            ? () => setState(() => _focusedMeter = m)
-                            : null,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'العميل: ${m.clientName} — رقم العداد: ${m.meterNumber}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15,
-                                      ),
-                                    ),
-                                  ),
-                                  Chip(
-                                    label: Text(monthPaid
-                                        ? 'مسدد'
-                                        : (m.isMonthPartial(activeMonth)
-                                            ? 'مسدد جزئياً'
-                                            : 'غير مسدد')),
-                                    backgroundColor: monthPaid
-                                        ? Colors.green.withOpacity(0.15)
-                                        : Colors.red.withOpacity(0.14),
-                                  ),
-                                ],
-                              ),
-                              Text('العداد (اسم المستخدم): ${m.meterUsername}'),
-                              Text(
-                                'القراءة القديمة (التلقائية): $dispPrev | القراءة الحالية: $dispCurr | الاستهلاك: $dispCons م³',
-                              ),
-                              Text(
-                                'الأشهر المنسّقة: ${sortedMonths.join(' ← ')}',
-                                style: const TextStyle(
-                                    fontSize: 12, color: Colors.black54),
-                              ),
-                              Text(
-                                'الشهر المحدد ($activeMonth): ${monthAmt.toStringAsFixed(2)} ر.ي | المتبقي الكلي: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
-                              ),
-                              Text(
-                                'رصيد المحفظة: ${m.walletBalance.toStringAsFixed(2)} ر.ي',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1B5E20),
-                                ),
-                              ),
-                              if ((m.monthNotes[activeMonth] ?? '').isNotEmpty)
-                                Text(
-                                  'ملاحظة ($activeMonth): ${m.monthNotes[activeMonth]}',
-                                  style: const TextStyle(
-                                      fontSize: 12.5, color: Colors.black87),
-                                ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed: () {
-                                      if (isStaff) {
-                                        setState(() => _focusedMeter = m);
-                                      }
-                                      _openAddNewReadingDialog(session, m);
-                                    },
-                                    icon:
-                                        const Icon(Icons.add_chart, size: 18),
-                                    label: Text(
-                                      isStaff
-                                          ? 'إضافة قراءة جديدة'
-                                          : 'إضافة قراءة / فاتورة جديدة',
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () =>
-                                        _openMeterMonthsHistoryDialog(m),
-                                    icon: const Icon(Icons.calendar_month,
-                                        size: 18),
-                                    label: Text(
-                                      'مراجعة الشهور (${sortedMonths.length})',
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => _openOfficialInvoiceDialog(
-                                      m,
-                                      activeMonth,
-                                      canEdit: isAdmin,
-                                    ),
-                                    icon: const Icon(Icons.receipt_long,
-                                        size: 18),
-                                    label: const Text('الفاتورة الرسمية'),
-                                  ),
-                                  if (!monthPaid || isAdmin)
-                                    FilledButton.icon(
-                                      onPressed: () => _handlePaymentAction(
-                                        session,
-                                        m,
-                                        activeMonth,
-                                      ),
-                                      icon: Icon(
-                                        monthPaid
-                                            ? Icons.undo
-                                            : Icons.payments_outlined,
-                                        size: 18,
-                                      ),
-                                      label: Text(
-                                        monthPaid
-                                            ? 'إلغاء سداد ($activeMonth)'
-                                            : 'تسديد ($activeMonth)',
-                                      ),
-                                    ),
-                                  if (isAdmin)
-                                    OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFF8A5A00),
-                                        side: const BorderSide(
-                                            color: Color(0xFF8A5A00)),
-                                      ),
-                                      onPressed: () =>
-                                          _openMeterReplaceDialog(session, m),
-                                      icon: const Icon(
-                                          Icons.swap_horizontal_circle_outlined,
-                                          size: 18),
-                                      label: const Text('استبدال العداد (تلف/تغيير)'),
-                                    ),
-                                  if (isAdmin)
-                                    OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFFB3261E),
-                                        side: const BorderSide(
-                                            color: Color(0xFFB3261E)),
-                                      ),
-                                      onPressed: () => _archiveMeter(
-                                          session, m, activeMonth),
-                                      icon: const Icon(Icons.archive_outlined,
-                                          size: 18),
-                                      label: const Text('أرشفة العداد'),
-                                    ),
-                                ],
-                              ),
-                            ],
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 2),
+                        title: Text(
+                          m.clientName,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                            color: DawadiyaColors.text,
                           ),
                         ),
+                        subtitle: Text(
+                          m.meterNumber,
+                          style: const TextStyle(
+                              fontSize: 14, color: Colors.black54),
+                        ),
+                        trailing: const Icon(Icons.chevron_left,
+                            color: DawadiyaColors.blue),
+                        onTap: isStaff
+                            ? () => setState(() => _focusedMeter = m)
+                            : () => _openAdminMeterActions(session, m, activeMonth),
                       ),
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+
+  List<String> _knownZones() => _store.meters
+      .map((m) => m.zoneName.trim())
+      .where((z) => z.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+
+  List<String> _knownSquares(String zone) => _store.meters
+      .where((m) => zone.trim().isEmpty || m.zoneName.trim() == zone.trim())
+      .map((m) => m.squareName.trim())
+      .where((q) => q.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+
+  /// زر يعرض القيم الموجودة لاختيارها (يمنع كتابة نفس المربع بطريقتين)
+  Widget? _suggestionsButton(
+      TextEditingController ctrl, List<String> values, VoidCallback onPicked) {
+    if (values.isEmpty) return null;
+    return PopupMenuButton<String>(
+      tooltip: 'اختر من الموجود',
+      icon: const Icon(Icons.arrow_drop_down_circle_outlined),
+      onSelected: (v) {
+        ctrl.text = v;
+        onPicked();
+      },
+      itemBuilder: (_) => [
+        for (final v in values) PopupMenuItem(value: v, child: Text(v)),
+      ],
+    );
+  }
+
+  /// صفحة العداد عند المسؤول: الاسم والرقم والمستحق + أزرار مربعة للإجراءات
+  Future<void> _openAdminMeterActions(
+      SessionInfo session, MeterRecord m, String activeMonth) async {
+    final monthPaid = m.isMonthPaid(activeMonth);
+    Widget tile(IconData icon, String label, Color color, VoidCallback onTap) {
+      return Material(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: color, size: 28),
+                const SizedBox(height: 6),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: color)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFFF4F9FF),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        void go(VoidCallback action) {
+          Navigator.pop(ctx);
+          action();
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(m.clientName,
+                    style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        color: DawadiyaColors.text)),
+                Text('رقم العداد: ${m.meterNumber}',
+                    style: const TextStyle(fontSize: 14, color: Colors.black54)),
+                const SizedBox(height: 6),
+                Text(
+                  'المستحق: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي • الشهر: $activeMonth',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: m.totalUnpaidAmount > 0
+                        ? DawadiyaColors.danger
+                        : DawadiyaColors.success,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.15,
+                  children: [
+                    tile(Icons.add_chart, 'إضافة قراءة', DawadiyaColors.blue,
+                        () => go(() => _openAddNewReadingDialog(session, m))),
+                    tile(Icons.receipt_long, 'الفاتورة', DawadiyaColors.deep,
+                        () => go(() => _openOfficialInvoiceDialog(m, activeMonth,
+                            canEdit: true))),
+                    tile(monthPaid ? Icons.undo : Icons.payments,
+                        monthPaid ? 'إلغاء السداد' : 'تسديد',
+                        DawadiyaColors.success,
+                        () => go(() => _handlePaymentAction(session, m, activeMonth))),
+                    tile(Icons.calendar_month, 'مراجعة الشهور', DawadiyaColors.blue,
+                        () => go(() => _openMeterMonthsHistoryDialog(m))),
+                    tile(Icons.swap_horizontal_circle_outlined, 'استبدال العداد',
+                        const Color(0xFF8A5A00),
+                        () => go(() => _openMeterReplaceDialog(session, m))),
+                    tile(Icons.archive_outlined, 'أرشفة', DawadiyaColors.danger,
+                        () => go(() => _archiveMeter(session, m, activeMonth))),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -6992,9 +7061,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: zoneCtrl,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'المنطقة',
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: _suggestionsButton(
+                                  zoneCtrl, _knownZones(), () => setLocal(() {})),
                             ),
                           ),
                         ),
@@ -7002,9 +7073,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: squareCtrl,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'المربع',
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: _suggestionsButton(squareCtrl,
+                                  _knownSquares(zoneCtrl.text), () => setLocal(() {})),
                             ),
                           ),
                         ),
@@ -7567,11 +7640,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             controller: zoneCtrl,
                             style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'المنطقة',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: _suggestionsButton(
+                                  zoneCtrl, _knownZones(), refreshDraft),
                             ),
                           ),
                         ),
@@ -7585,11 +7660,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             controller: squareCtrl,
                             style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'المربع',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: _suggestionsButton(squareCtrl,
+                                  _knownSquares(zoneCtrl.text), refreshDraft),
                             ),
                           ),
                         ),
