@@ -4186,7 +4186,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         bottom: false,
         child: Column(
           children: [
-            const QuranMarqueeBanner(
+            // الآية تظهر في صفحة تسجيل الدخول فقط
+            if (_session == null)
+              const QuranMarqueeBanner(
               text:
                   'تعالى: ﴿وَجَعَلْنَا مِنَ الْمَاءِ كُلَّ شَيْءٍ حَيٍّ أَفَلَا يُؤْمِنُونَ﴾',
             ),
