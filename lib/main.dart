@@ -261,7 +261,15 @@ class PasswordSecurityUtil {
   static const String _hashPrefix = 'DAWADIYA_PBKDF2_V1\$';
   // V2: PBKDF2-HMAC-SHA256 حقيقي بملح عشوائي وعدد تكرارات كبير (بطيء عمداً ضد التخمين)
   static const String _v2Prefix = 'DAWADIYA_PBKDF2_V2\$';
-  static const int _v2Iterations = 60000;
+  // 10000 تكرار: حماية جيدة وسريعة على الجوال (60000 كانت تجمّد الواجهة)
+  static const int _v2Iterations = 10000;
+  // تشفيرات جاهزة لكلمات المرور الافتراضية (لا نحسبها عند كل تشغيل)
+  static const String default1234 =
+      r'DAWADIYA_PBKDF2_V2$10000$3Gr/8S5yw0qKA0eT6zy7iQ==$NuN7sj0RLhu2xrjPYcIT6XJIMjdRYAz3dzmrB++4vwE=';
+  static const String default2026 =
+      r'DAWADIYA_PBKDF2_V2$10000$llqy2Zs6ne/2xFObLoBCmQ==$KFoeXQ0quB/Ems+HrKY75KqeZ6WIXr6k0K1q8Q0C1HE=';
+  static const String default1111 =
+      r'DAWADIYA_PBKDF2_V2$10000$O3gi+Qk5ej16Y0UGypcDRQ==$q5ErULWZNZKvyTy+7TBvBZsdptLlTvt6n3ZC8Q/eFj0=';
 
   static String _fnv1a64Hex(String input) {
     BigInt hash = BigInt.parse('cbf29ce484222325', radix: 16);
@@ -313,7 +321,8 @@ class PasswordSecurityUtil {
       stored.startsWith(_v2Prefix) || stored.startsWith(_hashPrefix);
 
   /// كلمة محفوظة كنص أو بالتشفير القديم: تُرقّى عند أول دخول ناجح
-  static bool needsUpgrade(String stored) => !stored.startsWith(_v2Prefix);
+  static bool needsUpgrade(String stored) =>
+      !stored.startsWith('$_v2Prefix$_v2Iterations\$');
 
   static String hashPassword(String plainPassword) {
     final rnd = Random.secure();
@@ -1787,7 +1796,7 @@ class DawadiyaStore {
       id: 'ADM-DEFAULT',
       name: 'المسؤول',
       username: 'admin',
-      password: PasswordSecurityUtil.hashPassword('1234'),
+      password: PasswordSecurityUtil.default1234,
     ));
   }
 
@@ -1814,7 +1823,7 @@ class DawadiyaStore {
           ? const []
           : invoicePhonesFor('${kArabicMonthNames[11]} 9999');
   bool adminTwoFactorEnabled = false;
-  String adminTwoFactorPin = PasswordSecurityUtil.hashPassword('2026');
+  String adminTwoFactorPin = PasswordSecurityUtil.default2026;
   double defaultUnitPrice = 3.5;
   String kuraimiAccount = '';
   String jaibWalletAccount = '';
@@ -1832,7 +1841,7 @@ class DawadiyaStore {
   DawadiyaStore({
     String? adminPassword,
     String? adminEmail,
-  })  : adminPassword = adminPassword ?? PasswordSecurityUtil.hashPassword('1234'),
+  })  : adminPassword = adminPassword ?? PasswordSecurityUtil.default1234,
         adminEmail = adminEmail ?? '';
 
   Map<String, dynamic> toJson() => {
@@ -3509,9 +3518,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               a.username.trim().toLowerCase() == u.toLowerCase() &&
                               PasswordSecurityUtil.verifyPassword(p, a.password)) {
                             matchedAdmin = a;
+                            break;
                           }
                         }
-                        final ownerUser = u == _store.adminUsername.trim();
+                        final ownerUser = matchedAdmin == null &&
+                            u == _store.adminUsername.trim();
                         final ownerPass = ownerUser &&
                             PasswordSecurityUtil.verifyPassword(
                                 p, _store.adminPassword);
@@ -6673,7 +6684,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       // كلمة المرور الافتراضية تُشفَّر مرة واحدة لكل عملية استيراد (أسرع مع آلاف العدادات)
       password: custom
           ? PasswordSecurityUtil.hashPassword(password.trim())
-          : (defaultPasswordHash ?? PasswordSecurityUtil.hashPassword('1111')),
+          : (defaultPasswordHash ?? PasswordSecurityUtil.default1111),
       previousReading: lastReading,
       currentReading: lastReading,
       tariffPerUnit: _store.defaultUnitPrice,
@@ -6786,7 +6797,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       ),
     );
     if (ok != true) return;
-    final defaultHash = PasswordSecurityUtil.hashPassword('1111');
+    const defaultHash = PasswordSecurityUtil.default1111;
     for (final r in result.ready) {
       _store.meters.add(_newImportedMeter(
         defaultPasswordHash: defaultHash,

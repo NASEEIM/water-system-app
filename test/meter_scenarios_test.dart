@@ -801,6 +801,25 @@ void main() {
       expect(PasswordSecurityUtil.needsUpgrade(h), isFalse);
       expect(PasswordSecurityUtil.needsUpgrade('1111'), isTrue);
       expect(PasswordSecurityUtil.isHashed('1111'), isFalse);
+      // التشفيرات الجاهزة صحيحة
+      expect(PasswordSecurityUtil.verifyPassword('1234', PasswordSecurityUtil.default1234), isTrue);
+      expect(PasswordSecurityUtil.verifyPassword('2026', PasswordSecurityUtil.default2026), isTrue);
+      expect(PasswordSecurityUtil.verifyPassword('1111', PasswordSecurityUtil.default1111), isTrue);
+    });
+
+    test('السرعة: إنشاء وتحميل المتجر لا يحسب تشفيراً ثقيلاً', () {
+      final sw = Stopwatch()..start();
+      for (int i = 0; i < 20; i++) {
+        final st = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
+        DawadiyaStore.fromJson(st.toJson());
+      }
+      sw.stop();
+      final one = Stopwatch()..start();
+      PasswordSecurityUtil.hashPassword('abcd');
+      one.stop();
+      // ignore: avoid_print
+      print('20 loads: ${sw.elapsedMilliseconds}ms, one hash: ${one.elapsedMilliseconds}ms');
+      expect(sw.elapsedMilliseconds, lessThan(500));
     });
 
     test('النسخة الموقّعة: تُفتح بالكلمة الصحيحة وتُرفض عند التعديل', () {
