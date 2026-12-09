@@ -443,21 +443,33 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
             ),
             child: const Icon(Icons.water_drop, color: Colors.white, size: 30),
           ),
-          const SizedBox(width: 16),
-          const Text('الاستهلاك',
-              style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: kDawadiyaNavy)),
-          const Spacer(),
-          Text(_fmt(_consumption),
-              style: const TextStyle(
-                  fontSize: 36,
-                  fontWeight: FontWeight.w900,
-                  color: kDawadiyaNavy)),
-          const SizedBox(width: 6),
-          Text(widget.unitLabel,
-              style: const TextStyle(fontSize: 13, color: Colors.black54)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  const Text('الاستهلاك  ',
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: kDawadiyaNavy)),
+                  Text(_fmt(_consumption),
+                      style: const TextStyle(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w900,
+                          color: kDawadiyaNavy)),
+                  const SizedBox(width: 6),
+                  Text(widget.unitLabel,
+                      style:
+                          const TextStyle(fontSize: 13, color: Colors.black54)),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
