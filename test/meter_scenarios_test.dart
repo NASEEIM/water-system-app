@@ -682,18 +682,19 @@ void main() {
       expect(m.amountForMonth(feb), 300);
     });
 
-    test('رسوم الاشتراك تتكرر كل شهر', () {
+    test('الرسوم لا تتكرر تلقائياً — تُضاف لشهر محدد فقط', () {
       final m = newMeter('G', 'عميل', '8002');
       m.currentReading = 0;
-      m.subscriptionFee = 100;
+      m.subscriptionFee = 100; // إعداد قديم لا يُطبَّق تلقائياً
       recordReading(m, jan, 10, tariff: 150);
-      recordReading(m, feb, 20, tariff: 150);
+      expect(m.amountForMonth(jan), 1500);
+      m.setMonthFees(jan, sub: 100, other: 0);
       expect(m.amountForMonth(jan), 1600);
-      expect(m.amountForMonth(feb), 1600);
-      expect(m.monthSubFee(feb), 100);
-      // تصحيح قراءة لا يضاعف الرسوم
-      recordReading(m, feb, 21, tariff: 150);
-      expect(m.amountForMonth(feb), 1750);
+      recordReading(m, feb, 20, tariff: 150);
+      expect(m.amountForMonth(feb), 1500, reason: 'فبراير بدون رسوم');
+      // تصحيح قراءة يناير لا يضاعف رسومه
+      recordReading(m, jan, 11, tariff: 150);
+      expect(m.amountForMonth(jan), 1750);
     });
 
     test('لا يمكن تخفيض الرسوم لأقل من المدفوع، والزيادة تجعل الشهر جزئياً', () {

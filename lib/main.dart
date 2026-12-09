@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -776,9 +777,9 @@ class MeterRecord {
   }
 
   /// يضبط مبلغ فاتورة الشهر = قيمة الاستهلاك + رسوم الاشتراك + الرسوم الأخرى.
-  /// رسوم الاشتراك تتكرر شهرياً (من إعداد العداد)، والرسوم الأخرى لهذا الشهر فقط.
+  /// الرسوم لا تتكرر تلقائياً: تُضاف لشهر محدد فقط عندما يضيفها المسؤول.
   void applyMonthAmount(String month, double consumptionAmount) {
-    final sub = monthFees[month]?['sub'] ?? subscriptionFee;
+    final sub = monthFees[month]?['sub'] ?? 0.0;
     final other = monthFees[month]?['other'] ?? 0.0;
     monthFees[month] = {'sub': sub, 'other': other};
     customMonthAmounts[month] = double.parse(halalasToRiyalsText(
@@ -1779,6 +1780,12 @@ String arabicNumberToWords(int number) {
   return parts.join(' و');
 }
 
+// نصوص رأس الفاتورة — ستُنقل لاحقاً إلى إعدادات المسؤول لتعديلها
+const String kInvoiceNameAr = 'مشروع مياه الداودية';
+const String kInvoiceAddressAr = 'الحديدة - القناوص - الداودية';
+const String kInvoiceNameEn = 'Aldawdia Water Project';
+const String kInvoiceAddressEn = 'Alhodidah - Alqanawis - Aldawdia';
+
 class OfficialWaterInvoiceSheet extends StatelessWidget {
   final MeterRecord meter;
   final String monthLabel;
@@ -1904,7 +1911,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'مشروع مياه الداودية',
+                      kInvoiceNameAr,
                       style: TextStyle(
                         fontSize: singlePageCompact ? 9.5 : 11.5,
                         fontWeight: FontWeight.bold,
@@ -1912,17 +1919,9 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'الحديدة - القناوص - الداودية',
+                      kInvoiceAddressAr,
                       style: TextStyle(
                         fontSize: singlePageCompact ? 8.0 : 9.5,
-                        fontWeight: FontWeight.bold,
-                        color: const Color(0xFF102A43),
-                      ),
-                    ),
-                    Text(
-                      '733448205-783366926',
-                      style: TextStyle(
-                        fontSize: singlePageCompact ? 7.8 : 9.0,
                         fontWeight: FontWeight.bold,
                         color: const Color(0xFF102A43),
                       ),
@@ -1983,7 +1982,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      'Aldawdia Water Project',
+                      kInvoiceNameEn,
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
                         fontSize: singlePageCompact ? 8.2 : 10.0,
@@ -1992,16 +1991,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'Alhodidah - Alqanawis - Aldawdia',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontSize: singlePageCompact ? 7.2 : 8.5,
-                        fontWeight: FontWeight.bold,
-                        color: const Color(0xFF102A43),
-                      ),
-                    ),
-                    Text(
-                      '733448205-783366926',
+                      kInvoiceAddressEn,
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
                         fontSize: singlePageCompact ? 7.2 : 8.5,
@@ -2289,32 +2279,6 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-          SizedBox(height: singlePageCompact ? 2 : 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'عدد الدفعات : ${(meter.monthPayments[monthLabel]?.length ?? (meter.isMonthPaid(monthLabel) ? 1 : 0))}',
-                style: TextStyle(
-                  fontSize: singlePageCompact ? 7.2 : 8.2,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'تاريخ المركز الرئيسي : 01337573  |  الموظف: مدير المركز',
-                    style: TextStyle(
-                      fontSize: singlePageCompact ? 7.2 : 8.2,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
         ],
       ),
@@ -3897,6 +3861,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           const SizedBox(height: 14),
                           TextField(
                             controller: _meterNumCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             enabled: !isLocked,
                             style: fieldStyle,
                             textInputAction: TextInputAction.next,
@@ -6857,8 +6823,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final collectorCtrl = TextEditingController(text: meter.collectorName);
     final collectorPhoneCtrl = TextEditingController(text: meter.collectorPhone);
     final subFeeCtrl = TextEditingController(
-        text: (meter.monthFees[monthLabel]?['sub'] ?? meter.subscriptionFee)
-            .toStringAsFixed(0));
+        text: meter.monthSubFee(monthLabel).toStringAsFixed(0));
     final otherFeeCtrl = TextEditingController(
         text: meter.monthOtherFee(monthLabel).toStringAsFixed(0));
     final arrearsCtrl =
@@ -6924,6 +6889,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: accCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             decoration: const InputDecoration(
                               labelText: 'رقم الحساب',
                               border: OutlineInputBorder(),
@@ -7052,8 +7019,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           _showSnack(e.message, isError: true);
                           return;
                         }
-                        // رسوم الاشتراك تتكرر في الأشهر القادمة
-                        meter.subscriptionFee = newSub;
                         final newTotal = meter.amountForMonth(monthLabel);
                         if (newTotal != oldTotal) {
                           _addLog(
@@ -7408,6 +7373,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: meterNumCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
@@ -7440,6 +7407,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: TextField(
                             controller: accountNumCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
