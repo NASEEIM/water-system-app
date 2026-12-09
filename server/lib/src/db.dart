@@ -203,16 +203,19 @@ Future<int> appendEvent(
   final r = await tx.execute(
     Sql.named('''
       INSERT INTO events (at, at_text, actor, role, type, meter_id, payload, payload_text, prev_hash, hash)
-      VALUES (@at::timestamptz, @at, @actor, @role, @type, @meter, @payload::jsonb, @payload, @prev, @hash)
+      VALUES (@atTs::timestamptz, @atText, @actor, @role, @type, @meter, @payloadJson::jsonb, @payloadText, @prev, @hash)
       RETURNING id
     '''),
     parameters: {
-      'at': at,
+      // كل قيمة بمعاملها الخاص: نفس المعامل بنوعين يغيّر النص المحفوظ
+      'atTs': at,
+      'atText': at,
       'actor': actor,
       'role': role,
       'type': type,
       'meter': meterId,
-      'payload': payloadText,
+      'payloadJson': payloadText,
+      'payloadText': payloadText,
       'prev': prev,
       'hash': hash,
     },
