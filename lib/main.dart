@@ -10,6 +10,7 @@ import 'permissions_and_meters.dart';
 import 'auth_security.dart';
 import 'invoice_export.dart';
 import 'staff_reading_screen.dart';
+import 'dawadiya_theme.dart';
 import 'storage_sync.dart';
 
 class DawadiyaServices {
@@ -2198,6 +2199,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   final TextEditingController _meterNumCtrl = TextEditingController();
   final TextEditingController _passCtrl = TextEditingController();
   bool _changePassAfterAuth = false;
+  bool _rememberMe = false;
+  static const _kRememberName = 'remember_client_name';
+  static const _kRememberMeter = 'remember_meter_number';
 
   int _navIndex = 0;
   String _selectedMonthFilter = 'ديسمبر 2026';
@@ -2220,6 +2224,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   void initState() {
     super.initState();
     _loadStore();
+    _loadRememberedLogin();
     _lockTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _store.securityLock.isLocked) {
         setState(() {});
@@ -2413,6 +2418,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     lock.failedAttempts = 0;
     lock.lockedUntil = null;
     await _saveStore(persistOnly: true);
+    await _persistRememberedLogin(cName, mNum);
 
     final session = SessionInfo(
       role: UserRoleType.client,
@@ -3505,110 +3511,82 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  // "تذكرني": يحفظ اسم العميل ورقم العداد فقط (كلمة المرور لا تُحفظ أبداً)
+  Future<void> _loadRememberedLogin() async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString(_kRememberName);
+    final meter = prefs.getString(_kRememberMeter);
+    if (!mounted) return;
+    if (name != null && meter != null) {
+      setState(() {
+        _rememberMe = true;
+        _clientNameCtrl.text = name;
+        _meterNumCtrl.text = meter;
+      });
+    }
+  }
+
+  Future<void> _persistRememberedLogin(String name, String meter) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_rememberMe) {
+      await prefs.setString(_kRememberName, name);
+      await prefs.setString(_kRememberMeter, meter);
+    } else {
+      await prefs.remove(_kRememberName);
+      await prefs.remove(_kRememberMeter);
+    }
+  }
+
   Widget _buildLoginScaffold() {
     final isLocked = _store.securityLock.isLocked;
+    const fieldStyle = TextStyle(color: Colors.white, fontSize: 16);
     return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0A2540),
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        leadingWidth: 112,
-        leading: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-          child: TextButton.icon(
-            onPressed: isLocked ? null : _openEmployeeSwipeLogin,
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            ),
-            icon: const Icon(Icons.badge_outlined, size: 18),
-            label: const Text(
-              'دخول الموظف',
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ),
-        title: const Text(
-          'الداودية — إدارة المياه',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'دخول المسؤول',
-            icon: const Icon(Icons.admin_panel_settings),
-            onPressed: isLocked ? null : _openAdminLoginSheet,
-          ),
-        ],
-      ),
-      body: RoyalBackground(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(
-                children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0E6BA8).withOpacity(0.12),
-                      shape: BoxShape.circle,
+      backgroundColor: DawadiyaColors.navy,
+      body: WaterBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                child: Row(
+                  children: [
+                    GlassChipButton(
+                      label: 'دخول الموظف',
+                      icon: Icons.person,
+                      onPressed: isLocked ? null : _openEmployeeSwipeLogin,
                     ),
-                    child: const Icon(
-                      Icons.water_drop,
-                      size: 46,
-                      color: Color(0xFF0E6BA8),
+                    const Spacer(),
+                    GlassChipButton(
+                      label: 'دخول المسؤول',
+                      icon: Icons.verified_user,
+                      onPressed: isLocked ? null : _openAdminLoginSheet,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'الداودية',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0A2540),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'مرحبا عزيزي العميل يمكنك ادخال اسم العميل ورقم العداد وكلمة المرور',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      color: Color(0xFF334E68),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Card(
-                    elevation: 3,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          const Center(child: DawadiyaLogo(size: 110)),
+                          const SizedBox(height: 26),
                           if (isLocked)
                             Container(
                               padding: const EdgeInsets.all(12),
                               margin: const EdgeInsets.only(bottom: 14),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFEDEA),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: const Color(0xFFB3261E),
-                                ),
+                                color: const Color(0xFFFFEBEE),
+                                borderRadius: BorderRadius.circular(16),
                               ),
                               child: Text(
-                                'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
+                                'تم إيقاف محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
                                 style: const TextStyle(
-                                  color: Color(0xFFB3261E),
+                                  color: DawadiyaColors.danger,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -3616,107 +3594,116 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           TextField(
                             controller: _clientNameCtrl,
                             enabled: !isLocked,
-                            decoration: const InputDecoration(
-                              labelText: 'اسم العميل',
-                              prefixIcon: Icon(Icons.person_outline),
-                              border: OutlineInputBorder(),
-                            ),
+                            style: fieldStyle,
+                            textInputAction: TextInputAction.next,
+                            decoration: pillField('اسم العميل', Icons.person),
                           ),
                           const SizedBox(height: 14),
                           TextField(
                             controller: _meterNumCtrl,
                             enabled: !isLocked,
-                            decoration: const InputDecoration(
-                              labelText: 'رقم العداد',
-                              prefixIcon: Icon(Icons.speed_outlined),
-                              border: OutlineInputBorder(),
-                            ),
+                            style: fieldStyle,
+                            textInputAction: TextInputAction.next,
+                            decoration: pillField('رقم العداد', Icons.speed),
                           ),
                           const SizedBox(height: 14),
                           TextField(
                             controller: _passCtrl,
                             enabled: !isLocked,
                             obscureText: true,
-                            decoration: const InputDecoration(
-                              labelText: 'كلمة المرور',
-                              prefixIcon: Icon(Icons.lock_outline),
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          CheckboxListTile(
-                            value: _changePassAfterAuth,
-                            onChanged: isLocked
-                                ? null
-                                : (v) => setState(
-                                      () => _changePassAfterAuth = v ?? false,
-                                    ),
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            title: const Text(
-                              'تغيير كلمة المرور بعد التحقق',
-                              style: TextStyle(fontSize: 13.5),
-                            ),
-                          ),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton(
-                              onPressed: isLocked
-                                  ? null
-                                  : _openForgotPasswordEmailDialog,
-                              child: const Text(
-                                'نسيت كلمة المرور؟ تعديل عبر البريد الإلكتروني',
-                                style: TextStyle(fontSize: 13),
-                              ),
-                            ),
+                            style: fieldStyle,
+                            onSubmitted: (_) =>
+                                isLocked ? null : _handleCustomerLogin(),
+                            decoration: pillField('كلمة المرور', Icons.lock),
                           ),
                           const SizedBox(height: 6),
-                          SizedBox(
-                            height: 48,
-                            child: FilledButton.icon(
-                              onPressed: isLocked ? null : _handleCustomerLogin,
-                              icon: const Icon(Icons.login),
-                              label: const Text(
-                                'دخول إلى النظام',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                          Theme(
+                            data: Theme.of(context).copyWith(
+                              unselectedWidgetColor: Colors.white70,
+                            ),
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: _rememberMe,
+                                      side: const BorderSide(
+                                          color: Colors.white70),
+                                      onChanged: isLocked
+                                          ? null
+                                          : (v) => setState(
+                                              () => _rememberMe = v ?? false),
+                                    ),
+                                    const Text('تذكرني',
+                                        style: TextStyle(color: Colors.white)),
+                                  ],
                                 ),
-                              ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: _changePassAfterAuth,
+                                      side: const BorderSide(
+                                          color: Colors.white70),
+                                      onChanged: isLocked
+                                          ? null
+                                          : (v) => setState(() =>
+                                              _changePassAfterAuth = v ?? false),
+                                    ),
+                                    const Text('تغيير كلمة المرور بعد الدخول',
+                                        style: TextStyle(
+                                            color: Colors.white, fontSize: 13)),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 10),
-                          const Text(
-                            'اضغط على «دخول الموظف» بالأعلى لفتح واجهة الموظف',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.black54,
+                          PrimaryPillButton(
+                            label: 'دخول',
+                            icon: Icons.login,
+                            onPressed: isLocked ? null : _handleCustomerLogin,
+                          ),
+                          const SizedBox(height: 6),
+                          TextButton(
+                            onPressed:
+                                isLocked ? null : _openForgotPasswordEmailDialog,
+                            child: const Text(
+                              'نسيت كلمة المرور؟',
+                              style: TextStyle(
+                                  color: Color(0xFFBBDEFB),
+                                  fontWeight: FontWeight.w600),
                             ),
+                          ),
+                          const SizedBox(height: 4),
+                          Center(
+                            child: GlassChipButton(
+                              label: 'الدعم الفني وواتساب',
+                              icon: Icons.support_agent,
+                              onPressed: _openSupportDialog,
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.verified_user_outlined,
+                                  color: Colors.white70, size: 18),
+                              SizedBox(width: 6),
+                              Text('بياناتك آمنة معنا',
+                                  style: TextStyle(color: Colors.white70)),
+                            ],
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: OutlinedButton.icon(
-                      onPressed: _openSupportDialog,
-                      icon: const Icon(Icons.support_agent),
-                      label: const Text(
-                        'الدعم الفني',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
