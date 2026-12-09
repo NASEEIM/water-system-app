@@ -18,7 +18,7 @@ void main() {
       readingMonth: 'ديسمبر 2026',
       previousReading: 8120,
       previousReadingMonth: 'نوفمبر 2026',
-      onSave: (v) async {
+      onSave: (v, a) async {
         saved = v;
         return null;
       },
@@ -30,6 +30,8 @@ void main() {
     await tester.pump();
     expect(find.text('337'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('حفظ القراءة'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('حفظ القراءة'));
     await tester.pumpAndSettle();
     expect(saved, 8457);
@@ -47,7 +49,7 @@ void main() {
       squareName: '',
       readingMonth: 'ديسمبر 2026',
       previousReading: 100,
-      onSave: (v) async {
+      onSave: (v, a) async {
         called = true;
         return null;
       },
@@ -55,6 +57,8 @@ void main() {
     await tester.enterText(find.byType(TextField), '90');
     await tester.pump();
     expect(find.textContaining('أقل من القديمة'), findsOneWidget);
+    await tester.ensureVisible(find.text('حفظ القراءة'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('حفظ القراءة'));
     await tester.pump();
     expect(called, isFalse);
@@ -73,7 +77,7 @@ void main() {
       previousReading: 100,
       existingReading: 120,
       isLocked: true,
-      onSave: (v) async => null,
+      onSave: (v, a) async => null,
     )));
     expect(find.textContaining('مقفلة'), findsOneWidget);
     final field = tester.widget<TextField>(find.byType(TextField));
@@ -92,7 +96,7 @@ void main() {
       readingMonth: 'يوليو 2026',
       previousReading: 0,
       carriedConsumption: 30,
-      onSave: (v) async => null,
+      onSave: (v, a) async => null,
     )));
     await tester.enterText(find.byType(TextField), '40');
     await tester.pump();

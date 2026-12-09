@@ -20,9 +20,10 @@ class StaffReadingScreen extends StatefulWidget {
   final double carriedConsumption; // استهلاك عداد قديم مرحّل (استبدال)
   final bool isLocked; // شهر عليه دفعات — لا يمكن تعديل قراءته
   final String unitLabel;
+  final bool alertAlreadyOn; // تنبيه السداد مفعّل مسبقاً لهذا الشهر
 
-  /// يحفظ القراءة ويرجع رسالة خطأ، أو null عند النجاح.
-  final Future<String?> Function(double newReading) onSave;
+  /// يحفظ القراءة (ومع تنبيه السداد إن اختير) ويرجع رسالة خطأ أو null.
+  final Future<String?> Function(double newReading, bool addAlert) onSave;
 
   const StaffReadingScreen({
     super.key,
@@ -38,6 +39,7 @@ class StaffReadingScreen extends StatefulWidget {
     this.carriedConsumption = 0,
     this.isLocked = false,
     this.unitLabel = 'متر مكعب',
+    this.alertAlreadyOn = false,
   });
 
   @override
@@ -47,6 +49,7 @@ class StaffReadingScreen extends StatefulWidget {
 class _StaffReadingScreenState extends State<StaffReadingScreen> {
   late final TextEditingController _ctrl;
   bool _saving = false;
+  bool _addAlert = false;
   String? _error;
 
   @override
@@ -96,7 +99,7 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
       _saving = true;
       _error = null;
     });
-    final err = await widget.onSave(v);
+    final err = await widget.onSave(v, _addAlert);
     if (!mounted) return;
     if (err != null) {
       setState(() {
@@ -146,6 +149,35 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
                       ],
                       const SizedBox(height: 14),
                       _consumptionCard(),
+                      const SizedBox(height: 10),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.92),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: widget.alertAlreadyOn
+                            ? const ListTile(
+                                leading: Icon(Icons.notification_important,
+                                    color: Color(0xFFC62828)),
+                                title: Text('تنبيه السداد مفعّل لهذا الشهر'),
+                              )
+                            : CheckboxListTile(
+                                value: _addAlert,
+                                onChanged: (widget.isLocked || _saving)
+                                    ? null
+                                    : (v) =>
+                                        setState(() => _addAlert = v ?? false),
+                                secondary: const Icon(
+                                    Icons.notification_important_outlined,
+                                    color: Color(0xFFC62828)),
+                                title: const Text('إضافة تنبيه سداد للعميل',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: kDawadiyaNavy)),
+                                subtitle: const Text(
+                                    'تظهر عبارة المطالبة في فاتورة هذا الشهر ويصل العميل إشعار'),
+                              ),
+                      ),
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         _infoBanner(Icons.error_outline, _error!, error: true),

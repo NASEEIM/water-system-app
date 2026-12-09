@@ -564,4 +564,30 @@ void main() {
       expect(r.amountForMonth(jul), 70 * kTariff);
     });
   });
+
+  group('تنبيه السداد والإشعارات', () {
+    test('العبارة لا تظهر إلا بعد تفعيل التنبيه، والعميل يصله إشعار', () {
+      final m = newMeter('N', 'نسيم', '1');
+      expect(m.hasAlert(jan), isFalse);
+      m.setAlert(jan, true, 'موظف: علي');
+      expect(m.hasAlert(jan), isTrue);
+      expect(m.hasAlert(feb), isFalse, reason: 'التنبيه لشهره فقط');
+      expect(m.unreadNotifications, 1);
+      m.setAlert(jan, true, 'موظف: علي'); // لا يتكرر
+      expect(m.unreadNotifications, 1);
+      final r = reload(m);
+      expect(r.hasAlert(jan), isTrue);
+      expect(r.monthAlerts[jan]!['by'], 'موظف: علي');
+      r.markNotificationsRead();
+      expect(r.unreadNotifications, 0);
+      r.setAlert(jan, false, 'المسؤول');
+      expect(r.hasAlert(jan), isFalse);
+    });
+
+    test('خلفية البطاقة تُحفظ', () {
+      final m = newMeter('B', 'سالم', '2');
+      m.avatarPreset = 'old_city';
+      expect(reload(m).avatarPreset, 'old_city');
+    });
+  });
 }
