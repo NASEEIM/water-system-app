@@ -751,4 +751,24 @@ void main() {
       expect(reloaded.invoicePhonesFor(feb), ['733448205']);
     });
   });
+
+  group('تشفير كلمات المرور', () {
+    test('نفس الكلمة تُشفَّر بشكل مختلف كل مرة وتتحقق، والقديمة النصية تعمل', () {
+      final a = PasswordSecurityUtil.hashPassword('5832');
+      final b = PasswordSecurityUtil.hashPassword('5832');
+      expect(a, isNot(b), reason: 'ملح عشوائي لكل كلمة');
+      expect(a.contains('5832'), isFalse);
+      expect(PasswordSecurityUtil.verifyPassword('5832', a), isTrue);
+      expect(PasswordSecurityUtil.verifyPassword('5833', a), isFalse);
+      // بيانات قديمة غير مشفّرة ما زالت تقبل الدخول (ثم تُرقّى)
+      expect(PasswordSecurityUtil.verifyPassword('1111', '1111'), isTrue);
+    });
+
+    test('العميل الجديد يحتاج تغيير كلمة المرور حتى يغيّرها', () {
+      final m = newMeter('P', 'عميل', '4242');
+      expect(m.passwordChanged, isFalse);
+      m.passwordChanged = true;
+      expect(reload(m).passwordChanged, isTrue);
+    });
+  });
 }
