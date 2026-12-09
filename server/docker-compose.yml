@@ -1,0 +1,61 @@
+# تشغيل كامل: قاعدة البيانات + السيرفر + نسخ احتياطي يومي.
+# الاستخدام: cp .env.example .env  (وعدّل القيم)  ثم  docker compose up -d --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      JWT_SECRET: ${JWT_SECRET}
+      OWNER_PASSWORD: ${OWNER_PASSWORD}
+      SEED_TEST_ACCOUNTS: ${SEED_TEST_ACCOUNTS:-false}
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+
+  # نسخة احتياطية كل يوم، ويُحتفظ بآخر 14 نسخة
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/dawadiya-$$(date +%Y%m%d-%H%M).sql.gz
+          pg_dump -h db -U ${DB_USER} ${DB_NAME} | gzip > "$$f" && echo "backup ok: $$f"
+          ls -1t /backups/dawadiya-*.sql.gz | tail -n +15 | xargs -r rm -f
+          sleep 86400
+        done
+
+volumes:
+  db_data:

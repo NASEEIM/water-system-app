@@ -1,0 +1,244 @@
+// قاعدة البيانات: الاتصال، والجداول، والسجل غير القابل للتعديل.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:postgres/postgres.dart';
+
+class DbConfig {
+  final String host;
+  final int port;
+  final String database;
+  final String username;
+  final String password;
+
+  const DbConfig({
+    required this.host,
+    required this.port,
+    required this.database,
+    required this.username,
+    required this.password,
+  });
+
+  factory DbConfig.fromEnv([Map<String, String>? env]) {
+    final e = env ?? Platform.environment;
+    return DbConfig(
+      host: e['DB_HOST'] ?? 'localhost',
+      port: int.tryParse(e['DB_PORT'] ?? '') ?? 5432,
+      database: e['DB_NAME'] ?? 'dawadiya',
+      username: e['DB_USER'] ?? 'dawadiya',
+      password: e['DB_PASSWORD'] ?? '',
+    );
+  }
+
+  Endpoint get endpoint => Endpoint(
+        host: host,
+        port: port,
+        database: database,
+        username: username,
+        password: password,
+      );
+}
+
+Pool<void> openPool(DbConfig cfg, {int maxConnections = 8}) {
+  return Pool.withEndpoints(
+    [cfg.endpoint],
+    settings: PoolSettings(
+      maxConnectionCount: maxConnections,
+      sslMode: SslMode.disable,
+    ),
+  );
+}
+
+/// الجداول. كل خطوة تُنفَّذ مرة واحدة (IF NOT EXISTS) فيمكن تشغيلها عند كل تشغيل.
+const List<String> kMigrations = [
+  '''
+  CREATE TABLE IF NOT EXISTS store_settings (
+    id INT PRIMARY KEY CHECK (id = 1),
+    doc JSONB NOT NULL,
+    version BIGINT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  'CREATE SEQUENCE IF NOT EXISTS meter_rev_seq',
+  '''
+  CREATE TABLE IF NOT EXISTS meters (
+    id TEXT PRIMARY KEY,
+    meter_number TEXT NOT NULL UNIQUE,
+    doc JSONB NOT NULL,
+    version BIGINT NOT NULL DEFAULT 1,
+    rev BIGINT NOT NULL DEFAULT nextval('meter_rev_seq'),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS meters_rev_idx ON meters (rev)',
+  // كل نسخة من كل عداد تُحفظ (للمراجعة والاسترجاع) ولا تُعدّل
+  '''
+  CREATE TABLE IF NOT EXISTS meter_history (
+    id BIGSERIAL PRIMARY KEY,
+    meter_id TEXT NOT NULL,
+    version BIGINT NOT NULL,
+    doc JSONB NOT NULL,
+    event_id BIGINT,
+    at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  // سجل العمليات: متسلسل بالبصمة (hash chain) ولا يقبل تعديل أو حذف
+  '''
+  CREATE TABLE IF NOT EXISTS events (
+    id BIGSERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    at_text TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    role TEXT NOT NULL,
+    type TEXT NOT NULL,
+    meter_id TEXT,
+    payload JSONB NOT NULL,
+    payload_text TEXT NOT NULL,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE
+  )
+  ''',
+  // منع العمليات المكررة (إعادة الإرسال عند ضعف الشبكة لا تكرر الدفع)
+  '''
+  CREATE TABLE IF NOT EXISTS processed_ops (
+    op_id TEXT PRIMARY KEY,
+    actor TEXT NOT NULL,
+    result JSONB NOT NULL,
+    at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT false
+  )
+  ''',
+  '''
+  CREATE OR REPLACE FUNCTION dawadiya_append_only() RETURNS trigger AS \$\$
+  BEGIN
+    RAISE EXCEPTION 'هذا السجل للإضافة فقط ولا يمكن تعديله أو حذفه';
+  END;
+  \$\$ LANGUAGE plpgsql
+  ''',
+  'DROP TRIGGER IF EXISTS events_append_only ON events',
+  '''
+  CREATE TRIGGER events_append_only BEFORE UPDATE OR DELETE ON events
+  FOR EACH ROW EXECUTE FUNCTION dawadiya_append_only()
+  ''',
+  'DROP TRIGGER IF EXISTS history_append_only ON meter_history',
+  '''
+  CREATE TRIGGER history_append_only BEFORE UPDATE OR DELETE ON meter_history
+  FOR EACH ROW EXECUTE FUNCTION dawadiya_append_only()
+  ''',
+];
+
+Future<void> migrate(Session db) async {
+  for (final sql in kMigrations) {
+    await db.execute(sql);
+  }
+}
+
+/// JSON بترتيب ثابت للمفاتيح، حتى تكون البصمة نفسها دائماً.
+String canonicalJson(Object? v) {
+  if (v is Map) {
+    final keys = v.keys.map((k) => k.toString()).toList()..sort();
+    return '{${keys.map((k) => '${jsonEncode(k)}:${canonicalJson(v[k])}').join(',')}}';
+  }
+  if (v is List) return '[${v.map(canonicalJson).join(',')}]';
+  return jsonEncode(v);
+}
+
+String eventHash({
+  required String prevHash,
+  required String at,
+  required String actor,
+  required String role,
+  required String type,
+  required String? meterId,
+  required String payloadText,
+}) {
+  final body = canonicalJson({
+    'prev': prevHash,
+    'at': at,
+    'actor': actor,
+    'role': role,
+    'type': type,
+    'meter': meterId,
+  }) + '|' + payloadText;
+  return sha256.convert(utf8.encode(body)).toString();
+}
+
+const String kGenesisHash = 'GENESIS';
+
+/// يضيف عملية للسجل داخل المعاملة نفسها. القفل يضمن تسلسل البصمات.
+Future<int> appendEvent(
+  TxSession tx, {
+  required String actor,
+  required String role,
+  required String type,
+  String? meterId,
+  required Map<String, dynamic> payload,
+}) async {
+  await tx.execute('SELECT pg_advisory_xact_lock(7301)');
+  final last = await tx.execute(
+      'SELECT hash FROM events ORDER BY id DESC LIMIT 1');
+  final prev = last.isEmpty ? kGenesisHash : last.first[0] as String;
+  final at = DateTime.now().toUtc().toIso8601String();
+  final payloadText = canonicalJson(payload);
+  final hash = eventHash(
+    prevHash: prev,
+    at: at,
+    actor: actor,
+    role: role,
+    type: type,
+    meterId: meterId,
+    payloadText: payloadText,
+  );
+  final r = await tx.execute(
+    Sql.named('''
+      INSERT INTO events (at, at_text, actor, role, type, meter_id, payload, payload_text, prev_hash, hash)
+      VALUES (@at::timestamptz, @at, @actor, @role, @type, @meter, @payload::jsonb, @payload, @prev, @hash)
+      RETURNING id
+    '''),
+    parameters: {
+      'at': at,
+      'actor': actor,
+      'role': role,
+      'type': type,
+      'meter': meterId,
+      'payload': payloadText,
+      'prev': prev,
+      'hash': hash,
+    },
+  );
+  return r.first[0] as int;
+}
+
+/// يتحقق من سلامة السجل كاملاً. يرجع رقم أول عملية معدّلة، أو null إذا سليم.
+Future<int?> verifyEventChain(Session db) async {
+  final rows = await db.execute(
+      'SELECT id, at_text, actor, role, type, meter_id, payload_text, prev_hash, hash FROM events ORDER BY id');
+  var prev = kGenesisHash;
+  for (final r in rows) {
+    final id = r[0] as int;
+    if (r[7] != prev) return id;
+    final h = eventHash(
+      prevHash: prev,
+      at: r[1] as String,
+      actor: r[2] as String,
+      role: r[3] as String,
+      type: r[4] as String,
+      meterId: r[5] as String?,
+      payloadText: r[6] as String,
+    );
+    if (h != r[8]) return id;
+    prev = r[8] as String;
+  }
+  return null;
+}

@@ -622,6 +622,43 @@ class MeterRecord {
 
   /// سعر الوحدة الظاهر في فاتورة [month]: المحفوظ مع الشهر، وإلا يُستنتج
   /// من قيمة الاستهلاك الفعلية، وإلا السعر الحالي.
+  /// تسجيل قراءة شهر بنفس القواعد في التطبيق والسيرفر.
+  /// يرجع رسالة الخطأ، أو null إذا نجح التسجيل.
+  String? recordReading(
+    String month,
+    double value, {
+    required double tariff,
+    required String collectorName,
+    String collectorPhone = '',
+  }) {
+    if (isArchived) return 'العداد مؤرشف.';
+    if (value < 0 || value.isNaN) return 'القراءة غير صالحة.';
+    if (tariff <= 0) return 'سعر الوحدة غير صالح.';
+    if (isMonthReadingLocked(month)) {
+      return 'شهر $month عليه دفعات مسجلة، وقراءته مقفلة.';
+    }
+    if (hasReadingAfterMonth(month)) {
+      return 'توجد قراءة لشهر لاحق، لا يمكن إدخال قراءة لشهر أقدم.';
+    }
+    final double prev = previousReadingForMonth(month);
+    if (value != 0 && value < prev) {
+      return 'القراءة الجديدة ($value) أقل من القديمة ($prev).';
+    }
+    final double cons = consumptionForMonth(month, value);
+    final double amount = double.parse((cons * tariff).toStringAsFixed(2));
+    previousReading = prev;
+    if (value > 0) currentReading = value;
+    tariffPerUnit = tariff;
+    monthPreviousReadings[month] = prev;
+    monthCurrentReadings[month] = value;
+    if (!billedMonths.contains(month)) billedMonths.add(month);
+    normalizeMonthsSequence();
+    applyMonthAmount(month, amount);
+    monthUnitPrices[month] = tariff;
+    setMonthCollector(month, collectorName, collectorPhone);
+    return null;
+  }
+
   double unitPriceForMonth(String month, double fallback) {
     final saved = monthUnitPrices[month];
     if (saved != null && saved > 0) return saved;

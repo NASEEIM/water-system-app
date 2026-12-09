@@ -10920,38 +10920,22 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     double value, {
     bool addAlert = false,
   }) async {
-    if (meter.isArchived) return 'العداد مؤرشف.';
-    if (meter.isMonthReadingLocked(month)) {
-      return 'شهر $month عليه دفعات مسجلة، وقراءته مقفلة.';
-    }
-    if (meter.hasReadingAfterMonth(month)) {
-      return 'توجد قراءة لشهر لاحق، لا يمكن إدخال قراءة لشهر أقدم.';
-    }
+    // نفس قاعدة السيرفر بالضبط (من النواة المشتركة)
     final double prev = meter.previousReadingForMonth(month);
-    if (value != 0 && value < prev) {
-      return 'القراءة الجديدة ($value) أقل من القديمة ($prev).';
-    }
-    final double cons = meter.consumptionForMonth(month, value);
     final double tariff = _store.defaultUnitPrice;
-    final double amount = double.parse((cons * tariff).toStringAsFixed(2));
-
+    final double cons = meter.consumptionForMonth(month, value);
+    final err = meter.recordReading(
+      month,
+      value,
+      tariff: tariff,
+      collectorName: session.staffAccount?.name.trim().isNotEmpty == true
+          ? session.staffAccount!.name.trim()
+          : session.displayName,
+      collectorPhone: session.staffAccount?.phone ?? '',
+    );
+    if (err != null) return err;
+    final double amount = meter.monthConsumptionCost(month);
     setState(() {
-      meter.previousReading = prev;
-      if (value > 0) meter.currentReading = value;
-      meter.tariffPerUnit = tariff;
-      meter.monthPreviousReadings[month] = prev;
-      meter.monthCurrentReadings[month] = value;
-      if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
-      meter.normalizeMonthsSequence();
-      meter.applyMonthAmount(month, amount);
-      meter.monthUnitPrices[month] = tariff;
-      meter.setMonthCollector(
-        month,
-        session.staffAccount?.name.trim().isNotEmpty == true
-            ? session.staffAccount!.name.trim()
-            : session.displayName,
-        session.staffAccount?.phone ?? '',
-      );
       if (addAlert) meter.setAlert(month, true, _actorLabel(session));
     });
     _addLog(

@@ -1,0 +1,50 @@
+name: Server
+
+on:
+  push:
+    paths:
+      - 'server/**'
+      - 'packages/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dawadiya
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: dawadiya_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dawadiya"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USER: dawadiya
+      DB_PASSWORD: testpass
+      DB_NAME: dawadiya_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.5.4'
+      - name: Core package tests compile
+        working-directory: packages/dawadiya_core
+        run: dart pub get && dart analyze --fatal-infos=false
+      - name: Server tests
+        working-directory: server
+        run: |
+          dart pub get
+          dart analyze --fatal-infos=false
+          dart test --reporter expanded
+      - name: Docker image builds
+        run: docker build -f server/Dockerfile -t dawadiya-server .
