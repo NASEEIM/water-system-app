@@ -14,6 +14,9 @@ import 'invoice_export.dart';
 import 'staff_reading_screen.dart';
 import 'dawadiya_theme.dart';
 import 'sanaani_backgrounds.dart';
+import 'meter_import.dart';
+import 'package:file_picker/file_picker.dart';
+import 'dart:typed_data';
 import 'storage_sync.dart';
 
 class DawadiyaServices {
@@ -5814,6 +5817,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             },
           ),
           SettingsTile(
+            icon: Icons.upload_file,
+            title: 'استيراد العدادات من Excel',
+            subtitle: 'تنزيل النموذج، ثم استيراد كل العدادات دفعة واحدة',
+            onTap: _openExcelImportPage,
+          ),
+          SettingsTile(
             icon: Icons.account_balance,
             title: 'حسابات الدفع والتحويل',
             subtitle: 'الكريمي، جيب، وحساب آخر — تظهر للعميل عند الشحن والسداد',
@@ -6432,6 +6441,340 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         },
       ),
     );
+  }
+
+  String get _currentMonthLabel {
+    final now = DateTime.now();
+    return '${kArabicMonthNames[now.month - 1]} ${now.year}';
+  }
+
+  MeterRecord _newImportedMeter({
+    required String name,
+    required String meterNumber,
+    String accountNumber = '',
+    String zone = '',
+    String square = '',
+    String phone = '',
+    double lastReading = 0,
+    double openingBalance = 0,
+    String password = '',
+  }) {
+    return MeterRecord(
+      id: '${DateTime.now().microsecondsSinceEpoch}$meterNumber',
+      clientName: name,
+      meterUsername: meterNumber,
+      meterNumber: meterNumber,
+      accountNumber: accountNumber,
+      zoneName: zone,
+      squareName: square,
+      phone: phone,
+      password: PasswordSecurityUtil.hashPassword(
+          password.trim().length >= 4 ? password.trim() : '1111'),
+      previousReading: lastReading,
+      currentReading: lastReading,
+      tariffPerUnit: _store.defaultUnitPrice,
+      billedMonths: [],
+      createdMonth: _currentMonthLabel,
+      openingBalance: openingBalance,
+    );
+  }
+
+  // ---------------- استيراد Excel ----------------
+  Future<void> _openExcelImportPage() {
+    return _pushThemedPage('استيراد العدادات', 'من ملف Excel', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Text(
+              '1) نزّل النموذج وعبّئه (سطر لكل عميل).\n'
+              '2) اختر الملف، وسيُفحص قبل الإضافة.\n'
+              'الأعمدة: ${kImportColumns.join('، ')}.',
+              style: TextStyle(color: DawadiyaColors.text, height: 1.6),
+            ),
+          ),
+          SettingsTile(
+            icon: Icons.download,
+            title: 'تنزيل نموذج Excel',
+            subtitle: 'ملف جاهز بالأعمدة ومثال',
+            onTap: () async {
+              try {
+                await InvoiceExporter.shareBytes(
+                  Uint8List.fromList(buildImportTemplate()),
+                  fileName: 'dawadiya_meters_template.xlsx',
+                  mimeType:
+                      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                );
+              } catch (e) {
+                _showSnack('تعذر إنشاء النموذج: $e', isError: true);
+              }
+            },
+          ),
+          SettingsTile(
+            icon: Icons.upload_file,
+            title: 'اختيار الملف واستيراده',
+            subtitle: 'ملف .xlsx',
+            onTap: () async {
+              await _runExcelImport();
+              setLocal(() {});
+            },
+          ),
+        ],
+      );
+    });
+  }
+
+  Future<void> _runExcelImport() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      withData: true,
+    );
+    final bytes = picked?.files.single.bytes;
+    if (bytes == null) return;
+    final ImportResult result;
+    try {
+      result = parseMeterImport(
+          bytes, _store.meters.map((m) => m.meterNumber.trim()).toSet());
+    } catch (e) {
+      _showSnack('تعذر قراءة الملف: $e', isError: true);
+      return;
+    }
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('نتيجة فحص الملف'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('✅ ${result.ready.length} عداد جاهز للإضافة',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(
+                    'الرصيد السابق الإجمالي: ${result.ready.fold<double>(0, (a, r) => a + r.openingBalance).toStringAsFixed(2)} ر.ي'),
+                if (result.problems.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('⚠️ ${result.problems.length} سطر فيه مشكلة (لن يُضاف):',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: DawadiyaColors.danger)),
+                  for (final p in result.problems.take(50))
+                    Text('• $p', style: const TextStyle(fontSize: 12.5)),
+                  if (result.problems.length > 50)
+                    Text('… و${result.problems.length - 50} أخرى'),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: result.ready.isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: Text('إضافة ${result.ready.length} عداد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final r in result.ready) {
+      _store.meters.add(_newImportedMeter(
+        name: r.clientName,
+        meterNumber: r.meterNumber,
+        accountNumber: r.accountNumber,
+        zone: r.zone,
+        square: r.square,
+        phone: r.phone,
+        lastReading: r.lastReading,
+        openingBalance: r.openingBalance,
+        password: r.password,
+      ));
+    }
+    _addLog(
+      category: 'meter_add',
+      monthKey: _currentMonthLabel,
+      title: 'استيراد عدادات من Excel — ${_actorLabel(_session!)}',
+      details: 'تم استيراد ${result.ready.length} عداد'
+          '${result.problems.isEmpty ? '' : ' وتجاهل ${result.problems.length} سطر فيه مشكلة'}.',
+      actor: _actorLabel(_session!),
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم استيراد ${result.ready.length} عداد.');
+  }
+
+  // ---------------- الإضافة السريعة ----------------
+  Future<void> _openQuickAddPage(SessionInfo session) {
+    final zoneCtrl = TextEditingController();
+    final squareCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final meterCtrl = TextEditingController();
+    final readingCtrl = TextEditingController();
+    final balanceCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final nameFocus = FocusNode();
+    int added = 0;
+    return _pushThemedPage('إضافة سريعة', 'إدخال متتابع للعدادات', (setLocal) {
+      Future<void> save() async {
+        final name = nameCtrl.text.trim();
+        final num = meterCtrl.text.trim();
+        if (name.isEmpty || num.isEmpty) {
+          _showSnack('الاسم ورقم العداد مطلوبان.', isError: true);
+          return;
+        }
+        if (_store.meters.any((m) => m.meterNumber.trim() == num)) {
+          _showSnack('رقم العداد $num موجود مسبقاً.', isError: true);
+          return;
+        }
+        final reading = double.tryParse(readingCtrl.text.trim().isEmpty
+            ? '0'
+            : readingCtrl.text.trim());
+        final balance = double.tryParse(balanceCtrl.text.trim().isEmpty
+            ? '0'
+            : balanceCtrl.text.trim());
+        if (reading == null || reading < 0 || balance == null || balance < 0) {
+          _showSnack('القراءة والرصيد يجب أن تكون أرقاماً صحيحة.', isError: true);
+          return;
+        }
+        _store.meters.add(_newImportedMeter(
+          name: name,
+          meterNumber: num,
+          accountNumber: num,
+          zone: zoneCtrl.text.trim(),
+          square: squareCtrl.text.trim(),
+          phone: phoneCtrl.text.trim(),
+          lastReading: reading,
+          openingBalance: balance,
+        ));
+        _addLog(
+          category: 'meter_add',
+          monthKey: _currentMonthLabel,
+          title: 'إضافة سريعة — ${_actorLabel(session)}',
+          details:
+              'العميل $name (عداد $num) | ${zoneCtrl.text.trim()} • ${squareCtrl.text.trim()} | '
+              'آخر قراءة $reading | رصيد سابق ${balance.toStringAsFixed(2)}.',
+          actor: _actorLabel(session),
+        );
+        await _saveStore(persistOnly: true);
+        added++;
+        for (final c in [nameCtrl, meterCtrl, readingCtrl, balanceCtrl, phoneCtrl]) {
+          c.clear();
+        }
+        setLocal(() {});
+        if (mounted) setState(() {});
+        nameFocus.requestFocus();
+        _showSnack('تمت إضافة $name ✓');
+      }
+
+      InputDecoration deco(String l) => InputDecoration(
+          labelText: l, isDense: true, border: const OutlineInputBorder());
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('المكان (يبقى محفوظاً للعملاء التاليين)',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: zoneCtrl,
+                        decoration: deco('المنطقة').copyWith(
+                          suffixIcon: _suggestionsButton(
+                              zoneCtrl, _knownZones(), () => setLocal(() {})),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: squareCtrl,
+                        decoration: deco('المربع').copyWith(
+                          suffixIcon: _suggestionsButton(squareCtrl,
+                              _knownSquares(zoneCtrl.text), () => setLocal(() {})),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                    controller: nameCtrl,
+                    focusNode: nameFocus,
+                    autofocus: true,
+                    textInputAction: TextInputAction.next,
+                    decoration: deco('اسم العميل')),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: meterCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textInputAction: TextInputAction.next,
+                    decoration: deco('رقم العداد')),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                          controller: readingCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          textInputAction: TextInputAction.next,
+                          decoration: deco('آخر قراءة')),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                          controller: balanceCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          textInputAction: TextInputAction.next,
+                          decoration: deco('الرصيد السابق')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onSubmitted: (_) => save(),
+                    decoration: deco('الجوال (اختياري)')),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: save,
+                  icon: const Icon(Icons.save),
+                  label: const Text('حفظ والتالي'),
+                ),
+                if (added > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('تمت إضافة $added عداد في هذه الجلسة',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: DawadiyaColors.muted)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    });
   }
 
   int get _pendingApprovals =>
@@ -7651,7 +7994,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final sub = isClient
         ? 'رقم العداد: ${s.clientMeter?.meterNumber ?? ''}'
         : 'موظف قراءات';
-    soon = Text('قريباً',
+    final soon = Text('قريباً',
         style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.bold));
     return Column(
       children: [
@@ -8537,12 +8880,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         _filterPill(
                           icon: Icons.add,
                           label: 'إضافة عداد',
-                          onTap: () => _openAddMeterDialog(
-                            session,
-                            defaultMonth: _selectedMonthFilter == 'جميع الشهور'
-                                ? 'ديسمبر 2026'
-                                : _selectedMonthFilter,
-                          ),
+                          onTap: () async {
+                            final choice = await _pickFromList('إضافة عداد',
+                                ['إضافة عداد (كامل)', 'إضافة سريعة (متتابعة)'], '');
+                            if (choice == null) return;
+                            if (choice.startsWith('إضافة سريعة')) {
+                              await _openQuickAddPage(session);
+                            } else {
+                              await _openAddMeterDialog(
+                                session,
+                                defaultMonth: _selectedMonthFilter == 'جميع الشهور'
+                                    ? 'ديسمبر 2026'
+                                    : _selectedMonthFilter,
+                              );
+                            }
+                          },
                         ),
                       _filterPill(
                         icon: Icons.calendar_month,
