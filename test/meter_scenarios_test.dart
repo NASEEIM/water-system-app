@@ -34,11 +34,10 @@ bool recordReading(MeterRecord meter, String month, double newReading,
     {double tariff = kTariff, double? manualAmount}) {
   final double prev = meter.previousReadingForMonth(month);
   if (newReading != 0 && newReading < prev) return false; // نفس تحقق الشاشة
+  if (meter.isMonthReadingLocked(month)) return false; // شهر عليه دفعات
 
-  final double cons =
-      newReading == 0 ? 0.0 : ((newReading - prev) > 0 ? newReading - prev : 0.0);
-  double amount =
-      newReading == 0 ? 0.0 : double.parse((cons * tariff).toStringAsFixed(2));
+  final double cons = meter.consumptionForMonth(month, newReading);
+  double amount = double.parse((cons * tariff).toStringAsFixed(2));
   if (manualAmount != null && manualAmount >= 0) {
     amount = double.parse(manualAmount.toStringAsFixed(2));
   }
@@ -345,13 +344,70 @@ void main() {
       expect(m.amountForMonth(mar), 105.0);
     });
 
-    test('الاستبدال في شهر سبق تسجيل قراءته بالجهاز القديم', () {
-      // سيناريو خطأ شائع: سُجّلت قراءة مارس ثم اكتُشف أن العداد تالف
-      recordReading(m, mar, 600);
+    test('قراءة مسجلة بالعداد القديم لا تُلغى ولا ينقص مبلغها بالاستبدال', () {
+      recordReading(m, mar, 600); // 40 وحدة = 140
+      expect(m.amountForMonth(mar), 140.0);
       m.replaceMeterDevice(
           newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
-      expect(m.previousReadingForMonth(mar), 0,
-          reason: 'بعد الاستبدال يجب أن تبدأ قراءة مارس من الجهاز الجديد');
+      expect(m.amountForMonth(mar), 140.0, reason: 'المبلغ لا ينقص');
+      expect(m.meterNumberHistory.last['recordedOldReadingThisMonth'], 600);
+      // قراءة الجهاز الجديد تُضاف فوق استهلاك القديم
+      expect(recordReading(m, mar, 20), isTrue);
+      expect(m.amountForMonth(mar), 210.0, reason: '40 قديم + 20 جديد = 60 × 3.5');
+    });
+
+    test('لا يمكن إدخال آخر قراءة للعداد القديم أقل من قراءة مسجلة له', () {
+      recordReading(m, mar, 600);
+      expect(
+          () => m.replaceMeterDevice(
+              newDeviceSerial: 'NEW-1',
+              startReading: 0,
+              fromMonth: mar,
+              by: 'مسؤول',
+              oldFinalReading: 580),
+          throwsStateError);
+      expect(m.amountForMonth(mar), 140.0);
+      expect(m.currentDeviceSerial, '3001', reason: 'لم يحدث استبدال');
+    });
+
+    test('استهلاك العداد القديم حتى فكّه يُضاف لفاتورة الشهر (لا يضيع)', () {
+      // آخر قراءة مسجلة 560 (فبراير)، تعطّل منتصف مارس وهو على 590
+      m.replaceMeterDevice(
+          newDeviceSerial: 'NEW-1',
+          startReading: 0,
+          fromMonth: mar,
+          by: 'مسؤول',
+          oldFinalReading: 590);
+      expect(m.amountForMonth(mar), 105.0, reason: '30 وحدة من القديم قبل قراءة الجديد');
+      recordReading(m, mar, 20);
+      expect(m.amountForMonth(mar), 175.0, reason: '30 قديم + 20 جديد = 50 × 3.5');
+      final r = reload(m);
+      expect(r.amountForMonth(mar), 175.0);
+    });
+
+    test('لا يمكن الاستبدال من شهر قبل قراءات مسجلة', () {
+      recordReading(m, mar, 600);
+      expect(
+          () => m.replaceMeterDevice(
+              newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: feb, by: 'مسؤول'),
+          throwsStateError);
+    });
+
+    test('شهر عليه دفعات: قراءته مقفلة حتى للمسؤول', () {
+      // يناير مسدد بالكامل، فبراير جزئي
+      expect(recordReading(m, jan, 510), isFalse);
+      expect(recordReading(m, feb, 900), isFalse);
+      expect(m.amountForMonth(jan), 70.0);
+      expect(m.amountForMonth(feb), 140.0);
+    });
+
+    test('استبدال بدون قراءة للشهر: الشهر التالي يبدأ من الجهاز الجديد', () {
+      m.replaceMeterDevice(
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+      // مارس لم يُقرأ، أبريل قراءته 30 على الجهاز الجديد
+      expect(m.previousReadingForMonth(apr), 0);
+      recordReading(m, apr, 30);
+      expect(m.amountForMonth(apr), 105.0);
     });
 
     test('عملاء آخرون لا يتأثرون باستبدال عداد عميل', () {
@@ -363,6 +419,53 @@ void main() {
           newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
       expect(other.previousReadingForMonth(mar), 560);
       expect(other.currentDeviceSerial, '3002');
+    });
+  });
+
+  group('لا هللة تضيع', () {
+    test('مجموع الاستهلاك الحقيقي = مجموع الفواتير مع استبدالين', () {
+      final m = newMeter('Z', 'اختبار الحساب', '9001');
+      m.currentReading = 1000;
+      double realUsage = 0;
+
+      recordReading(m, jan, 1040); realUsage += 40;
+      recordReading(m, feb, 1075); realUsage += 35;
+      // مارس: القديم من 1075 إلى 1090 ثم تعطّل، والجديد من 0 إلى 12
+      m.replaceMeterDevice(newDeviceSerial: 'N1', startReading: 0,
+          fromMonth: mar, by: 'مسؤول', oldFinalReading: 1090);
+      recordReading(m, mar, 12); realUsage += 15 + 12;
+      recordReading(m, apr, 50); realUsage += 38;
+      // مايو: سُجّلت قراءة 70 ثم اكتُشف التلف، آخر قراءة فعلية 74، الجديد من 5 إلى 9
+      recordReading(m, may, 70);
+      m.replaceMeterDevice(newDeviceSerial: 'N2', startReading: 5,
+          fromMonth: may, by: 'مسؤول', oldFinalReading: 74);
+      recordReading(m, may, 9); realUsage += 24 + 4;
+
+      expect(realUsage, 168);
+      expect(m.totalBilledAmount, 168 * kTariff);
+      final r = reload(m);
+      expect(r.totalBilledAmount, 168 * kTariff);
+    });
+
+    test('مجموع المدفوع + المتبقي + المحفظة = مجموع ما دُفع فعلاً والفواتير', () {
+      final m = newMeter('W', 'محفظة', '9002');
+      m.currentReading = 0;
+      recordReading(m, jan, 10); // 35
+      recordReading(m, feb, 30); // 70
+      recordReading(m, mar, 31); // 3.5
+      double cashIn = 0;
+      payMonth(m, jan, 20, staff: 'موظف 1'); cashIn += 20;
+      payMonth(m, jan, 40, staff: 'موظف 2'); cashIn += 40; // 25 للمحفظة
+      payMonth(m, feb, 25, staff: 'موظف 1', fromWallet: true);
+      payMonth(m, feb, 45.55, staff: 'موظف 2'); cashIn += 45.55; // 0.55 للمحفظة
+      payMonth(m, mar, 0.33, staff: 'موظف 1'); cashIn += 0.33;
+
+      // كل هللة دخلت: إما سددت فواتير أو موجودة في المحفظة
+      expect(riyalsToHalalas(m.totalPaidAmount + m.walletBalance),
+          riyalsToHalalas(cashIn));
+      expect(riyalsToHalalas(m.totalUnpaidAmount),
+          riyalsToHalalas(m.totalBilledAmount - m.totalPaidAmount));
+      expect(m.remainingForMonth(mar), 3.17);
     });
   });
 }

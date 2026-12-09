@@ -532,6 +532,9 @@ class MeterRecord {
   Map<String, double> monthCurrentReadings;
   Map<String, List<Map<String, dynamic>>> monthPayments;
   Map<String, double> meterResetStartReadings;
+  // استهلاك الجهاز القديم في شهر الاستبدال (من آخر قراءة له حتى فكّه)،
+  // يُضاف لفاتورة ذلك الشهر حتى لا يضيع أي استهلاك.
+  Map<String, double> meterCarryOverConsumption;
   String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
   List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
@@ -575,6 +578,7 @@ class MeterRecord {
     Map<String, double>? monthCurrentReadings,
     Map<String, List<Map<String, dynamic>>>? monthPayments,
     Map<String, double>? meterResetStartReadings,
+    Map<String, double>? meterCarryOverConsumption,
     String? physicalDeviceSerial,
     List<Map<String, dynamic>>? meterNumberHistory,
     this.accountNumber = '',
@@ -604,6 +608,8 @@ class MeterRecord {
             monthPayments ?? <String, List<Map<String, dynamic>>>{},
         meterResetStartReadings =
             meterResetStartReadings ?? <String, double>{},
+        meterCarryOverConsumption =
+            meterCarryOverConsumption ?? <String, double>{},
         physicalDeviceSerial = physicalDeviceSerial ?? '',
         meterNumberHistory = meterNumberHistory ?? <Map<String, dynamic>>[];
 
@@ -665,6 +671,24 @@ class MeterRecord {
           }
         }
       }
+      // استبدال جهاز حدث بعد آخر قراءة (قراءة شهر الاستبدال تُفرَّغ عند
+      // الاستبدال، فأي قراءة لاحقة في نفس الشهر هي من الجهاز الجديد):
+      // القراءة السابقة هي قراءة بداية الجهاز الجديد وليست قراءة القديم.
+      String? latestResetMonth;
+      int? latestResetRank;
+      for (final m in meterResetStartReadings.keys) {
+        final r = _monthSortRank(m);
+        if (r != null && r <= targetRank) {
+          if (latestResetRank == null || r > latestResetRank) {
+            latestResetRank = r;
+            latestResetMonth = m;
+          }
+        }
+      }
+      if (latestResetMonth != null &&
+          (bestPrevRank == null || latestResetRank! > bestPrevRank)) {
+        return meterResetStartReadings[latestResetMonth]!;
+      }
       if (bestPrevMonth != null) {
         return monthCurrentReadings[bestPrevMonth]!;
       }
@@ -675,12 +699,101 @@ class MeterRecord {
   /// استبدال العداد الفيزيائي (تلف/تغيير) دون المساس بتاريخ الفواتير
   /// والدفعات السابقة. يُسجَّل الرقم القديم في سجل مستقل، وتبدأ القراءات
   /// التالية من قراءة بداية تشغيل الجهاز الجديد.
+  /// يضبط علامة "مسدد" حسب المبلغ الفعلي: إذا زادت الفاتورة بعد السداد
+  /// يصبح الشهر جزئياً، ولا يُعتبر مسدداً إلا إذا غطّت الدفعات كامل المبلغ.
+  void syncPaidStatus(String month) {
+    final amount = amountForMonth(month);
+    final paid = paidForMonth(month);
+    if (amount > 0 && paid + 0.001 >= amount) {
+      paidMonths.add(month);
+    } else if ((monthPayments[month] ?? const []).isNotEmpty) {
+      paidMonths.remove(month);
+    }
+  }
+
+  /// قراءة الشهر مقفلة إذا سُجّلت عليه أي دفعة.
+  /// (أول إدخال لقراءة شهر عليه دفعات مسموح لأنه لا يُنقص المبلغ أبداً.)
+  bool isMonthReadingLocked(String month) =>
+      monthCurrentReadings.containsKey(month) &&
+      ((monthPayments[month] ?? const []).isNotEmpty ||
+          paidMonths.contains(month));
+
+  /// هل يوجد شهر بعد [month] سُجّلت له قراءة؟
+  bool hasReadingAfterMonth(String month) {
+    final rank = _monthSortRank(month);
+    if (rank == null) return false;
+    for (final m in monthCurrentReadings.keys) {
+      final r = _monthSortRank(m);
+      if (r != null && r > rank) return true;
+    }
+    return false;
+  }
+
+  /// استهلاك الشهر = (القراءة الحالية − السابقة) + استهلاك الجهاز القديم المرحَّل.
+  double consumptionForMonth(String month, double currentReadingValue) {
+    final carry = meterCarryOverConsumption[month] ?? 0.0;
+    if (currentReadingValue == 0) return carry;
+    final diff = currentReadingValue - previousReadingForMonth(month);
+    return (diff > 0 ? diff : 0.0) + carry;
+  }
+
+  /// يتحقق من إمكانية الاستبدال ويرجع رسالة الخطأ، أو null إذا كان مسموحاً.
+  String? validateDeviceReplacement({
+    required String fromMonth,
+    double? oldFinalReading,
+  }) {
+    if (hasReadingAfterMonth(fromMonth)) {
+      return 'توجد قراءات مسجلة بعد شهر $fromMonth — اختر آخر شهر أو بعده.';
+    }
+    // قراءة مسجلة بالجهاز القديم في نفس الشهر دليل ثابت لا يُلغى:
+    // آخر قراءة للجهاز القديم لا يمكن أن تكون أقل منها.
+    final recorded = monthCurrentReadings[fromMonth];
+    if (recorded != null && recorded > 0 &&
+        oldFinalReading != null && oldFinalReading < recorded) {
+      return 'شهر $fromMonth فيه قراءة مسجلة ($recorded) بالعداد القديم، '
+          'ولا يمكن أن تكون آخر قراءة له أقل منها.';
+    }
+    if (oldFinalReading != null) {
+      final prevOld = monthPreviousReadings[fromMonth] ??
+          previousReadingForMonth(fromMonth);
+      if (oldFinalReading < prevOld) {
+        return 'آخر قراءة للعداد القديم ($oldFinalReading) أقل من آخر قراءة '
+            'مسجلة له (${prevOld.toStringAsFixed(2)}).';
+      }
+    }
+    return null;
+  }
+
+  /// استبدال العداد الفيزيائي (تلف/تغيير) دون المساس بتاريخ الفواتير
+  /// والدفعات السابقة. يُسجَّل الرقم القديم في سجل مستقل، وتبدأ القراءات
+  /// التالية من قراءة بداية تشغيل الجهاز الجديد.
+  ///
+  /// [oldFinalReading]: آخر قراءة على الجهاز القديم لحظة فكّه. الفرق بينها وبين
+  /// آخر قراءة مسجلة له يُضاف لفاتورة شهر الاستبدال حتى لا يضيع استهلاك.
+  /// إذا كان لشهر الاستبدال قراءة سابقة بالجهاز القديم تُلغى ليُعاد إدخالها.
   void replaceMeterDevice({
     required String newDeviceSerial,
     required double startReading,
     required String fromMonth,
     required String by,
+    double? oldFinalReading,
   }) {
+    final error = validateDeviceReplacement(
+        fromMonth: fromMonth, oldFinalReading: oldFinalReading);
+    if (error != null) throw StateError(error);
+
+    // آخر قراءة معروفة للجهاز القديم قبل هذا الشهر
+    final double prevOld =
+        monthPreviousReadings[fromMonth] ?? previousReadingForMonth(fromMonth);
+    // القراءة المسجلة بالجهاز القديم لهذا الشهر (إن وجدت) لا تُلغى، بل تصبح
+    // جزءاً ثابتاً من استهلاك الشهر. لا يمكن أن ينقص المبلغ بالاستبدال.
+    final double? recordedOld = (monthCurrentReadings[fromMonth] ?? 0) > 0
+        ? monthCurrentReadings[fromMonth]
+        : null;
+    final double? effectiveOldFinal = oldFinalReading ?? recordedOld;
+    final double carried =
+        effectiveOldFinal == null ? 0.0 : effectiveOldFinal - prevOld;
+
     // رقم العداد (حساب/هوية العميل) لا يتغيّر أبداً. يتغيّر فقط الرقم
     // التسلسلي للجهاز الفيزيائي المركَّب فعلياً.
     meterNumberHistory.add({
@@ -688,21 +801,44 @@ class MeterRecord {
       'newDeviceSerial': newDeviceSerial,
       'fromMonth': fromMonth,
       'startReading': startReading,
+      'oldLastRecordedReading': prevOld,
+      'oldFinalReading': effectiveOldFinal,
+      'carriedConsumption': carried,
+      if (recordedOld != null) 'recordedOldReadingThisMonth': recordedOld,
       'by': by,
       'date': formatFullTimestamp(DateTime.now()),
     });
+
+    // قراءة الجهاز القديم لهذا الشهر محفوظة في السجل أعلاه وفي الاستهلاك
+    // المرحَّل، وتُفرَّغ خانة الشهر لتستقبل قراءة الجهاز الجديد فقط.
+    final double amountBefore = amountForMonth(fromMonth);
+    monthPreviousReadings.remove(fromMonth);
+    monthCurrentReadings.remove(fromMonth);
+
     meterResetStartReadings[fromMonth] = startReading;
+    if (carried > 0) {
+      meterCarryOverConsumption[fromMonth] =
+          (meterCarryOverConsumption[fromMonth] ?? 0.0) + carried;
+      if (!billedMonths.contains(fromMonth)) billedMonths.add(fromMonth);
+      normalizeMonthsSequence();
+      final double carriedAmount =
+          double.parse((carried * tariffPerUnit).toStringAsFixed(2));
+      // المبلغ لا ينقص أبداً بسبب الاستبدال
+      customMonthAmounts[fromMonth] =
+          carriedAmount > amountBefore ? carriedAmount : amountBefore;
+    }
+    syncPaidStatus(fromMonth);
     physicalDeviceSerial = newDeviceSerial;
+    currentReading = startReading;
   }
 
   double standardAmountForMonth(String month) {
     if (!billedMonths.contains(month)) return 0.0;
-    if (!monthCurrentReadings.containsKey(month)) return 0.0;
-    final prev = previousReadingForMonth(month);
-    final curr = monthCurrentReadings[month]!;
-    if (curr == 0) return 0.0;
-    final diff = curr - prev;
-    final cons = diff > 0 ? diff : 0.0;
+    if (!monthCurrentReadings.containsKey(month)) {
+      final carry = meterCarryOverConsumption[month] ?? 0.0;
+      return double.parse((carry * tariffPerUnit).toStringAsFixed(2));
+    }
+    final cons = consumptionForMonth(month, monthCurrentReadings[month]!);
     return double.parse((cons * tariffPerUnit).toStringAsFixed(2));
   }
 
@@ -825,6 +961,7 @@ class MeterRecord {
         'monthCurrentReadings': monthCurrentReadings,
         'monthPayments': monthPayments,
         'meterResetStartReadings': meterResetStartReadings,
+        'meterCarryOverConsumption': meterCarryOverConsumption,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -889,6 +1026,13 @@ class MeterRecord {
             (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
       });
     }
+    final carryMap = <String, double>{};
+    if (json['meterCarryOverConsumption'] is Map) {
+      (json['meterCarryOverConsumption'] as Map).forEach((k, v) {
+        carryMap[k.toString()] =
+            (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0;
+      });
+    }
     final numberHistoryList = (json['meterNumberHistory'] is List)
         ? (json['meterNumberHistory'] as List)
             .whereType<Map>()
@@ -929,6 +1073,7 @@ class MeterRecord {
       monthCurrentReadings: currReadingsMap,
       monthPayments: paymentsMap,
       meterResetStartReadings: resetReadingsMap,
+      meterCarryOverConsumption: carryMap,
       physicalDeviceSerial: (json['physicalDeviceSerial'] ?? '').toString(),
       meterNumberHistory: numberHistoryList,
       accountNumber: (json['accountNumber'] ?? '').toString(),
@@ -5362,6 +5507,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     String chosenMonth = defaultNextMonth;
     final oldDeviceSerial = meter.currentDeviceSerial;
     final confirmOldSerialCtrl = TextEditingController();
+    final oldFinalReadingCtrl = TextEditingController();
     final newNumberCtrl = TextEditingController();
     final startReadingCtrl = TextEditingController(text: '0');
 
@@ -5410,6 +5556,22 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       labelText:
                           'للتأكيد: اكتب الرقم التسلسلي المكتوب على العداد الحالي',
                       border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: oldFinalReadingCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText:
+                          'آخر قراءة على العداد القديم لحظة فكّه (آخر قراءة مسجلة: '
+                          '${meter.previousReadingForMonth(chosenMonth).toStringAsFixed(2)})',
+                      helperText:
+                          'الفرق يُضاف لفاتورة الشهر حتى لا يضيع أي استهلاك. '
+                          'اتركه فارغاً إذا كانت شاشة العداد تالفة ولا تُقرأ.',
+                      helperMaxLines: 2,
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -5485,6 +5647,22 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     _showSnack('أدخل قراءة ابتدائية صحيحة.', isError: true);
                     return;
                   }
+                  final oldFinalText = oldFinalReadingCtrl.text.trim();
+                  final double? oldFinal =
+                      oldFinalText.isEmpty ? null : double.tryParse(oldFinalText);
+                  if (oldFinalText.isNotEmpty && (oldFinal == null || oldFinal < 0)) {
+                    _showSnack('آخر قراءة للعداد القديم غير صحيحة.',
+                        isError: true);
+                    return;
+                  }
+                  final validation = meter.validateDeviceReplacement(
+                    fromMonth: chosenMonth,
+                    oldFinalReading: oldFinal,
+                  );
+                  if (validation != null) {
+                    _showSnack(validation, isError: true);
+                    return;
+                  }
                   Navigator.pop(ctx);
                   _confirmMeterReplace(
                     session,
@@ -5492,6 +5670,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     newDeviceSerial: newSerial,
                     startReading: startReading,
                     fromMonth: chosenMonth,
+                    oldFinalReading: oldFinal,
                   );
                 },
                 child: const Text('استبدال'),
@@ -5509,6 +5688,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     required String newDeviceSerial,
     required double startReading,
     required String fromMonth,
+    double? oldFinalReading,
   }) async {
     final oldDeviceSerial = meter.currentDeviceSerial;
     final bool? ok = await showDialog<bool>(
@@ -5537,12 +5717,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
     if (ok != true || !mounted) return;
 
-    meter.replaceMeterDevice(
-      newDeviceSerial: newDeviceSerial,
-      startReading: startReading,
-      fromMonth: fromMonth,
-      by: _actorLabel(session),
-    );
+    try {
+      meter.replaceMeterDevice(
+        newDeviceSerial: newDeviceSerial,
+        startReading: startReading,
+        fromMonth: fromMonth,
+        by: _actorLabel(session),
+        oldFinalReading: oldFinalReading,
+      );
+    } on StateError catch (e) {
+      _showSnack(e.message, isError: true);
+      return;
+    }
+    final carried = meter.meterCarryOverConsumption[fromMonth] ?? 0.0;
     _addLog(
       category: 'meter_replace',
       monthKey: fromMonth,
@@ -5551,7 +5738,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           'للعميل ${meter.clientName} (رقم العداد ${meter.meterNumber}، ثابت): '
           'تم استبدال الجهاز الفيزيائي رقمه التسلسلي $oldDeviceSerial بجهاز جديد '
           'رقمه التسلسلي $newDeviceSerial، بقراءة ابتدائية '
-          '${startReading.toStringAsFixed(2)} اعتباراً من شهر $fromMonth.',
+          '${startReading.toStringAsFixed(2)} اعتباراً من شهر $fromMonth. '
+          'آخر قراءة للعداد القديم: ${oldFinalReading?.toStringAsFixed(2) ?? 'غير مقروءة'}، '
+          'والاستهلاك المرحَّل لفاتورة الشهر: ${carried.toStringAsFixed(2)} وحدة.',
       actor: _actorLabel(session),
     );
     await _saveStore();
@@ -5622,9 +5811,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           final hasNewReading = enteredNew != null;
           final isValidReading =
               hasNewReading && (enteredNew == 0 || enteredNew >= autoPrevReading);
-          final consumption = (!isValidReading || enteredNew == 0)
+          final consumption = !isValidReading
               ? 0.0
-              : (enteredNew - autoPrevReading);
+              : meter.consumptionForMonth(chosenMonth, enteredNew);
           final tariff = _store.defaultUnitPrice;
           final computedAmount =
               double.parse((consumption * tariff).toStringAsFixed(2));
@@ -5782,18 +5971,24 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
 
+                  // شهر عليه دفعات: قراءته مقفلة نهائياً (حتى للمسؤول) حتى
+                  // لا يتغير مبلغ فاتورة تم تحصيل شيء منها.
+                  if (meter.isMonthReadingLocked(chosenMonth)) {
+                    _showSnack(
+                      'شهر $chosenMonth عليه دفعات مسجلة، وقراءته مقفلة ولا يمكن تعديلها.',
+                      isError: true,
+                    );
+                    return;
+                  }
+
                   final double prevLocked = autoPrevReading;
                   final double currNew = enteredNew;
-                  final double cons = (currNew == 0)
-                      ? 0.0
-                      : ((currNew - prevLocked) > 0
-                          ? (currNew - prevLocked)
-                          : 0.0);
+                  final double cons =
+                      meter.consumptionForMonth(chosenMonth, currNew);
                   final double tariffRate = _store.defaultUnitPrice;
 
-                  double monthBillAmount = (currNew == 0)
-                      ? 0.0
-                      : double.parse((cons * tariffRate).toStringAsFixed(2));
+                  double monthBillAmount =
+                      double.parse((cons * tariffRate).toStringAsFixed(2));
                   if (isAdmin && manualAmountCtrl.text.trim().isNotEmpty) {
                     final parsedManual =
                         double.tryParse(manualAmountCtrl.text.trim());
