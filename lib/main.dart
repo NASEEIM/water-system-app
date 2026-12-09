@@ -12065,10 +12065,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.shield, color: Color(0xFF0A2540)),
-              SizedBox(width: 8),
+              const Icon(Icons.shield, color: Color(0xFF0A2540)),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   onlySection == 'backup'
@@ -12076,7 +12076,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       : onlySection == 'security'
                           ? 'التحقق بخطوتين والجلسات والسجل الأمني'
                           : 'مركز تحكم المسؤول',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
