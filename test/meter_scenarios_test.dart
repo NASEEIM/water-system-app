@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:water_system_app/main.dart';
+import 'package:water_system_app/secure_store.dart';
 
 const double kTariff = 3.5; // سعر الوحدة الافتراضي في التطبيق
 
@@ -790,6 +791,38 @@ void main() {
       final store = DawadiyaStore.fromJson(old)..ensureOwnerAndDefaultAdmin();
       expect(store.adminUsername, 'owner');
       expect(store.adminAccounts.single.username, 'admin');
+    });
+  });
+
+  group('الحماية', () {
+    test('التشفير الجديد PBKDF2 والترقية من القديم', () {
+      final h = PasswordSecurityUtil.hashPassword('1234');
+      expect(h.startsWith('DAWADIYA_PBKDF2_V2\$'), isTrue);
+      expect(PasswordSecurityUtil.needsUpgrade(h), isFalse);
+      expect(PasswordSecurityUtil.needsUpgrade('1111'), isTrue);
+      expect(PasswordSecurityUtil.isHashed('1111'), isFalse);
+    });
+
+    test('النسخة الموقّعة: تُفتح بالكلمة الصحيحة وتُرفض عند التعديل', () {
+      final store = DawadiyaStore();
+      final data = jsonEncode(store.toJson());
+      final backup = SignedBackup.create(data, 'secret1');
+      final decoded = jsonDecode(backup) as Map<String, dynamic>;
+      expect(SignedBackup.isSigned(decoded), isTrue);
+      expect(SignedBackup.open(decoded, 'secret1'), data);
+      expect(SignedBackup.open(decoded, 'wrong'), isNull);
+      final tampered = Map<String, dynamic>.from(decoded)
+        ..['data'] = data.replaceFirst('owner', 'hacker');
+      expect(SignedBackup.open(tampered, 'secret1'), isNull);
+    });
+
+    test('رمز التحقق بخطوتين محفوظ مشفّراً', () {
+      final store = DawadiyaStore();
+      expect(PasswordSecurityUtil.isHashed(store.adminTwoFactorPin), isTrue);
+      expect(PasswordSecurityUtil.verifyPassword('2026', store.adminTwoFactorPin), isTrue);
+      final old = store.toJson()..['adminTwoFactorPin'] = '9999';
+      final loaded = DawadiyaStore.fromJson(old);
+      expect(PasswordSecurityUtil.verifyPassword('9999', loaded.adminTwoFactorPin), isTrue);
     });
   });
 }

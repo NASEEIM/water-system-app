@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -15,6 +16,7 @@ import 'staff_reading_screen.dart';
 import 'dawadiya_theme.dart';
 import 'sanaani_backgrounds.dart';
 import 'meter_import.dart';
+import 'secure_store.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
@@ -255,7 +257,11 @@ bool isStrongPassword(String password) {
 }
 
 class PasswordSecurityUtil {
+  // V1: تشفير قديم (يُقبل للتحقق فقط ثم يُرقّى تلقائياً)
   static const String _hashPrefix = 'DAWADIYA_PBKDF2_V1\$';
+  // V2: PBKDF2-HMAC-SHA256 حقيقي بملح عشوائي وعدد تكرارات كبير (بطيء عمداً ضد التخمين)
+  static const String _v2Prefix = 'DAWADIYA_PBKDF2_V2\$';
+  static const int _v2Iterations = 60000;
 
   static String _fnv1a64Hex(String input) {
     BigInt hash = BigInt.parse('cbf29ce484222325', radix: 16);
@@ -280,21 +286,54 @@ class PasswordSecurityUtil {
     return acc;
   }
 
-  static bool isHashed(String stored) => stored.startsWith(_hashPrefix);
+  static List<int> _pbkdf2(List<int> password, List<int> salt, int iterations) {
+    final hmac = Hmac(sha256, password);
+    final block = <int>[...salt, 0, 0, 0, 1];
+    var u = hmac.convert(block).bytes;
+    final out = List<int>.from(u);
+    for (int i = 1; i < iterations; i++) {
+      u = hmac.convert(u).bytes;
+      for (int j = 0; j < out.length; j++) {
+        out[j] ^= u[j];
+      }
+    }
+    return out;
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    int r = 0;
+    for (int i = 0; i < a.length; i++) {
+      r |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return r == 0;
+  }
+
+  static bool isHashed(String stored) =>
+      stored.startsWith(_v2Prefix) || stored.startsWith(_hashPrefix);
+
+  /// كلمة محفوظة كنص أو بالتشفير القديم: تُرقّى عند أول دخول ناجح
+  static bool needsUpgrade(String stored) => !stored.startsWith(_v2Prefix);
 
   static String hashPassword(String plainPassword) {
-    final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     final rnd = Random.secure();
-    final salt = _fnv1a64Hex(
-        'salt_${now}_${List.generate(16, (_) => rnd.nextInt(256)).join(',')}');
-    final digest = _stretchDigest(plainPassword, salt, 600);
-    return '$_hashPrefix$salt\$$digest';
+    final salt = List<int>.generate(16, (_) => rnd.nextInt(256));
+    final dk = _pbkdf2(utf8.encode(plainPassword), salt, _v2Iterations);
+    return '$_v2Prefix$_v2Iterations\$${base64Encode(salt)}\$${base64Encode(dk)}';
   }
 
   static bool verifyPassword(String plainPassword, String stored) {
     if (stored.isEmpty) return false;
-    if (!isHashed(stored)) {
-      return plainPassword == stored;
+    if (stored.startsWith(_v2Prefix)) {
+      final parts = stored.substring(_v2Prefix.length).split('\$');
+      if (parts.length != 3) return false;
+      final iters = int.tryParse(parts[0]) ?? 0;
+      if (iters <= 0) return false;
+      final dk = _pbkdf2(utf8.encode(plainPassword), base64Decode(parts[1]), iters);
+      return _constantTimeEquals(base64Encode(dk), parts[2]);
+    }
+    if (!stored.startsWith(_hashPrefix)) {
+      return _constantTimeEquals(plainPassword, stored);
     }
     final rest = stored.substring(_hashPrefix.length);
     final idx = rest.indexOf('\$');
@@ -302,7 +341,7 @@ class PasswordSecurityUtil {
     final salt = rest.substring(0, idx);
     final expectedDigest = rest.substring(idx + 1);
     final actualDigest = _stretchDigest(plainPassword, salt, 600);
-    return actualDigest == expectedDigest;
+    return _constantTimeEquals(actualDigest, expectedDigest);
   }
 }
 
@@ -1724,6 +1763,8 @@ class DawadiyaStore {
   String adminAvatarPath = '';
   // سجل أرقام الفاتورة: كل تغيير يسري من شهر معيّن، والأشهر السابقة تبقى بأرقامها
   List<Map<String, dynamic>> invoicePhonesHistory = [];
+  // قفل محاولات الدخول لكل حساب على حدة (بدل القفل الشامل)
+  Map<String, SecurityLockState> accountLocks = {};
   // المسؤولون تحت المالك
   List<AdminAccount> adminAccounts = [];
   // طلبات موافقة المالك على العمليات الحساسة
@@ -1769,7 +1810,7 @@ class DawadiyaStore {
           ? const []
           : invoicePhonesFor('${kArabicMonthNames[11]} 9999');
   bool adminTwoFactorEnabled = false;
-  String adminTwoFactorPin = '2026';
+  String adminTwoFactorPin = PasswordSecurityUtil.hashPassword('2026');
   double defaultUnitPrice = 3.5;
   String kuraimiAccount = '';
   String jaibWalletAccount = '';
@@ -1799,6 +1840,7 @@ class DawadiyaStore {
         'adminAvatarPath': adminAvatarPath,
         'invoicePhonesHistory': invoicePhonesHistory,
         'adminAccounts': adminAccounts.map((e) => e.toJson()).toList(),
+        'accountLocks': accountLocks.map((k, v) => MapEntry(k, v.toJson())),
         'approvalRequests': approvalRequests,
         'adminTwoFactorEnabled': adminTwoFactorEnabled,
         'adminTwoFactorPin': adminTwoFactorPin,
@@ -1835,6 +1877,11 @@ class DawadiyaStore {
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
     s.adminPhone = (json['adminPhone'] ?? '').toString();
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
+    if (json['accountLocks'] is Map) {
+      s.accountLocks = (json['accountLocks'] as Map).map((k, v) => MapEntry(
+          k.toString(),
+          SecurityLockState.fromJson(Map<String, dynamic>.from(v as Map))));
+    }
     if (json['adminAccounts'] is List) {
       s.adminAccounts = (json['adminAccounts'] as List)
           .whereType<Map>()
@@ -1857,6 +1904,9 @@ class DawadiyaStore {
         ? json['adminTwoFactorEnabled'] as bool
         : false;
     s.adminTwoFactorPin = (json['adminTwoFactorPin'] ?? '2026').toString();
+    if (!PasswordSecurityUtil.isHashed(s.adminTwoFactorPin)) {
+      s.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(s.adminTwoFactorPin);
+    }
     s.defaultUnitPrice = (json['defaultUnitPrice'] ?? 3.5).toDouble();
     s.kuraimiAccount = (json['kuraimiAccount'] ?? '').toString();
     s.jaibWalletAccount = (json['jaibWalletAccount'] ?? '').toString();
@@ -2793,8 +2843,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Future<void> _loadStore() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
+    // البيانات محفوظة مشفّرة (وتُنقل البيانات القديمة غير المشفّرة تلقائياً)
+    final raw = await SecureDataStore.read(_storageKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -2806,6 +2856,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         _store = DawadiyaStore();
       }
       _store.ensureOwnerAndDefaultAdmin();
+      // القفل الشامل القديم لم يعد مستخدماً (القفل الآن لكل حساب)
+      _store.securityLock.lockedUntil = null;
+      _store.securityLock.failedAttempts = 0;
     } else {
       _store.ensureOwnerAndDefaultAdmin();
       _addLog(
@@ -2827,8 +2880,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     for (final m in _store.meters) {
       m.normalizeMonthsSequence();
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(_store.toJson()));
+    await SecureDataStore.write(_storageKey, jsonEncode(_store.toJson()));
     if (!persistOnly && mounted) {
       setState(() {});
     }
@@ -2878,14 +2930,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     }
   }
 
-  Future<void> _recordFailedAttempt(String label) async {
-    final lock = _store.securityLock;
+  SecurityLockState _lockFor(String key) => _store.accountLocks
+      .putIfAbsent(key.trim().toLowerCase(), () => SecurityLockState());
+
+  String _lockedMsg(SecurityLockState l) =>
+      'تم إيقاف الدخول لهذا الحساب مؤقتاً بسبب محاولات خاطئة. الوقت المتبقي: ${_formatDuration(l.remainingLock)}';
+
+  /// محاولة فاشلة: القفل يخص هذا الحساب فقط (لا يتأثر باقي المستخدمين)
+  Future<void> _recordFailedAttempt(String label, {required String key}) async {
+    final lock = _lockFor(key);
     lock.failedAttempts += 1;
-    if (lock.failedAttempts < 3) {
-      final remaining = 3 - lock.failedAttempts;
-      await _saveStore();
+    if (lock.failedAttempts < 5) {
+      final remaining = 5 - lock.failedAttempts;
+      await _saveStore(persistOnly: true);
       _showSnack(
-        'بيانات الدخول غير صحيحة. محاولة رقم ${lock.failedAttempts} من 3 — متبقي لك $remaining محاولات (يسري الحظر على جميع الحسابات).',
+        'بيانات الدخول غير صحيحة. متبقي $remaining محاولات قبل إيقاف الدخول لهذا الحساب مؤقتاً.',
         isError: true,
       );
     } else {
@@ -2893,33 +2952,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       final dur = _lockDurationForLevel(lock.escalationLevel);
       lock.lockedUntil = DateTime.now().add(dur);
       lock.failedAttempts = 0;
-
-      _addLog(
-        category: 'general',
-        monthKey: _selectedMonthFilter,
-        title: 'تنبيه أمني: حظر شامل لمحاولات الدخول',
-        details:
-            'تم تجاوز المحاولات الخاطئة (المستوى ${lock.escalationLevel}) للمدخل "$label" وتم حظر جميع محاولات الدخول مؤقتاً لمدة ${_formatDuration(dur)}.',
-        actor: 'النظام الأمني',
+      _addSecurityEvent(
+        eventType: 'إيقاف مؤقت لحساب',
+        description:
+            'تجاوز المحاولات الخاطئة للحساب "$label" (المستوى ${lock.escalationLevel})، وأوقف الدخول له ${_formatDuration(dur)}.',
       );
-      await _saveStore();
-      _showSnack(
-        'تم تجاوز المحاولات المسموحة! تم حظر جميع محاولات الدخول لمدة ${_formatDuration(dur)}.',
-        isError: true,
-      );
+      await _saveStore(persistOnly: true);
+      _showSnack(_lockedMsg(lock), isError: true);
     }
   }
 
   Future<void> _handleCustomerLogin() async {
-    final lock = _store.securityLock;
-    if (lock.isLocked) {
-      _showSnack(
-        'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(lock.remainingLock)}',
-        isError: true,
-      );
-      return;
-    }
-
     final cName = _clientNameCtrl.text.trim();
     final mNum = _meterNumCtrl.text.trim();
     final p = _passCtrl.text;
@@ -2927,6 +2970,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     if (cName.isEmpty || mNum.isEmpty || p.isEmpty) {
       _showSnack('يرجى إدخال اسم العميل، رقم العداد، وكلمة المرور.',
           isError: true);
+      return;
+    }
+    final lock = _lockFor('c:$mNum');
+    if (lock.isLocked) {
+      _showSnack(_lockedMsg(lock), isError: true);
       return;
     }
 
@@ -2941,14 +2989,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     }
 
     if (matchedMeter == null) {
-      await _recordFailedAttempt('عميل: $cName / $mNum');
+      await _recordFailedAttempt('عميل: $cName / $mNum', key: 'c:$mNum');
       return;
     }
 
     lock.failedAttempts = 0;
+    lock.escalationLevel = 0;
     lock.lockedUntil = null;
-    // ترقية كلمة المرور القديمة المحفوظة كنص إلى صيغة مشفّرة (بدون أي تغيير على العميل)
-    if (!PasswordSecurityUtil.isHashed(matchedMeter.password)) {
+    // ترقية كلمة المرور القديمة (نص أو تشفير قديم) إلى التشفير الحالي القوي
+    if (PasswordSecurityUtil.needsUpgrade(matchedMeter.password)) {
       matchedMeter.password = PasswordSecurityUtil.hashPassword(p);
     }
     await _saveStore(persistOnly: true);
@@ -3108,7 +3157,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   _store.adminPassword,
                 );
                 final pinOk = !_store.adminTwoFactorEnabled ||
-                    pinCtrl.text.trim() == _store.adminTwoFactorPin.trim();
+                    PasswordSecurityUtil.verifyPassword(
+                        pinCtrl.text.trim(), _store.adminTwoFactorPin);
                 if (!passOk || !pinOk) {
                   setLocal(() {
                     err = !passOk
@@ -3244,25 +3294,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             errorMsg = null;
                           });
                           await _loadStore();
-                          if (_store.securityLock.isLocked) {
+                          final u = userCtrl.text.trim();
+                          final p = passCtrl.text;
+                          final sLock = _lockFor('s:$u');
+                          if (sLock.isLocked) {
                             setLocal(() {
                               submitting = false;
-                              errorMsg =
-                                  'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}';
+                              errorMsg = _lockedMsg(sLock);
                             });
                             return;
                           }
-                          final u = userCtrl.text.trim();
-                          final p = passCtrl.text;
 
                           if (!isValidMultilingualUsername(u) || p.isEmpty) {
-                            await _recordFailedAttempt(
-                                'موظف (إدخال ناقص/غير صالح): $u');
                             setLocal(() {
                               submitting = false;
-                              errorMsg = _store.securityLock.isLocked
-                                  ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
-                                  : 'يرجى إدخال اسم مستخدم صحيح وكلمة المرور.';
+                              errorMsg = 'يرجى إدخال اسم مستخدم صحيح وكلمة المرور.';
                             });
                             return;
                           }
@@ -3278,11 +3324,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           }
 
                           if (matchedStaff == null) {
-                            await _recordFailedAttempt('موظف: $u');
+                            await _recordFailedAttempt('موظف: $u', key: 's:$u');
                             setLocal(() {
                               submitting = false;
-                              errorMsg = _store.securityLock.isLocked
-                                  ? 'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}'
+                              errorMsg = sLock.isLocked
+                                  ? _lockedMsg(sLock)
                                   : 'بيانات دخول الموظف غير صحيحة أو غير مسجلة.';
                             });
                             return;
@@ -3297,8 +3343,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             return;
                           }
 
-                          _store.securityLock.failedAttempts = 0;
-                          _store.securityLock.lockedUntil = null;
+                          sLock.failedAttempts = 0;
+                          sLock.escalationLevel = 0;
+                          sLock.lockedUntil = null;
+                          if (PasswordSecurityUtil.needsUpgrade(matchedStaff.password)) {
+                            matchedStaff.password = PasswordSecurityUtil.hashPassword(p);
+                          }
                           _addLog(
                             category: 'staff_ops',
                             monthKey: _selectedMonthFilter,
@@ -3443,6 +3493,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     : () async {
                         final u = userCtrl.text.trim();
                         final p = passCtrl.text;
+                        final aLock = _lockFor('a:$u');
+                        if (aLock.isLocked) {
+                          setLocal(() => errMsg = _lockedMsg(aLock));
+                          return;
+                        }
                         // المالك: الحساب الأساسي. المسؤولون: من قائمة المالك.
                         AdminAccount? matchedAdmin;
                         for (final a in _store.adminAccounts) {
@@ -3460,12 +3515,20 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         final passwordMatch = ownerPass || matchedAdmin != null;
                         final twoFactorMatch = matchedAdmin != null ||
                             !_store.adminTwoFactorEnabled ||
-                            twoFactorCtrl.text.trim() ==
-                                _store.adminTwoFactorPin.trim();
+                            PasswordSecurityUtil.verifyPassword(
+                                twoFactorCtrl.text.trim(), _store.adminTwoFactorPin);
 
                         if (usernameMatch && passwordMatch && twoFactorMatch) {
-                          _store.securityLock.failedAttempts = 0;
-                          _store.securityLock.lockedUntil = null;
+                          aLock.failedAttempts = 0;
+                          aLock.escalationLevel = 0;
+                          aLock.lockedUntil = null;
+                          if (matchedAdmin != null &&
+                              PasswordSecurityUtil.needsUpgrade(matchedAdmin.password)) {
+                            matchedAdmin.password = PasswordSecurityUtil.hashPassword(p);
+                          } else if (matchedAdmin == null &&
+                              PasswordSecurityUtil.needsUpgrade(_store.adminPassword)) {
+                            _store.adminPassword = PasswordSecurityUtil.hashPassword(p);
+                          }
                           final now = DateTime.now();
                           final nowStr = formatFullTimestamp(now);
                           final account = matchedAdmin?.username ?? _store.adminUsername;
@@ -3523,11 +3586,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             description:
                                 'محاولة دخول فاشلة لحساب المسؤول باسم: "$u".',
                           );
-                          await _recordFailedAttempt('مسؤول: $u');
+                          await _recordFailedAttempt('مسؤول: $u', key: 'a:$u');
                           setLocal(() {
-                            if (_store.securityLock.isLocked) {
-                              errMsg =
-                                  'تم حظر جميع محاولات الدخول مؤقتاً: ${_formatDuration(_store.securityLock.remainingLock)}';
+                            if (aLock.isLocked) {
+                              errMsg = _lockedMsg(aLock);
                             } else if (usernameMatch &&
                                 passwordMatch &&
                                 !twoFactorMatch) {
@@ -3559,6 +3621,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     final accountCtrl = TextEditingController(text: _meterNumCtrl.text.trim());
     final emailCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
     final newPassCtrl = TextEditingController();
 
     await showDialog(
@@ -3582,6 +3645,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
                   labelText: 'البريد الإلكتروني المسجل للعميل',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'رقم الجوال المسجل (للتحقق)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -3614,20 +3687,34 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 );
                 return;
               }
+              final fLock = _lockFor('f:$acc');
+              if (fLock.isLocked) {
+                _showSnack(_lockedMsg(fLock), isError: true);
+                return;
+              }
+              final phone = phoneCtrl.text.trim();
               MeterRecord? target;
               for (final m in _store.meters) {
                 final idMatch = m.meterUsername == acc || m.meterNumber == acc;
-                final mailMatch = m.email.trim().toLowerCase() == mail;
-                if (idMatch && mailMatch) {
+                final mailMatch = m.email.trim().isNotEmpty &&
+                    m.email.trim().toLowerCase() == mail;
+                // إذا كان للعميل رقم جوال مسجل فيجب أن يطابق (تحقق إضافي)
+                final phoneMatch = m.phone.trim().isEmpty || m.phone.trim() == phone;
+                if (idMatch && mailMatch && phoneMatch) {
                   target = m;
                   break;
                 }
               }
               if (target == null) {
+                await _recordFailedAttempt('استعادة كلمة مرور: $acc', key: 'f:$acc');
                 _showSnack(
-                  'لم يتم العثور على حساب عميل مطابق لهذا البريد الإلكتروني.',
+                  'البيانات غير مطابقة لحساب مسجل (رقم العداد، البريد، والجوال).',
                   isError: true,
                 );
+                return;
+              }
+              if (np.length < 4) {
+                _showSnack('كلمة المرور 4 أرقام أو أحرف على الأقل.', isError: true);
                 return;
               }
               target.password = PasswordSecurityUtil.hashPassword(np);
@@ -6478,7 +6565,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     double lastReading = 0,
     double openingBalance = 0,
     String password = '',
+    String? defaultPasswordHash,
   }) {
+    final custom = password.trim().length >= 4;
     return MeterRecord(
       id: '${DateTime.now().microsecondsSinceEpoch}$meterNumber',
       clientName: name,
@@ -6488,8 +6577,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       zoneName: zone,
       squareName: square,
       phone: phone,
-      password: PasswordSecurityUtil.hashPassword(
-          password.trim().length >= 4 ? password.trim() : '1111'),
+      // كلمة المرور الافتراضية تُشفَّر مرة واحدة لكل عملية استيراد (أسرع مع آلاف العدادات)
+      password: custom
+          ? PasswordSecurityUtil.hashPassword(password.trim())
+          : (defaultPasswordHash ?? PasswordSecurityUtil.hashPassword('1111')),
       previousReading: lastReading,
       currentReading: lastReading,
       tariffPerUnit: _store.defaultUnitPrice,
@@ -6602,8 +6693,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       ),
     );
     if (ok != true) return;
+    final defaultHash = PasswordSecurityUtil.hashPassword('1111');
     for (final r in result.ready) {
       _store.meters.add(_newImportedMeter(
+        defaultPasswordHash: defaultHash,
         name: r.clientName,
         meterNumber: r.meterNumber,
         accountNumber: r.accountNumber,
@@ -6795,6 +6888,42 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         ],
       );
     });
+  }
+
+  Future<String?> _askBackupPassword(String title, String hint) async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(hint, style: TextStyle(fontSize: 13, color: DawadiyaColors.muted)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('متابعة')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    if (ctrl.text.trim().length < 4) {
+      _showSnack('كلمة الحماية 4 أحرف على الأقل.', isError: true);
+      return null;
+    }
+    return ctrl.text.trim();
   }
 
   int get _pendingApprovals =>
@@ -13310,7 +13439,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final adminUserCtrl = TextEditingController(text: _store.adminUsername);
     final adminEmailCtrl = TextEditingController(text: _store.adminEmail);
     final adminPassCtrl = TextEditingController();
-    final pinCtrl = TextEditingController(text: _store.adminTwoFactorPin);
+    final pinCtrl = TextEditingController(); // الرمز مشفّر ولا يُعرض
     bool twoFaEnabled = _store.adminTwoFactorEnabled;
 
     final staffNameCtrl = TextEditingController();
@@ -13486,7 +13615,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             onPressed: () async {
                               _store.adminTwoFactorEnabled = twoFaEnabled;
                               if (pinCtrl.text.trim().isNotEmpty) {
-                                _store.adminTwoFactorPin = pinCtrl.text.trim();
+                                _store.adminTwoFactorPin =
+                                    PasswordSecurityUtil.hashPassword(pinCtrl.text.trim());
                               }
                               _addSecurityEvent(
                                 eventType: 'إعدادات التحقق بخطوتين',
@@ -13499,12 +13629,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             child: const Text('حفظ إعدادات 2FA'),
                           ),
                         ),
-                        if (_store.securityLock.isLocked) ...[
+                        if (_store.securityLock.isLocked ||
+                            _store.accountLocks.values.any((l) => l.isLocked)) ...[
                           const SizedBox(width: 8),
                           OutlinedButton(
                             onPressed: () async {
                               _store.securityLock.failedAttempts = 0;
                               _store.securityLock.lockedUntil = null;
+                              _store.accountLocks.clear();
                               _addSecurityEvent(
                                 eventType: 'فك الحظر المؤقت',
                                 description:
@@ -13714,8 +13846,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     const SizedBox(height: 10),
                     FilledButton.icon(
                       onPressed: () async {
-                        final jsonStr = const JsonEncoder.withIndent('  ')
-                            .convert(_store.toJson());
+                        final protect = await _askBackupPassword(
+                            'كلمة حماية النسخة',
+                            'اختر كلمة تحمي النسخة من التعديل. ستُطلب عند الاستعادة.');
+                        if (protect == null) return;
+                        final jsonStr = SignedBackup.create(
+                            jsonEncode(_store.toJson()), protect);
                         final restoreCtrl = TextEditingController(text: jsonStr);
                         _addSecurityEvent(
                           eventType: 'تصدير نسخة احتياطية',
@@ -13746,9 +13882,46 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               FilledButton(
                                 onPressed: () async {
                                   try {
-                                    final parsed = jsonDecode(restoreCtrl.text)
+                                    final decoded = jsonDecode(restoreCtrl.text)
                                         as Map<String, dynamic>;
+                                    Map<String, dynamic> parsed;
+                                    if (SignedBackup.isSigned(decoded)) {
+                                      final pw = await _askBackupPassword(
+                                          'كلمة حماية النسخة',
+                                          'أدخل الكلمة التي اخترتها عند إنشاء النسخة.');
+                                      if (pw == null) return;
+                                      final data = SignedBackup.open(decoded, pw);
+                                      if (data == null) {
+                                        _showSnack(
+                                            'النسخة معدّلة أو كلمة الحماية خاطئة — رُفضت الاستعادة.',
+                                            isError: true);
+                                        return;
+                                      }
+                                      parsed = jsonDecode(data) as Map<String, dynamic>;
+                                    } else {
+                                      // نسخة قديمة بلا توقيع: لا يمكن التأكد من سلامتها
+                                      if (!mounted) return;
+                                      final ok = await showDialog<bool>(
+                                        context: context,
+                                        builder: (c) => AlertDialog(
+                                          title: const Text('نسخة غير موقّعة'),
+                                          content: const Text(
+                                              'هذه نسخة قديمة بدون توقيع، ولا يمكن التأكد أنها لم تُعدَّل. هل تريد الاستعادة على مسؤوليتك؟'),
+                                          actions: [
+                                            TextButton(
+                                                onPressed: () => Navigator.pop(c, false),
+                                                child: const Text('إلغاء')),
+                                            FilledButton(
+                                                onPressed: () => Navigator.pop(c, true),
+                                                child: const Text('استعادة')),
+                                          ],
+                                        ),
+                                      );
+                                      if (ok != true) return;
+                                      parsed = decoded;
+                                    }
                                     _store = DawadiyaStore.fromJson(parsed);
+                                    _store.ensureOwnerAndDefaultAdmin();
                                     _addSecurityEvent(
                                       eventType: 'استعادة نسخة احتياطية',
                                       description:
