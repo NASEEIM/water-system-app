@@ -5244,7 +5244,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final total = meter.totalUnpaidAmount;
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFFF4F9FF),
+      backgroundColor: DawadiyaColors.panel,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
@@ -5369,7 +5369,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     ];
     final method = await showModalBottomSheet<Map<String, String>>(
       context: context,
-      backgroundColor: const Color(0xFFF4F9FF),
+      backgroundColor: DawadiyaColors.panel,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => SafeArea(
@@ -5420,7 +5420,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFFF4F9FF),
+      backgroundColor: DawadiyaColors.panel,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => StatefulBuilder(
@@ -9032,8 +9032,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           icon: Icons.add,
                           label: 'إضافة عداد',
                           onTap: () async {
-                            final choice = await _pickFromList('إضافة عداد',
-                                ['إضافة عداد (كامل)', 'إضافة سريعة (متتابعة)'], '');
+                            final choice = await _pickAddMode();
                             if (choice == null) return;
                             if (choice.startsWith('إضافة سريعة')) {
                               await _openQuickAddPage(session);
@@ -9180,11 +9179,55 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  /// اختيار طريقة إضافة العداد بأزرار بنفس تنسيق أزرار الفلترة (واضحة في الوضعين)
+  Future<String?> _pickAddMode() {
+    Widget pill(BuildContext ctx, IconData icon, String label) => SizedBox(
+          height: 52,
+          width: double.infinity,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: DawadiyaColors.blue,
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: () => Navigator.pop(ctx, label),
+            icon: Icon(icon, size: 20),
+            label: Text(label,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+        );
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('إضافة عداد',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: DawadiyaColors.text)),
+              const SizedBox(height: 14),
+              pill(ctx, Icons.add_circle_outline, 'إضافة عداد (كامل)'),
+              const SizedBox(height: 10),
+              pill(ctx, Icons.flash_on, 'إضافة سريعة (متتابعة)'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<String?> _pickFromList(
       String title, List<String> options, String current) {
     return showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFFF4F9FF),
+      backgroundColor: DawadiyaColors.panel,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
@@ -9198,12 +9241,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             children: [
               Text(title,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: DawadiyaColors.text)),
               const SizedBox(height: 6),
               for (final o in options)
                 ListTile(
                   dense: true,
-                  title: Text(o, style: const TextStyle(fontSize: 14.5)),
+                  title: Text(o,
+                      style: TextStyle(fontSize: 14.5, color: DawadiyaColors.text)),
                   trailing: o == current
                       ? const Icon(Icons.check, color: DawadiyaColors.blue)
                       : null,
@@ -9334,7 +9381,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     await showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFFF4F9FF),
+      backgroundColor: DawadiyaColors.panel,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) {
