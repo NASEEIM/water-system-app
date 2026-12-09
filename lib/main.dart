@@ -1597,6 +1597,8 @@ class DawadiyaStore {
   String adminDisplayName = 'المسؤول العام';
   String adminPassword;
   String adminEmail;
+  String adminPhone = '';
+  String adminAvatarPath = '';
   bool adminTwoFactorEnabled = false;
   String adminTwoFactorPin = '2026';
   double defaultUnitPrice = 3.5;
@@ -1624,6 +1626,8 @@ class DawadiyaStore {
         'adminDisplayName': adminDisplayName,
         'adminPassword': adminPassword,
         'adminEmail': adminEmail,
+        'adminPhone': adminPhone,
+        'adminAvatarPath': adminAvatarPath,
         'adminTwoFactorEnabled': adminTwoFactorEnabled,
         'adminTwoFactorPin': adminTwoFactorPin,
         'defaultUnitPrice': defaultUnitPrice,
@@ -1657,6 +1661,8 @@ class DawadiyaStore {
         (json['adminUsername'] ?? json['ownerUsername'] ?? 'admin').toString();
     s.adminDisplayName =
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
+    s.adminPhone = (json['adminPhone'] ?? '').toString();
+    s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
     s.adminTwoFactorEnabled = json['adminTwoFactorEnabled'] is bool
         ? json['adminTwoFactorEnabled'] as bool
         : false;
@@ -2327,9 +2333,52 @@ class DawadiyaApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF0E6BA8),
+        colorSchemeSeed: DawadiyaColors.blue,
         scaffoldBackgroundColor: const Color(0xFFF3F7FA),
         fontFamily: 'Roboto',
+        // أزرار موحّدة في كل التطبيق: كبسولة بالأزرق، والثانوية بإطار أزرق
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: DawadiyaColors.blue,
+            foregroundColor: Colors.white,
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            textStyle: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: DawadiyaColors.blue,
+            foregroundColor: Colors.white,
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: DawadiyaColors.blue,
+            side: const BorderSide(color: DawadiyaColors.blue, width: 1.3),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            textStyle: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: DawadiyaColors.blue,
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: SegmentedButton.styleFrom(
+            selectedBackgroundColor: DawadiyaColors.ice,
+            selectedForegroundColor: DawadiyaColors.blue,
+          ),
+        ),
+        dialogTheme: DialogTheme(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        ),
       ),
       builder: (context, child) {
         return Directionality(
@@ -5229,17 +5278,24 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Widget _buildAdminSettingsPage(SessionInfo s, int pending) {
+    final hasAvatar = _store.adminAvatarPath.isNotEmpty &&
+        File(_store.adminAvatarPath).existsSync();
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
       children: [
         GlassCard(
+          onTap: () => _openAdminProfilePage(),
           child: Row(
             children: [
-              const CircleAvatar(
+              CircleAvatar(
                 radius: 30,
                 backgroundColor: DawadiyaColors.deep,
-                child: Icon(Icons.admin_panel_settings,
-                    color: Colors.white, size: 32),
+                backgroundImage:
+                    hasAvatar ? FileImage(File(_store.adminAvatarPath)) : null,
+                child: hasAvatar
+                    ? null
+                    : const Icon(Icons.admin_panel_settings,
+                        color: Colors.white, size: 32),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -5251,12 +5307,33 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             fontSize: 19,
                             fontWeight: FontWeight.w900,
                             color: DawadiyaColors.text)),
-                    Text('اسم المستخدم: ${_store.adminUsername}'),
+                    Text(_store.adminPhone.isEmpty
+                        ? 'اضغط لإضافة صورة ورقم جوال'
+                        : _store.adminPhone),
                   ],
                 ),
               ),
+              const Icon(Icons.edit, color: DawadiyaColors.blue),
             ],
           ),
+        ),
+        SettingsTile(
+          icon: Icons.tune,
+          title: 'إعدادات المشروع',
+          subtitle: 'سعر الوحدة، حسابات الدفع والتحويل',
+          onTap: _openProjectSettingsPage,
+        ),
+        SettingsTile(
+          icon: Icons.groups,
+          title: 'الموظفين',
+          subtitle: '${_store.staffAccounts.length} موظف — إضافة وتعديل وإيقاف',
+          onTap: _openStaffManagementPage,
+        ),
+        SettingsTile(
+          icon: Icons.build_circle_outlined,
+          title: 'الصيانة',
+          subtitle: 'مصروفات الصيانة وصور القطع والفواتير',
+          onTap: _openMaintenanceExpensesDialog,
         ),
         SettingsTile(
           icon: Icons.account_balance_wallet,
@@ -5273,10 +5350,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           onTap: _openAdminWalletRequestsModal,
         ),
         SettingsTile(
-          icon: Icons.lock,
-          title: 'تغيير كلمة مرور المسؤول',
-          subtitle: 'يتطلب كلمة المرور الحالية',
-          onTap: () => _openChangeOwnPasswordDialog(s),
+          icon: Icons.shield,
+          title: 'الخصوصية والأمان',
+          subtitle: 'اسم المستخدم، كلمة المرور، الجلسات، النسخ الاحتياطي',
+          onTap: _openPrivacySecurityPage,
         ),
         SettingsTile(
           icon: Icons.headset_mic,
@@ -5317,6 +5394,815 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         ),
       ],
     );
+  }
+
+  // ---------------- بطاقة المسؤول: صورة، اسم، جوال ----------------
+  Future<void> _openAdminProfilePage() {
+    final nameCtrl = TextEditingController(text: _store.adminDisplayName);
+    final phoneCtrl = TextEditingController(text: _store.adminPhone);
+    return _pushThemedPage('ملف المسؤول', 'الصورة والاسم ورقم الجوال', (setLocal) {
+      final hasAvatar = _store.adminAvatarPath.isNotEmpty &&
+          File(_store.adminAvatarPath).existsSync();
+      Future<void> pick(bool camera) async {
+        final path = await _pickImagePath(fromCamera: camera);
+        if (path == null || path.isEmpty) return;
+        _store.adminAvatarPath = path;
+        await _saveStore(persistOnly: true);
+        setLocal(() {});
+        if (mounted) setState(() {});
+      }
+
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              children: [
+                CircleAvatar(
+                  radius: 48,
+                  backgroundColor: DawadiyaColors.deep,
+                  backgroundImage:
+                      hasAvatar ? FileImage(File(_store.adminAvatarPath)) : null,
+                  child: hasAvatar
+                      ? null
+                      : const Icon(Icons.person, color: Colors.white, size: 48),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => pick(false),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('من الألبوم'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => pick(true),
+                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: const Text('الكاميرا'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (hasAvatar)
+                  TextButton(
+                    onPressed: () async {
+                      _store.adminAvatarPath = '';
+                      await _saveStore(persistOnly: true);
+                      setLocal(() {});
+                      if (mounted) setState(() {});
+                    },
+                    child: const Text('إزالة الصورة'),
+                  ),
+              ],
+            ),
+          ),
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'الاسم الظاهر',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'رقم الجوال',
+                    prefixIcon: Icon(Icons.phone_android),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final n = nameCtrl.text.trim();
+                    if (n.isEmpty) {
+                      _showSnack('الاسم مطلوب.', isError: true);
+                      return;
+                    }
+                    _store.adminDisplayName = n;
+                    _store.adminPhone = phoneCtrl.text.trim();
+                    _addLog(
+                      category: 'admin_ops',
+                      monthKey: _selectedMonthFilter,
+                      title: 'تحديث ملف المسؤول',
+                      details: 'تم تحديث اسم المسؤول ورقم جواله.',
+                      actor: 'المسؤول',
+                    );
+                    await _saveStore();
+                    setLocal(() {});
+                    if (mounted) setState(() {});
+                    _showSnack('تم الحفظ.');
+                  },
+                  icon: const Icon(Icons.save),
+                  label: const Text('حفظ'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  // ---------------- إعدادات المشروع ----------------
+  Future<void> _openProjectSettingsPage() {
+    return _pushThemedPage('إعدادات المشروع', 'السعر وحسابات الدفع', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          SettingsTile(
+            icon: Icons.water_drop,
+            title: 'سعر الوحدة',
+            subtitle: 'الحالي: ${_store.defaultUnitPrice.toStringAsFixed(2)} ر.ي للمتر المكعب',
+            onTap: () async {
+              await _editUnitPrice();
+              setLocal(() {});
+            },
+          ),
+          SettingsTile(
+            icon: Icons.account_balance,
+            title: 'حسابات الدفع والتحويل',
+            subtitle: 'الكريمي، جيب، وحساب آخر — تظهر للعميل عند الشحن والسداد',
+            onTap: () async {
+              await _editPaymentAccounts();
+              setLocal(() {});
+            },
+          ),
+        ],
+      );
+    });
+  }
+
+  Future<void> _editUnitPrice() async {
+    final ctrl = TextEditingController(
+        text: _store.defaultUnitPrice.toStringAsFixed(2));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('سعر الوحدة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'السعر (ر.ي) لكل متر مكعب',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text('يُطبق على القراءات الجديدة فقط؛ الفواتير الصادرة لا تتغير.',
+                style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final parsed = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
+    if (parsed == null || parsed <= 0) {
+      _showSnack('أدخل سعراً صحيحاً أكبر من صفر.', isError: true);
+      return;
+    }
+    final old = _store.defaultUnitPrice;
+    _store.defaultUnitPrice = parsed;
+    for (final m in _store.meters) {
+      m.tariffPerUnit = parsed;
+    }
+    _addLog(
+      category: 'general',
+      monthKey: _selectedMonthFilter,
+      title: 'تعديل سعر الوحدة — المسؤول',
+      details: 'سعر الوحدة: ${old.toStringAsFixed(2)} ← ${parsed.toStringAsFixed(2)} ر.ي.',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم حفظ سعر الوحدة.');
+  }
+
+  Future<void> _editPaymentAccounts() async {
+    final kuraimi = TextEditingController(text: _store.kuraimiAccount);
+    final jaib = TextEditingController(text: _store.jaibWalletAccount);
+    final other = TextEditingController(text: _store.customPaymentAccount);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حسابات الدفع والتحويل'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: kuraimi,
+                decoration: const InputDecoration(
+                    labelText: 'حساب بنك الكريمي', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: jaib,
+                decoration: const InputDecoration(
+                    labelText: 'حساب محفظة جيب', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: other,
+                decoration: const InputDecoration(
+                    labelText: 'حساب آخر (تحويل بنكي)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _store.kuraimiAccount = kuraimi.text.trim();
+    _store.jaibWalletAccount = jaib.text.trim();
+    _store.customPaymentAccount = other.text.trim();
+    _addLog(
+      category: 'general',
+      monthKey: _selectedMonthFilter,
+      title: 'تحديث حسابات الدفع والتحويل — المسؤول',
+      details: 'تم تحديث حسابات الدفع التي تظهر للعملاء.',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    _showSnack('تم حفظ حسابات الدفع.');
+  }
+
+  // ---------------- الموظفين ----------------
+  Future<void> _openStaffManagementPage() {
+    final nameCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final empCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    return _pushThemedPage('الموظفين', 'إضافة موظف وتعديل البيانات', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('إضافة موظف',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: DawadiyaColors.text)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم الموظف', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: userCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'كلمة المرور',
+                      helperText: '8 أحرف على الأقل مع حروف وأرقام',
+                      border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: empCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رقم الموظف', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رقم الجوال (يظهر في الفواتير التي يقرأها)',
+                      border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final err = _validateStaffInput(
+                        name: nameCtrl.text,
+                        username: userCtrl.text,
+                        password: passCtrl.text,
+                        empNo: empCtrl.text);
+                    if (err != null) {
+                      _showSnack(err, isError: true);
+                      return;
+                    }
+                    final st = StaffAccount(
+                      name: nameCtrl.text.trim(),
+                      employeeNumber: empCtrl.text.trim(),
+                      username: userCtrl.text.trim(),
+                      password: PasswordSecurityUtil.hashPassword(passCtrl.text.trim()),
+                      phone: phoneCtrl.text.trim(),
+                    );
+                    _store.staffAccounts.add(st);
+                    _addLog(
+                      category: 'admin_ops',
+                      monthKey: _selectedMonthFilter,
+                      title: 'إضافة موظف — ${st.name}',
+                      details: 'تمت إضافة الموظف ${st.name} (اسم المستخدم: ${st.username}، رقم: ${st.employeeNumber}).',
+                      actor: 'المسؤول',
+                    );
+                    await _saveStore();
+                    for (final c in [nameCtrl, userCtrl, passCtrl, empCtrl, phoneCtrl]) {
+                      c.clear();
+                    }
+                    setLocal(() {});
+                    if (mounted) setState(() {});
+                    _showSnack('تمت إضافة الموظف.');
+                  },
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('إضافة موظف'),
+                ),
+              ],
+            ),
+          ),
+          SettingsTile(
+            icon: Icons.manage_accounts,
+            title: 'تعديل بيانات الموظفين',
+            subtitle: '${_store.staffAccounts.length} موظف',
+            onTap: () async {
+              await _openStaffEditList();
+              setLocal(() {});
+            },
+          ),
+        ],
+      );
+    });
+  }
+
+  String? _validateStaffInput({
+    required String name,
+    required String username,
+    required String password,
+    required String empNo,
+    StaffAccount? editing,
+    bool passwordOptional = false,
+  }) {
+    if (name.trim().isEmpty) return 'اسم الموظف مطلوب.';
+    if (!isValidMultilingualUsername(username)) {
+      return 'اسم المستخدم غير صالح (بدون مسافات، حتى 64 حرفاً).';
+    }
+    final u = username.trim().toLowerCase();
+    final taken = _store.staffAccounts.any(
+            (a) => a != editing && a.username.trim().toLowerCase() == u) ||
+        _store.adminUsername.trim().toLowerCase() == u;
+    if (taken) return 'اسم المستخدم مستخدم مسبقاً.';
+    if (!(passwordOptional && password.trim().isEmpty) &&
+        !isStrongPassword(password.trim())) {
+      return 'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.';
+    }
+    if (empNo.trim().isNotEmpty &&
+        _store.staffAccounts.any(
+            (a) => a != editing && a.employeeNumber.trim() == empNo.trim())) {
+      return 'رقم الموظف مستخدم مسبقاً.';
+    }
+    return null;
+  }
+
+  Future<void> _openStaffEditList() {
+    return _pushThemedPage('تعديل بيانات الموظفين', 'اضغط على الموظف للتعديل', (setLocal) {
+      if (_store.staffAccounts.isEmpty) {
+        return const Center(
+            child: Text('لا يوجد موظفون بعد',
+                style: TextStyle(color: Colors.white, fontSize: 15)));
+      }
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          for (final st in _store.staffAccounts)
+            GlassCard(
+              accent: st.isActive ? DawadiyaColors.success : DawadiyaColors.danger,
+              onTap: () async {
+                await _editStaffDialog(st);
+                setLocal(() {});
+              },
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: DawadiyaColors.ice,
+                    child: Icon(st.isActive ? Icons.person : Icons.person_off,
+                        color: DawadiyaColors.blue),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(st.name,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: DawadiyaColors.text)),
+                        Text('${st.username} • رقم ${st.employeeNumber.isEmpty ? '-' : st.employeeNumber}',
+                            style: const TextStyle(fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  Text(st.isActive ? 'نشط' : 'موقوف',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: st.isActive
+                              ? DawadiyaColors.success
+                              : DawadiyaColors.danger)),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  Future<void> _editStaffDialog(StaffAccount st) async {
+    final nameCtrl = TextEditingController(text: st.name);
+    final userCtrl = TextEditingController(text: st.username);
+    final passCtrl = TextEditingController();
+    final empCtrl = TextEditingController(text: st.employeeNumber);
+    final phoneCtrl = TextEditingController(text: st.phone);
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('تعديل بيانات ${st.name}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم الموظف', border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: userCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم', border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)',
+                      border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: empCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رقم الموظف', border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رقم الجوال', border: OutlineInputBorder())),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(ctx, 'toggle'),
+                      icon: Icon(st.isActive ? Icons.pause_circle : Icons.play_circle),
+                      label: Text(st.isActive ? 'إيقاف الحساب' : 'تفعيل الحساب'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DawadiyaColors.danger,
+                        side: const BorderSide(color: DawadiyaColors.danger),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'delete'),
+                      icon: const Icon(Icons.delete_forever),
+                      label: const Text('حذف نهائي'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: const Text('حفظ التعديلات')),
+        ],
+      ),
+    );
+    if (action == null) return;
+    if (action == 'toggle') {
+      st.isActive = !st.isActive;
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: '${st.isActive ? 'تفعيل' : 'إيقاف'} حساب موظف — ${st.name}',
+        details: 'تم ${st.isActive ? 'تفعيل' : 'إيقاف'} حساب الموظف ${st.name} (${st.username}).',
+        actor: 'المسؤول',
+      );
+      await _saveStore();
+      if (mounted) setState(() {});
+      _showSnack(st.isActive ? 'تم تفعيل الحساب.' : 'تم إيقاف الحساب.');
+      return;
+    }
+    if (action == 'delete') {
+      if (!mounted) return;
+      final first = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('حذف نهائي'),
+          content: Text('هل تريد حذف الموظف ${st.name} نهائياً؟ لا يمكن التراجع.\n'
+              'اسمه يبقى في فواتير الأشهر التي قرأها وفي السجل.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('متابعة')),
+          ],
+        ),
+      );
+      if (first != true || !mounted) return;
+      final confirmCtrl = TextEditingController();
+      final second = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تأكيد الحذف'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('اكتب اسم المستخدم "${st.username}" للتأكيد:'),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: confirmCtrl,
+                  decoration: const InputDecoration(border: OutlineInputBorder())),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+                onPressed: () => Navigator.pop(
+                    ctx, confirmCtrl.text.trim() == st.username.trim()),
+                child: const Text('حذف نهائي')),
+          ],
+        ),
+      );
+      if (second != true) {
+        _showSnack('لم يتم الحذف.', isError: true);
+        return;
+      }
+      _store.staffAccounts.remove(st);
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'حذف موظف نهائياً — ${st.name}',
+        details: 'تم حذف حساب الموظف ${st.name} (${st.username}، رقم ${st.employeeNumber}) نهائياً.',
+        actor: 'المسؤول',
+      );
+      await _saveStore();
+      if (mounted) setState(() {});
+      _showSnack('تم حذف الموظف نهائياً.');
+      return;
+    }
+    // حفظ
+    final err = _validateStaffInput(
+      name: nameCtrl.text,
+      username: userCtrl.text,
+      password: passCtrl.text,
+      empNo: empCtrl.text,
+      editing: st,
+      passwordOptional: true,
+    );
+    if (err != null) {
+      _showSnack(err, isError: true);
+      return;
+    }
+    final oldUser = st.username;
+    st.name = nameCtrl.text.trim();
+    st.username = userCtrl.text.trim();
+    st.employeeNumber = empCtrl.text.trim();
+    st.phone = phoneCtrl.text.trim();
+    final passChanged = passCtrl.text.trim().isNotEmpty;
+    if (passChanged) {
+      st.password = PasswordSecurityUtil.hashPassword(passCtrl.text.trim());
+    }
+    _addLog(
+      category: 'admin_ops',
+      monthKey: _selectedMonthFilter,
+      title: 'تعديل بيانات موظف — ${st.name}',
+      details: 'تم تعديل بيانات الموظف ${st.name}'
+          '${oldUser != st.username ? ' | اسم المستخدم: $oldUser ← ${st.username}' : ''}'
+          '${passChanged ? ' | تم تغيير كلمة المرور' : ''}.',
+      actor: 'المسؤول',
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم حفظ بيانات الموظف.');
+  }
+
+  // ---------------- الخصوصية والأمان ----------------
+  Future<void> _openPrivacySecurityPage() {
+    return _pushThemedPage('الخصوصية والأمان', 'حماية حساب المسؤول والبيانات', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          SettingsTile(
+            icon: Icons.person_pin,
+            title: 'اسم المستخدم',
+            subtitle: _store.adminUsername,
+            onTap: () async {
+              await _changeAdminUsername();
+              setLocal(() {});
+            },
+          ),
+          SettingsTile(
+            icon: Icons.lock,
+            title: 'كلمة المرور',
+            subtitle: 'تتطلب كلمة المرور الحالية',
+            onTap: () => _openChangeOwnPasswordDialog(_session!),
+          ),
+          SettingsTile(
+            icon: Icons.email_outlined,
+            title: 'البريد الإلكتروني',
+            subtitle: _store.adminEmail.isEmpty ? 'غير مضاف' : _store.adminEmail,
+            onTap: () async {
+              await _changeAdminEmail();
+              setLocal(() {});
+            },
+          ),
+          SettingsTile(
+            icon: Icons.verified_user,
+            title: 'التحقق بخطوتين والجلسات',
+            subtitle: 'رمز PIN، الجلسات المسجلة، فك الحظر، السجل الأمني',
+            onTap: () => _openAdminControlCenterDialog(onlySection: 'security'),
+          ),
+          SettingsTile(
+            icon: Icons.backup,
+            title: 'النسخة الاحتياطية',
+            subtitle: 'إنشاء نسخة أو استعادتها',
+            onTap: () => _openAdminControlCenterDialog(onlySection: 'backup'),
+          ),
+        ],
+      );
+    });
+  }
+
+  Future<bool> _confirmAdminPassword(String title) async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          decoration: const InputDecoration(
+              labelText: 'كلمة المرور الحالية', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('متابعة')),
+        ],
+      ),
+    );
+    if (ok != true) return false;
+    if (!PasswordSecurityUtil.verifyPassword(ctrl.text, _store.adminPassword)) {
+      _showSnack('كلمة المرور الحالية غير صحيحة.', isError: true);
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _changeAdminUsername() async {
+    if (!await _confirmAdminPassword('تغيير اسم المستخدم')) return;
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: _store.adminUsername);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('اسم المستخدم الجديد'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final u = ctrl.text.trim();
+    if (!isValidAdminUsername(u)) {
+      _showSnack('اسم المستخدم غير صالح.', isError: true);
+      return;
+    }
+    if (_store.staffAccounts.any((a) => a.username.trim().toLowerCase() == u.toLowerCase())) {
+      _showSnack('اسم المستخدم مستخدم لموظف.', isError: true);
+      return;
+    }
+    final old = _store.adminUsername;
+    _store.adminUsername = u;
+    _addSecurityEvent(
+      eventType: 'تغيير اسم المستخدم',
+      description: 'تم تغيير اسم مستخدم المسؤول من $old إلى $u.',
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم تغيير اسم المستخدم.');
+  }
+
+  Future<void> _changeAdminEmail() async {
+    if (!await _confirmAdminPassword('تغيير البريد الإلكتروني')) return;
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: _store.adminEmail);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('البريد الإلكتروني'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final e = ctrl.text.trim();
+    if (e.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e)) {
+      _showSnack('البريد الإلكتروني غير صحيح.', isError: true);
+      return;
+    }
+    _store.adminEmail = e;
+    _addSecurityEvent(
+      eventType: 'تغيير البريد',
+      description: 'تم تحديث البريد الإلكتروني للمسؤول.',
+    );
+    await _saveStore();
+    _showSnack('تم حفظ البريد الإلكتروني.');
   }
 
   Widget _buildStaffShell(SessionInfo s) {
@@ -6671,96 +7557,64 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     const Divider(height: 14),
                   ],
-                  Row(
+                  // الترتيب: إضافة عداد ← الشهور ← المنطقة ← المربع (بنفس الشكل)
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 3.6,
                     children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: _selectedMonthFilter,
-                          decoration: const InputDecoration(
-                            labelText: 'فلترة الشهر والسنوات',
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                          ),
-                          items: ['جميع الشهور', ...monthsList]
-                              .map(
-                                (m) => DropdownMenuItem(
-                                  value: m,
-                                  child: Text(m),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedMonthFilter = v);
-                            }
-                          },
-                        ),
-                      ),
-                      if (canAddMeter) ...[
-                        const SizedBox(width: 10),
-                        FilledButton.icon(
-                          onPressed: () => _openAddMeterDialog(
+                      if (canAddMeter)
+                        _filterPill(
+                          icon: Icons.add,
+                          label: 'إضافة عداد',
+                          onTap: () => _openAddMeterDialog(
                             session,
                             defaultMonth: _selectedMonthFilter == 'جميع الشهور'
                                 ? 'ديسمبر 2026'
                                 : _selectedMonthFilter,
                           ),
-                          icon: const Icon(Icons.add),
-                          label: const Text('إضافة عداد'),
                         ),
-                      ],
+                      _filterPill(
+                        icon: Icons.calendar_month,
+                        label: _selectedMonthFilter,
+                        onTap: () async {
+                          final v = await _pickFromList('فلترة الشهور والسنوات',
+                              ['جميع الشهور', ...monthsList], _selectedMonthFilter);
+                          if (v != null) setState(() => _selectedMonthFilter = v);
+                        },
+                      ),
+                      if (isAdmin)
+                        _filterPill(
+                          icon: Icons.map_outlined,
+                          label: _adminZone ?? 'كل المناطق',
+                          onTap: () async {
+                            final v = await _pickFromList('المنطقة',
+                                ['كل المناطق', ...adminZones], _adminZone ?? 'كل المناطق');
+                            if (v != null) {
+                              setState(() {
+                                _adminZone = v == 'كل المناطق' ? null : v;
+                                _adminSquare = null;
+                              });
+                            }
+                          },
+                        ),
+                      if (isAdmin)
+                        _filterPill(
+                          icon: Icons.grid_view,
+                          label: _adminSquare ?? 'كل المربعات',
+                          onTap: () async {
+                            final v = await _pickFromList('المربع',
+                                ['كل المربعات', ...adminSquares], _adminSquare ?? 'كل المربعات');
+                            if (v != null) {
+                              setState(() => _adminSquare = v == 'كل المربعات' ? null : v);
+                            }
+                          },
+                        ),
                     ],
                   ),
-                  if (isAdmin) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String?>(
-                            value: _adminZone,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'المنطقة',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                            ),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                  value: null, child: Text('كل المناطق')),
-                              ...adminZones.map((z) => DropdownMenuItem<String?>(
-                                  value: z, child: Text(z))),
-                            ],
-                            onChanged: (v) => setState(() {
-                              _adminZone = v;
-                              _adminSquare = null;
-                            }),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<String?>(
-                            value: _adminSquare,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'المربع',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                            ),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                  value: null, child: Text('كل المربعات')),
-                              ...adminSquares.map((q) => DropdownMenuItem<String?>(
-                                  value: q, child: Text(q))),
-                            ],
-                            onChanged: (v) => setState(() => _adminSquare = v),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                   const SizedBox(height: 10),
                   TextField(
                     decoration: const InputDecoration(
@@ -6832,6 +7686,63 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
         ),
       ],
+    );
+  }
+
+  /// زر فلترة بشكل كبسولة (نفس شكل زر إضافة عداد)
+  Widget _filterPill({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: DawadiyaColors.blue,
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+      ),
+      onPressed: onTap,
+      icon: Icon(icon, size: 18),
+      label: FittedBox(
+        child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ),
+    );
+  }
+
+  Future<String?> _pickFromList(
+      String title, List<String> options, String current) {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFFF4F9FF),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            children: [
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              for (final o in options)
+                ListTile(
+                  dense: true,
+                  title: Text(o, style: const TextStyle(fontSize: 14.5)),
+                  trailing: o == current
+                      ? const Icon(Icons.check, color: DawadiyaColors.blue)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, o),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -6943,17 +7854,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   children: [
                     tile(Icons.add_chart, 'إضافة قراءة', DawadiyaColors.blue,
                         () => go(() => _openAddNewReadingDialog(session, m))),
-                    tile(Icons.receipt_long, 'الفاتورة', DawadiyaColors.deep,
+                    tile(Icons.receipt_long, 'الفاتورة', DawadiyaColors.blue,
                         () => go(() => _openOfficialInvoiceDialog(m, activeMonth,
                             canEdit: true))),
                     tile(monthPaid ? Icons.undo : Icons.payments,
                         monthPaid ? 'إلغاء السداد' : 'تسديد',
-                        DawadiyaColors.success,
+                        DawadiyaColors.blue,
                         () => go(() => _handlePaymentAction(session, m, activeMonth))),
                     tile(Icons.calendar_month, 'مراجعة الشهور', DawadiyaColors.blue,
                         () => go(() => _openMeterMonthsHistoryDialog(m))),
                     tile(Icons.swap_horizontal_circle_outlined, 'استبدال العداد',
-                        const Color(0xFF8A5A00),
+                        DawadiyaColors.blue,
                         () => go(() => _openMeterReplaceDialog(session, m))),
                     tile(Icons.archive_outlined, 'أرشفة', DawadiyaColors.danger,
                         () => go(() => _archiveMeter(session, m, activeMonth))),
@@ -9056,27 +9967,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                   ],
                 ),
-                if (isAdmin) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: _openAdminControlCenterDialog,
-                        icon:
-                            const Icon(Icons.admin_panel_settings, size: 18),
-                        label: const Text('مركز تحكم المسؤول والأمان'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _openMaintenanceExpensesDialog,
-                        icon:
-                            const Icon(Icons.build_circle_outlined, size: 18),
-                        label: const Text('مصروفات الصيانة'),
-                      ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
@@ -9371,12 +10261,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
             ),
           ),
-        ],
-        if (isAdmin) ...[
-          const SizedBox(height: 12),
-          _buildAdminDepositApprovalsCard(),
-          const SizedBox(height: 12),
-          _buildAdminManagementCard(session),
         ],
       ],
     );
@@ -11153,14 +12037,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Future<void> _openAdminControlCenterDialog() async {
+  Future<void> _openAdminControlCenterDialog({String? onlySection}) async {
     if (_session?.role != UserRoleType.admin) return;
     final verified = await _verifyAdminIdentityDialog(
-      reason: 'الدخول إلى مركز تحكم المسؤول والأمان',
+      reason: 'الدخول إلى الخصوصية والأمان',
     );
     if (!verified || !mounted) return;
 
-    String activeSection = _adminActiveModule;
+    String activeSection = onlySection ?? _adminActiveModule;
     final dispNameCtrl = TextEditingController(text: _store.adminDisplayName);
     final adminUserCtrl = TextEditingController(text: _store.adminUsername);
     final adminEmailCtrl = TextEditingController(text: _store.adminEmail);
@@ -11187,7 +12071,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'مركز تحكم المسؤول (الأمان، الموظفون، النسخ الاحتياطي)',
+                  onlySection == 'backup'
+                      ? 'النسخة الاحتياطية'
+                      : onlySection == 'security'
+                          ? 'التحقق بخطوتين والجلسات والسجل الأمني'
+                          : 'مركز تحكم المسؤول',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -11200,6 +12088,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (onlySection == null)
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
