@@ -911,4 +911,19 @@ void main() {
       expect(unpaid, greaterThan(0));
     });
   });
+
+  test('سعر الوحدة في الفاتورة هو سعر شهرها حتى لو تغيّر السعر بعدين', () {
+    final m = newMeter('P1', 'عميل', '900');
+    recordReading(m, jan, 10, tariff: 150);
+    m.monthUnitPrices[jan] = 150;
+    m.tariffPerUnit = 200; // تغيير السعر لاحقاً
+    expect(m.unitPriceForMonth(jan, 3.5), 150);
+    // بيانات قديمة بلا سعر محفوظ: يُستنتج من قيمة الاستهلاك
+    final old = newMeter('P2', 'عميل2', '901');
+    recordReading(old, jan, 10, tariff: 150);
+    old.tariffPerUnit = 3.5;
+    expect(old.unitPriceForMonth(jan, 3.5), 150);
+    final loaded = MeterRecord.fromJson(jsonDecode(jsonEncode(m.toJson())));
+    expect(loaded.monthUnitPrices[jan], 150);
+  });
 }

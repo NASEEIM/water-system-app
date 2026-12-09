@@ -737,6 +737,25 @@ class MeterRecord {
   Map<String, Map<String, double>> monthFees;
   // المحصّل الذي سجّل قراءة كل شهر: {'name':..., 'phone':...}
   Map<String, Map<String, String>> monthCollectors;
+  // سعر الوحدة الذي صدرت به فاتورة كل شهر (لا يتغير بتغيير السعر لاحقاً)
+  Map<String, double> monthUnitPrices = {};
+
+  /// سعر الوحدة الظاهر في فاتورة [month]: المحفوظ مع الشهر، وإلا يُستنتج
+  /// من قيمة الاستهلاك الفعلية، وإلا السعر الحالي.
+  double unitPriceForMonth(String month, double fallback) {
+    final saved = monthUnitPrices[month];
+    if (saved != null && saved > 0) return saved;
+    final prev = monthPreviousReadings[month];
+    final curr = monthCurrentReadings[month];
+    if (customMonthAmounts.containsKey(month) && prev != null && curr != null) {
+      final cons = consumptionForMonth(month, curr);
+      final cost = monthConsumptionCost(month);
+      if (cons > 0 && cost > 0) {
+        return double.parse((cost / cons).toStringAsFixed(2));
+      }
+    }
+    return tariffPerUnit > 0 ? tariffPerUnit : fallback;
+  }
   String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
   List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
@@ -1515,6 +1534,7 @@ class MeterRecord {
         'openingPayments': openingPayments,
         'monthFees': monthFees,
         'monthCollectors': monthCollectors,
+        'monthUnitPrices': monthUnitPrices,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -1686,7 +1706,10 @@ class MeterRecord {
       isArchived: json['isArchived'] == true,
       archivedAt: (json['archivedAt'] ?? '').toString(),
       archivedBy: (json['archivedBy'] ?? '').toString(),
-    );
+    )..monthUnitPrices = (json['monthUnitPrices'] is Map)
+        ? (json['monthUnitPrices'] as Map).map((k, v) => MapEntry(k.toString(),
+            (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0))
+        : <String, double>{};
   }
 }
 
@@ -2136,6 +2159,8 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // سعر الوحدة الخاص بشهر هذه الفاتورة (لا يتأثر بتغيير السعر لاحقاً)
+    final double unitPrice = meter.unitPriceForMonth(monthLabel, this.unitPrice);
     // الفاتورة دائماً بيضاء (للطباعة والحفظ) حتى في الوضع الليلي
     return Theme(
       data: buildDawadiyaTheme(Brightness.light),
@@ -10635,6 +10660,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
                   rec.applyMonthAmount(chosenMonth,
                       double.parse(computedMonthCost.toStringAsFixed(2)));
+                  rec.monthUnitPrices[chosenMonth] = effectivePrice;
 
                   _store.meters.add(rec);
                   _addLog(
@@ -11221,6 +11247,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   meter.normalizeMonthsSequence();
 
                   meter.applyMonthAmount(chosenMonth, monthBillAmount);
+                  meter.monthUnitPrices[chosenMonth] = tariffRate;
                   if (session.role == UserRoleType.admin) {
                     meter.setMonthCollector(chosenMonth, _store.adminDisplayName, '');
                   } else {
@@ -12788,6 +12815,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
       meter.normalizeMonthsSequence();
       meter.applyMonthAmount(month, amount);
+      meter.monthUnitPrices[month] = tariff;
       meter.setMonthCollector(
         month,
         session.staffAccount?.name.trim().isNotEmpty == true
