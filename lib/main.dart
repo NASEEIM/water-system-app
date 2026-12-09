@@ -61,9 +61,73 @@ Map<String, dynamic> applyInvoicePayment({
   };
 }
 
-void main() {
+const String kDarkModePrefKey = 'dark_mode';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    DawadiyaTheme.dark.value = prefs.getBool(kDarkModePrefKey) ?? false;
+  } catch (_) {}
   runApp(const DawadiyaApp());
+}
+
+ThemeData buildDawadiyaTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  return ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    colorSchemeSeed: DawadiyaColors.blue,
+    scaffoldBackgroundColor:
+        dark ? const Color(0xFF0B1426) : const Color(0xFFF3F7FA),
+    fontFamily: 'Roboto',
+    // أزرار موحّدة في كل التطبيق: كبسولة بالأزرق، والثانوية بإطار أزرق
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: DawadiyaColors.blue,
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        textStyle: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: DawadiyaColors.blue,
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: dark ? DawadiyaColors.sky : DawadiyaColors.blue,
+        side: BorderSide(
+            color: dark ? DawadiyaColors.sky : DawadiyaColors.blue, width: 1.3),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        textStyle: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: dark ? DawadiyaColors.sky : DawadiyaColors.blue,
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        selectedBackgroundColor:
+            dark ? const Color(0xFF1E3358) : const Color(0xFFE3F2FD),
+        selectedForegroundColor: dark ? DawadiyaColors.sky : DawadiyaColors.blue,
+      ),
+    ),
+    dialogTheme: DialogTheme(
+      backgroundColor: dark ? const Color(0xFF162238) : null,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    ),
+  );
 }
 
 const List<String> kArabicMonthNames = [
@@ -1981,6 +2045,17 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // الفاتورة دائماً بيضاء (للطباعة والحفظ) حتى في الوضع الليلي
+    return Theme(
+      data: buildDawadiyaTheme(Brightness.light),
+      child: DefaultTextStyle(
+        style: const TextStyle(color: Colors.black, fontFamily: 'Roboto'),
+        child: _buildSheet(context),
+      ),
+    );
+  }
+
+  Widget _buildSheet(BuildContext context) {
     final bool hasMonthReading =
         meter.monthCurrentReadings.containsKey(monthLabel);
     final double prevReadingDisplay = meter.previousReadingForMonth(monthLabel);
@@ -2456,58 +2531,14 @@ class DawadiyaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<bool>(
+      valueListenable: DawadiyaTheme.dark,
+      builder: (context, dark, _) => MaterialApp(
       title: 'مياه الداودية',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: DawadiyaColors.blue,
-        scaffoldBackgroundColor: const Color(0xFFF3F7FA),
-        fontFamily: 'Roboto',
-        // أزرار موحّدة في كل التطبيق: كبسولة بالأزرق، والثانوية بإطار أزرق
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            backgroundColor: DawadiyaColors.blue,
-            foregroundColor: Colors.white,
-            shape: const StadiumBorder(),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            textStyle: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: DawadiyaColors.blue,
-            foregroundColor: Colors.white,
-            shape: const StadiumBorder(),
-            textStyle: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: DawadiyaColors.blue,
-            side: const BorderSide(color: DawadiyaColors.blue, width: 1.3),
-            shape: const StadiumBorder(),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            textStyle: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-        textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-            foregroundColor: DawadiyaColors.blue,
-            shape: const StadiumBorder(),
-            textStyle: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ),
-        segmentedButtonTheme: SegmentedButtonThemeData(
-          style: SegmentedButton.styleFrom(
-            selectedBackgroundColor: DawadiyaColors.ice,
-            selectedForegroundColor: DawadiyaColors.blue,
-          ),
-        ),
-        dialogTheme: DialogTheme(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        ),
-      ),
+      theme: buildDawadiyaTheme(Brightness.light),
+      darkTheme: buildDawadiyaTheme(Brightness.dark),
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       builder: (context, child) {
         return Directionality(
           textDirection: TextDirection.rtl,
@@ -2515,6 +2546,7 @@ class DawadiyaApp extends StatelessWidget {
         );
       },
       home: const DawadiyaControllerScreen(),
+    ),
     );
   }
 }
@@ -2562,8 +2594,8 @@ class _QuranMarqueeBannerState extends State<QuranMarqueeBanner> {
       height: 40,
       width: double.infinity,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0A2540), Color(0xFF145374), Color(0xFF0A2540)],
+        gradient: LinearGradient(
+          colors: [DawadiyaColors.text, Color(0xFF145374), DawadiyaColors.text],
         ),
         border: Border(
           bottom: BorderSide(
@@ -2989,7 +3021,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.verified_user, color: Color(0xFF0A2540)),
+              Icon(Icons.verified_user, color: DawadiyaColors.text),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -3003,9 +3035,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 'لأمان حساب المسؤول، يرجى إدخال كلمة المرور الحالية للمتابعة.',
-                style: TextStyle(fontSize: 13, color: Colors.black87),
+                style: TextStyle(fontSize: 13, color: DawadiyaColors.text),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -3110,7 +3142,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(Icons.badge_outlined, color: Color(0xFF0E6BA8)),
                     SizedBox(width: 8),
@@ -3119,15 +3151,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF0A2540),
+                        color: DawadiyaColors.text,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'أدخل اسم المستخدم (عربي أو إنجليزي أو كلاهما مع أرقام ورموز) وكلمة المرور.',
-                  style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
                 ),
                 const SizedBox(height: 14),
                 if (isLockedNow)
@@ -3307,9 +3339,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         builder: (ctx, setLocal) {
           final isLockedNow = _store.securityLock.isLocked;
           return AlertDialog(
-            title: const Row(
+            title: Row(
               children: [
-                Icon(Icons.admin_panel_settings, color: Color(0xFF0A2540)),
+                Icon(Icons.admin_panel_settings, color: DawadiyaColors.text),
                 SizedBox(width: 8),
                 Text('دخول المسؤول'),
               ],
@@ -3642,7 +3674,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       builder: (ctx) => AlertDialog(
         title: Row(
           children: [
-            const Icon(Icons.history_edu, color: Color(0xFF0A2540)),
+            Icon(Icons.history_edu, color: DawadiyaColors.text),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -3701,10 +3733,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   children: [
                                     Text(
                                       'شهر الفاتورة: $m',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 14,
-                                        color: Color(0xFF0A2540),
+                                        color: DawadiyaColors.text,
                                       ),
                                     ),
                                     Chip(
@@ -3729,8 +3761,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 if (noteR.isNotEmpty)
                                   Text(
                                     'ملاحظة الشهر: $noteR',
-                                    style: const TextStyle(
-                                        fontSize: 12, color: Colors.black87),
+                                    style: TextStyle(
+                                        fontSize: 12, color: DawadiyaColors.text),
                                   ),
                                 if (allowInvoiceOpen) ...[
                                   const SizedBox(height: 6),
@@ -3837,7 +3869,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         padding: const EdgeInsets.only(top: 4, bottom: 6),
         child: Text(
           'لا توجد $label مرفقة بعد.',
-          style: const TextStyle(fontSize: 12, color: Colors.black54),
+          style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
         ),
       );
     }
@@ -3869,17 +3901,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           child: Image.file(
                             file,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
+                            errorBuilder: (_, __, ___) => Icon(
                               Icons.broken_image_outlined,
-                              color: Colors.black54,
+                              color: DawadiyaColors.muted,
                             ),
                           ),
                         )
                       : Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.image_not_supported_outlined,
-                                size: 20, color: Colors.black54),
+                            Icon(Icons.image_not_supported_outlined,
+                                size: 20, color: DawadiyaColors.muted),
                             const SizedBox(height: 2),
                             Text(
                               path.split('/').last.split('\\').last,
@@ -4094,8 +4126,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         child: SafeArea(
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              // شريط ثابت للأزرار العلوية حتى لا يتداخل مع الشعار عند التمرير
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                decoration: BoxDecoration(
+                  color: DawadiyaColors.navy,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.25),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
                 child: Row(
                   children: [
                     GlassChipButton(
@@ -4213,7 +4256,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           ),
                           const SizedBox(height: 10),
                           PrimaryPillButton(
-                            label: 'دخول',
+                            label: 'تسجيل الدخول',
                             icon: Icons.login,
                             onPressed: isLocked ? null : _handleCustomerLogin,
                           ),
@@ -4303,12 +4346,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               matchedByPhone != null
                   ? 'التعرف التلقائي عبر رقم الجوال: تم التعرف على العميل (${matchedByPhone.clientName} — عداد ${matchedByPhone.meterNumber}) برقم الجوال (${matchedByPhone.phone}).'
                   : 'التعرف التلقائي عبر رقم الجوال: سيتعرف واتساب التطبيق على العميل تلقائياً بمجرد إرفاق رقم جواله في ملفه الشخصي.',
-              style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+              style: TextStyle(fontSize: 12.5, color: DawadiyaColors.text),
             ),
             const SizedBox(height: 10),
             Text(
               'حالة الرد الذكي / الذكاء الاصطناعي للاستعلام عن الفواتير: ${cfg.aiEnabled ? 'مفعّل' : 'جاهز للربط لاحقاً'}',
-              style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+              style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
             ),
           ],
         ),
@@ -4365,7 +4408,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A2540),
+        backgroundColor: DawadiyaColors.text,
         foregroundColor: Colors.white,
         leading: _focusedMeter != null
             ? IconButton(
@@ -4509,16 +4552,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(meter.clientName,
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: Colors.white,
                             fontSize: 20,
                             fontWeight: FontWeight.w900,
-                            shadows: [Shadow(color: Colors.black54, blurRadius: 6)])),
+                            shadows: [Shadow(color: DawadiyaColors.muted, blurRadius: 6)])),
                     Text('رقم العداد: ${meter.meterNumber}',
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: Colors.white,
                             fontSize: 14.5,
-                            shadows: [Shadow(color: Colors.black54, blurRadius: 6)])),
+                            shadows: [Shadow(color: DawadiyaColors.muted, blurRadius: 6)])),
                   ],
                 ),
               ),
@@ -4555,7 +4598,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 Icon(icon, color: color, size: 28),
                 const SizedBox(height: 4),
                 Text(label,
-                    style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                    style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
                 FittedBox(
                   child: Text(value,
                       style: TextStyle(
@@ -4630,7 +4673,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('آخر فاتورة: $lastMonth',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     color: DawadiyaColors.text)),
                             Text(
@@ -4656,7 +4699,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('آخر قراءة: $lastReadMonth',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     color: DawadiyaColors.text)),
                             Text(
@@ -4703,11 +4746,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('${n['title'] ?? ''}',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
                 Text('${n['body'] ?? ''}', style: const TextStyle(fontSize: 13)),
                 Text('${n['date'] ?? ''}',
-                    style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+                    style: TextStyle(fontSize: 11.5, color: DawadiyaColors.muted)),
               ],
             ),
           ),
@@ -4720,7 +4763,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFFEFF6FF),
+      backgroundColor: DawadiyaColors.panel,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => DraggableScrollableSheet(
@@ -4798,7 +4841,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('خلفية بطاقتي',
+                Text('خلفية بطاقتي',
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 15.5,
@@ -4830,8 +4873,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                const Text('أو اختر خلفية صنعانية:',
-                    style: TextStyle(fontSize: 13, color: Colors.black54)),
+                Text('أو اختر خلفية صنعانية:',
+                    style: TextStyle(fontSize: 13, color: DawadiyaColors.muted)),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 86,
@@ -4886,7 +4929,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('بيانات التواصل',
+                Text('بيانات التواصل',
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 15.5,
@@ -4996,10 +5039,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 const Icon(Icons.account_balance_wallet,
                     color: DawadiyaColors.blue, size: 40),
                 const SizedBox(height: 4),
-                const Text('رصيد محفظتي',
-                    style: TextStyle(fontSize: 14, color: Colors.black54)),
+                Text('رصيد محفظتي',
+                    style: TextStyle(fontSize: 14, color: DawadiyaColors.muted)),
                 Text('${meter.walletBalance.toStringAsFixed(2)} ر.ي',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.w900,
                         color: DawadiyaColors.text)),
@@ -5052,7 +5095,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     children: [
                       Expanded(
                         child: Text('${r.amount.toStringAsFixed(2)} ر.ي — ${r.channel}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
                       ),
                       Text(r.status,
@@ -5062,7 +5105,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ),
                   Text('رقم العملية: ${r.receiptLabel}', style: const TextStyle(fontSize: 13)),
                   Text(r.timestamp,
-                      style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                      style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
                   if (r.reviewNote.isNotEmpty)
                     Text('ملاحظة المسؤول: ${r.reviewNote}',
                         style: const TextStyle(fontSize: 12.5, color: DawadiyaColors.danger)),
@@ -5106,7 +5149,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
               Text('رصيد محفظتك: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                  style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
               const SizedBox(height: 8),
               for (int i = 0; i < items.length; i++)
                 ListTile(
@@ -5285,7 +5328,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text('حوّل المبلغ إلى: ${method['account']}',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                        style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
                   ),
                 const SizedBox(height: 12),
                 TextField(
@@ -5336,7 +5379,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   imagePath.isEmpty ? 'صورة الإيصال اختيارية' : '✓ تم إرفاق صورة الإيصال',
                   style: TextStyle(
                       fontSize: 12,
-                      color: imagePath.isEmpty ? Colors.black45 : DawadiyaColors.success),
+                      color: imagePath.isEmpty ? DawadiyaColors.muted : DawadiyaColors.success),
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 6),
@@ -5462,7 +5505,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               : Container(
                   margin: const EdgeInsets.fromLTRB(8, 0, 8, 92),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
+                    color: DawadiyaColors.panel,
                     borderRadius: BorderRadius.circular(24),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -5508,7 +5551,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(s.isOwner ? _store.adminDisplayName : s.displayName,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w900,
                             color: DawadiyaColors.text)),
@@ -5582,6 +5625,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           subtitle: 'اسم المستخدم، كلمة المرور، الجلسات، النسخ الاحتياطي',
           onTap: _openPrivacySecurityPage,
         ),
+        _darkModeTile(),
         SettingsTile(
           icon: Icons.headset_mic,
           title: 'الدعم الفني',
@@ -5802,8 +5846,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text('يُطبق على القراءات الجديدة فقط؛ الفواتير الصادرة لا تتغير.',
-                style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+            Text('يُطبق على القراءات الجديدة فقط؛ الفواتير الصادرة لا تتغير.',
+                style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
           ],
         ),
         actions: [
@@ -5882,7 +5926,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 first
                     ? 'ستظهر الأرقام في كل الفواتير.'
                     : 'الأرقام الجديدة تظهر في فواتير $nextLabel وما بعدها، والفواتير السابقة تبقى بأرقامها.',
-                style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+                style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
               ),
             ],
           ),
@@ -5995,7 +6039,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('إضافة موظف',
+                Text('إضافة موظف',
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 16,
@@ -6152,7 +6196,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(st.name,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 color: DawadiyaColors.text)),
                         Text('${st.username} • رقم ${st.employeeNumber.isEmpty ? '-' : st.employeeNumber}',
@@ -6373,6 +6417,23 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('تم حفظ بيانات الموظف.');
   }
 
+  Widget _darkModeTile() {
+    return SettingsTile(
+      icon: Icons.dark_mode,
+      title: 'الوضع الليلي',
+      subtitle: 'ألوان داكنة مريحة للعين',
+      trailing: Switch(
+        value: DawadiyaTheme.isDark,
+        onChanged: (v) async {
+          DawadiyaTheme.dark.value = v;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(kDarkModePrefKey, v);
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
   int get _pendingApprovals =>
       _store.approvalRequests.where((r) => r['status'] == 'pending').length;
 
@@ -6423,7 +6484,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: [
                         Text(
                             '${who(r)}${r.sessionId == s.sessionId ? ' — هذا الجهاز' : ''}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 color: DawadiyaColors.text)),
                         Text('دخول: ${r.loginTime}',
@@ -6473,7 +6534,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('إضافة مسؤول',
+                Text('إضافة مسؤول',
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 16,
@@ -6561,7 +6622,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(a.name,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 color: DawadiyaColors.text)),
                         Text(a.username, style: const TextStyle(fontSize: 13)),
@@ -6811,7 +6872,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('${r['title']}',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
                   Text('${r['requestedBy']} • ${r['date']}',
                       style: const TextStyle(fontSize: 12.5)),
@@ -7203,7 +7264,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(meter.clientName,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900,
                                   color: DawadiyaColors.text)),
@@ -7214,10 +7275,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     Column(
                       children: [
-                        const Text('عدد الفواتير',
-                            style: TextStyle(fontSize: 12, color: Colors.black54)),
+                        Text('عدد الفواتير',
+                            style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
                         Text('${months.length}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 26,
                                 fontWeight: FontWeight.w900,
                                 color: DawadiyaColors.text)),
@@ -7293,7 +7354,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('رصيد سابق (من قبل التطبيق)',
+                            Text('رصيد سابق (من قبل التطبيق)',
                                 style: TextStyle(
                                     fontWeight: FontWeight.w900,
                                     color: DawadiyaColors.text)),
@@ -7338,11 +7399,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           child: Column(
             children: [
               Text(title,
-                  style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
               const SizedBox(height: 2),
               FittedBox(
                 child: Text(value,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15,
                         color: DawadiyaColors.text)),
@@ -7359,7 +7420,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             children: [
               Expanded(
                 child: Text('فاتورة $month',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 16.5,
                         color: DawadiyaColors.text)),
@@ -7448,12 +7509,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('سداد فاتورة $m',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontWeight: FontWeight.w800,
                             color: DawadiyaColors.text)),
                     Text('${p['date'] ?? ''}',
-                        style: const TextStyle(
-                            fontSize: 12.5, color: Colors.black54)),
+                        style: TextStyle(
+                            fontSize: 12.5, color: DawadiyaColors.muted)),
                     if (wc > 0)
                       Text('أُضيف للمحفظة: ${wc.toStringAsFixed(2)} ر.ي',
                           style: const TextStyle(
@@ -7506,15 +7567,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(l.title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   color: DawadiyaColors.text)),
                           const SizedBox(height: 4),
                           Text(l.details, style: const TextStyle(fontSize: 13)),
                           const SizedBox(height: 4),
                           Text(l.timestamp,
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.black54)),
+                              style: TextStyle(
+                                  fontSize: 12, color: DawadiyaColors.muted)),
                         ],
                       ),
                     );
@@ -7559,7 +7620,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('حسابات السداد',
+                      Text('حسابات السداد',
                           style: TextStyle(
                               fontWeight: FontWeight.w900,
                               fontSize: 16,
@@ -7590,8 +7651,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final sub = isClient
         ? 'رقم العداد: ${s.clientMeter?.meterNumber ?? ''}'
         : 'موظف قراءات';
-    const soon = Text('قريباً',
-        style: TextStyle(color: Colors.black45, fontWeight: FontWeight.bold));
+    soon = Text('قريباً',
+        style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.bold));
     return Column(
       children: [
         DawadiyaHeader(
@@ -7615,7 +7676,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900,
                                   color: DawadiyaColors.text)),
@@ -7659,13 +7720,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 subtitle: 'قم بتحديث كلمة المرور الخاصة بك',
                 onTap: () => _openChangeOwnPasswordDialog(s),
               ),
-              const SettingsTile(
-                icon: Icons.language,
-                title: 'لغة التطبيق',
-                subtitle: 'العربية',
-                trailing: Text('العربية',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
               if (isClient && s.clientMeter != null)
                 SettingsTile(
                   icon: Icons.notifications,
@@ -7689,12 +7743,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   subtitle: 'تنبيهات التطبيق',
                   trailing: soon,
                 ),
-              const SettingsTile(
-                icon: Icons.dark_mode,
-                title: 'الوضع الليلي',
-                subtitle: 'تفعيل الوضع الليلي',
-                trailing: soon,
-              ),
+              _darkModeTile(),
               SettingsTile(
                 icon: Icons.info,
                 title: 'معلومات التطبيق',
@@ -7749,9 +7798,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   labelText: 'رقم الجوال', border: OutlineInputBorder()),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'سيظهر رقمك واسمك في خانة "المحصل" بفواتير الأشهر التي تسجّل قراءتها.',
-              style: TextStyle(fontSize: 12.5, color: Colors.black54),
+              style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
             ),
           ],
         ),
@@ -7932,10 +7981,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               children: [
                 Text(
                   'مرحبا ${meter.clientName} ${utcGreeting()}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0A2540),
+                    color: DawadiyaColors.text,
                   ),
                 ),
                 const Divider(height: 20),
@@ -7980,9 +8029,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
                 const SizedBox(height: 6),
                 if (!hasKuraimi && !hasJaib && !hasCustom)
-                  const Text(
+                  Text(
                     'لم يقم المسؤول بإضافة حسابات الدفع بعد.',
-                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                    style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
                   )
                 else ...[
                   if (hasKuraimi)
@@ -8084,12 +8133,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
+                  Text(
                     'محفظة العميل الخاصة',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0A2540),
+                      color: DawadiyaColors.text,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -8101,9 +8150,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       color: Color(0xFF1B5E20),
                     ),
                   ),
-                  const Text(
+                  Text(
                     'ملاحظة: إضافة/اعتماد الرصيد في المحفظة يتم فقط من قِبل المسؤول بعد التحقق.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                    style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -8299,12 +8348,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
+                  Text(
                     'الملف الشخصي للعميل',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0A2540),
+                      color: DawadiyaColors.text,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -8464,10 +8513,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             _focusedMeter != null
                                 ? 'الموظف: ${session.displayName} • عداد محدد: ${_focusedMeter!.meterNumber} (اضغط رجوع للعودة للقائمة)'
                                 : 'الموظف: ${session.displayName} • الوظيفة: محصّل (إضافة قراءة جديدة فقط)',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: Color(0xFF0A2540),
+                              color: DawadiyaColors.text,
                             ),
                           ),
                         ),
@@ -8582,7 +8631,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             horizontal: 16, vertical: 2),
                         title: Text(
                           m.clientName,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 16,
                             color: DawadiyaColors.text,
@@ -8590,8 +8639,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         ),
                         subtitle: Text(
                           m.meterNumber,
-                          style: const TextStyle(
-                              fontSize: 14, color: Colors.black54),
+                          style: TextStyle(
+                              fontSize: 14, color: DawadiyaColors.muted),
                         ),
                         trailing: const Icon(Icons.chevron_left,
                             color: DawadiyaColors.blue),
@@ -8716,8 +8765,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text('أعطها للعميل، وسيُطلب منه تغييرها بعد الدخول.',
-                style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+            Text('أعطها للعميل، وسيُطلب منه تغييرها بعد الدخول.',
+                style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
           ],
         ),
         actions: [
@@ -8798,12 +8847,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(m.clientName,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w900,
                         color: DawadiyaColors.text)),
                 Text('رقم العداد: ${m.meterNumber}',
-                    style: const TextStyle(fontSize: 14, color: Colors.black54)),
+                    style: TextStyle(fontSize: 14, color: DawadiyaColors.muted)),
                 const SizedBox(height: 6),
                 Text(
                   'المستحق: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي • الشهر: $activeMonth',
@@ -9089,12 +9138,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     const Divider(height: 20),
                   ],
                   if (canExportInvoice && !editMode)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(bottom: 6),
                       child: Text(
                         'اضغط على الفاتورة لحفظها صورة أو PDF',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: Colors.black54),
+                        style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
                       ),
                     ),
                   GestureDetector(
@@ -9144,7 +9193,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: meter.hasAlert(monthLabel)
-                      ? Colors.black54
+                      ? DawadiyaColors.muted
                       : const Color(0xFFC62828),
                 ),
                 onPressed: () async {
@@ -9519,10 +9568,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   Border.all(color: const Color(0xFFBDBDBD)),
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: const Text(
+                            child: Text(
                               'الرقم التسلسلي للجهاز: يُؤخذ تلقائياً من رقم '
                               'العداد عند الإنشاء',
-                              style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                              style: TextStyle(fontSize: 11.5, color: DawadiyaColors.muted),
                             ),
                           ),
                         ),
@@ -9710,7 +9759,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       value: selectableMonths.contains(chosenMonth)
                           ? chosenMonth
                           : selectableMonths.last,
-                      style: fieldTextStyle.copyWith(color: Colors.black87),
+                      style: fieldTextStyle.copyWith(color: DawadiyaColors.text),
                       decoration: const InputDecoration(
                         labelText: 'تاريخ الإصدار / الشهر',
                         labelStyle: fieldLabelStyle,
@@ -10392,10 +10441,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   else
                     Text(
                       'الاستهلاك المحسوب: ${consumption.toStringAsFixed(2)} م³ | قيمة الفاتورة التلقائية: ${computedAmount.toStringAsFixed(2)} ر.ي',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 12.5,
-                        color: Color(0xFF0A2540),
+                        color: DawadiyaColors.text,
                       ),
                     ),
                   if (isAdmin) ...[
@@ -10624,7 +10673,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           String statusPreview = isWalletMode
               ? 'رصيد المحفظة المتاح: ${meter.walletBalance.toStringAsFixed(2)} ر.ي — اكتب المبلغ المراد خصمه من المحفظة.'
               : 'أدخل المبلغ لتحديد حالة السداد.';
-          Color statusColor = Colors.black87;
+          Color statusColor = DawadiyaColors.text;
 
           if (amountCtrl.text.trim().isNotEmpty) {
             if (isWalletMode && entered > meter.walletBalance) {
@@ -10938,7 +10987,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       padding: const EdgeInsets.all(14),
       children: [
         Row(
-          children: const [
+          children: [
             Icon(Icons.filter_alt, color: DawadiyaColors.blue),
             SizedBox(width: 6),
             Text('أرشيف الحسابات والإيرادات',
@@ -11061,10 +11110,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 children: [
                   Text(
                     'أرشيف العدادات المحفوظة (${archivedMeters.length})',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0A2540),
+                      color: DawadiyaColors.text,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -11196,9 +11245,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF0A2540)),
+              Icon(Icons.account_balance_wallet_outlined, color: DawadiyaColors.text),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -11238,8 +11287,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 ),
                                 Text(
                                   'الحالة: ${sub.status} • ${sub.timestamp}',
-                                  style: const TextStyle(
-                                      fontSize: 12, color: Colors.black54),
+                                  style: TextStyle(
+                                      fontSize: 12, color: DawadiyaColors.muted),
                                 ),
                                 if (sub.receiptImagePath.isNotEmpty) ...[
                                   const SizedBox(height: 6),
@@ -11338,7 +11387,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
                 if (sub != null)
                   Text(sub,
-                      style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                      style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
               ],
             ),
           ),
@@ -11359,13 +11408,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
                     'قائمة صور الإيداعات وشحن المحافظ (للمسؤول فقط)',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0A2540),
+                      color: DawadiyaColors.text,
                     ),
                   ),
                 ),
@@ -11378,9 +11427,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             ),
             const SizedBox(height: 8),
             if (_store.depositSubmissions.isEmpty)
-              const Text(
+              Text(
                 'لا توجد إيداعات أو طلبات شحن واردة حالياً.',
-                style: TextStyle(fontSize: 13, color: Colors.black54),
+                style: TextStyle(fontSize: 13, color: DawadiyaColors.muted),
               )
             else
               ..._store.depositSubmissions.map((sub) {
@@ -11403,8 +11452,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         ),
                         Text(
                           'الحالة: ${sub.status} • ${sub.timestamp}',
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.black54),
+                          style: TextStyle(
+                              fontSize: 12, color: DawadiyaColors.muted),
                         ),
                         if (sub.receiptImagePath.isNotEmpty) ...[
                           const SizedBox(height: 6),
@@ -11698,9 +11747,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
               const SizedBox(height: 12),
               if (_store.staffAccounts.isEmpty)
-                const Text(
+                Text(
                   'لا يوجد موظفون مضافون حالياً.',
-                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                  style: TextStyle(fontSize: 13, color: DawadiyaColors.muted),
                 )
               else
                 ...List.generate(_store.staffAccounts.length, (idx) {
@@ -11883,7 +11932,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       padding: const EdgeInsets.all(14),
       children: [
         Row(
-          children: const [
+          children: [
             Icon(Icons.policy, color: DawadiyaColors.blue),
             SizedBox(width: 6),
             Text('سجل الرقابة',
@@ -11955,12 +12004,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(item.title,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     color: DawadiyaColors.text)),
                             Text('${item.actor} • ${item.timestamp}',
-                                style: const TextStyle(
-                                    fontSize: 12, color: Colors.black54)),
+                                style: TextStyle(
+                                    fontSize: 12, color: DawadiyaColors.muted)),
                             const SizedBox(height: 4),
                             Text(item.details,
                                 style: const TextStyle(fontSize: 13)),
@@ -12168,7 +12217,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         );
 
     return Container(
-      color: const Color(0xFFEFF6FF),
+      color: DawadiyaColors.panel,
       child: Column(
         children: [
           Container(
@@ -12500,9 +12549,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           }
 
           return AlertDialog(
-            title: const Row(
+            title: Row(
               children: [
-                Icon(Icons.build_circle_outlined, color: Color(0xFF0A2540)),
+                Icon(Icons.build_circle_outlined, color: DawadiyaColors.text),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -12758,9 +12807,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                       style: const TextStyle(fontSize: 12.5)),
                                 if (e.notes.isNotEmpty)
                                   Text(e.notes,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
-                                          color: Colors.black87)),
+                                          color: DawadiyaColors.text)),
                                 if (e.replacedPartsImages.isNotEmpty) ...[
                                   const SizedBox(height: 6),
                                   const Text(
@@ -12816,8 +12865,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 ],
                                 const SizedBox(height: 4),
                                 Text(e.createdAt,
-                                    style: const TextStyle(
-                                        fontSize: 11.5, color: Colors.black54)),
+                                    style: TextStyle(
+                                        fontSize: 11.5, color: DawadiyaColors.muted)),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: [
@@ -12906,7 +12955,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.shield, color: Color(0xFF0A2540)),
+              Icon(Icons.shield, color: DawadiyaColors.text),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

@@ -5,15 +5,29 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+/// الوضع الليلي: يتغير من الإعدادات ويُحفظ
+class DawadiyaTheme {
+  static final ValueNotifier<bool> dark = ValueNotifier<bool>(false);
+  static bool get isDark => dark.value;
+}
+
 class DawadiyaColors {
   static const navy = Color(0xFF061A3A);
   static const deep = Color(0xFF0A2A66);
   static const blue = Color(0xFF1565C0);
   static const bright = Color(0xFF1E88E5);
   static const sky = Color(0xFF64B5F6);
-  static const ice = Color(0xFFE3F2FD);
-  static const glass = Color(0xE6F4F9FF);
-  static const text = Color(0xFF0A2540);
+  // ألوان تتبدّل مع الوضع الليلي
+  static Color get ice =>
+      DawadiyaTheme.isDark ? const Color(0xFF1E3358) : const Color(0xFFE3F2FD);
+  static Color get glass =>
+      DawadiyaTheme.isDark ? const Color(0xF0162238) : const Color(0xE6F4F9FF);
+  static Color get text =>
+      DawadiyaTheme.isDark ? const Color(0xFFE3ECF7) : const Color(0xFF0A2540);
+  static Color get muted =>
+      DawadiyaTheme.isDark ? const Color(0xFFA9B8CC) : Colors.black54;
+  static Color get panel =>
+      DawadiyaTheme.isDark ? const Color(0xFF0F1B2E) : const Color(0xFFEFF6FF);
   static const success = Color(0xFF2E7D32);
   static const warning = Color(0xFFEF6C00);
   static const danger = Color(0xFFC62828);
@@ -442,7 +456,9 @@ class SettingsTile extends StatelessWidget {
     final color = danger ? DawadiyaColors.danger : DawadiyaColors.blue;
     return GlassCard(
       onTap: onTap,
-      color: danger ? const Color(0xFFFFEBEE) : null,
+      color: danger
+          ? (DawadiyaTheme.isDark ? const Color(0xFF3A1D22) : const Color(0xFFFFEBEE))
+          : null,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
@@ -471,7 +487,7 @@ class SettingsTile extends StatelessWidget {
                           fontSize: 13,
                           color: danger
                               ? DawadiyaColors.danger.withOpacity(0.8)
-                              : Colors.black54)),
+                              : DawadiyaColors.muted)),
               ],
             ),
           ),
@@ -510,7 +526,9 @@ class DawadiyaBottomNav extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.95),
+          color: DawadiyaTheme.isDark
+              ? const Color(0xF0162238)
+              : Colors.white.withOpacity(0.95),
           borderRadius: BorderRadius.circular(26),
           boxShadow: [
             BoxShadow(
@@ -543,7 +561,9 @@ class DawadiyaBottomNav extends StatelessWidget {
                         Icon(items[i].icon,
                             color: i == index
                                 ? Colors.white
-                                : DawadiyaColors.deep),
+                                : (DawadiyaTheme.isDark
+                                    ? DawadiyaColors.sky
+                                    : DawadiyaColors.deep)),
                         const SizedBox(height: 2),
                         FittedBox(
                           child: Text(
@@ -553,7 +573,9 @@ class DawadiyaBottomNav extends StatelessWidget {
                               fontWeight: FontWeight.bold,
                               color: i == index
                                   ? Colors.white
-                                  : DawadiyaColors.deep,
+                                  : (DawadiyaTheme.isDark
+                                      ? DawadiyaColors.sky
+                                      : DawadiyaColors.deep),
                             ),
                           ),
                         ),
