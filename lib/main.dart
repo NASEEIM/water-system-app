@@ -4452,12 +4452,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
-                            controller: serialCtrl,
+                          child: InputDecorator(
                             decoration: const InputDecoration(
-                              labelText: 'رقم الفاتورة / الإيصال',
+                              labelText: 'الرقم التسلسلي للجهاز (تلقائي)',
                               border: OutlineInputBorder(),
                             ),
+                            child: Text(meter.currentDeviceSerial),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -4785,7 +4785,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             otherFees: otherVal,
             previousArrears: arrearsVal,
             paidInPeriod: paidVal,
-            receiptSerial: receiptSerialCtrl.text.trim(),
             invoiceNote: noteCtrl.text.trim(),
             disconnectionWarning: disconnectionWarning,
           );
@@ -5299,7 +5298,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     otherFees: otherVal,
                     previousArrears: arrearsVal,
                     paidInPeriod: paidVal,
-                    receiptSerial: receiptSerialCtrl.text.trim(),
                     invoiceNote: noteCtrl.text.trim(),
                     disconnectionWarning: disconnectionWarning,
                   );
