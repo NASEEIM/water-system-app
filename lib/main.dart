@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -216,7 +217,9 @@ class PasswordSecurityUtil {
 
   static String hashPassword(String plainPassword) {
     final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-    final salt = _fnv1a64Hex('salt_\$now_\${plainPassword.length}');
+    final rnd = Random.secure();
+    final salt = _fnv1a64Hex(
+        'salt_${now}_${List.generate(16, (_) => rnd.nextInt(256)).join(',')}');
     final digest = _stretchDigest(plainPassword, salt, 600);
     return '$_hashPrefix$salt\$$digest';
   }
@@ -389,12 +392,53 @@ class StaffAccount {
   }
 }
 
+/// حساب مسؤول تحت المالك (المالك هو حساب adminUsername/adminPassword الأساسي)
+class AdminAccount {
+  final String id;
+  String name;
+  String username;
+  String password; // مشفّرة
+  String phone;
+  bool isActive;
+
+  AdminAccount({
+    required this.id,
+    required this.name,
+    required this.username,
+    required this.password,
+    this.phone = '',
+    this.isActive = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'username': username,
+        'password': password,
+        'phone': phone,
+        'isActive': isActive,
+      };
+
+  factory AdminAccount.fromJson(Map<String, dynamic> j) => AdminAccount(
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        username: (j['username'] ?? '').toString(),
+        password: (j['password'] ?? '').toString(),
+        phone: (j['phone'] ?? '').toString(),
+        isActive: j['isActive'] != false,
+      );
+}
+
 class AdminLoginSession {
   final String sessionId;
   final String deviceLabel;
   final String loginTime;
   String lastActivity;
   bool isActive;
+  // صاحب الجلسة (اسم المستخدم) — المالك أو أحد المسؤولين
+  String account;
+  // موعد انتهاء الجلسة القديمة بعد دخول جلسة أحدث لنفس الحساب (24 ساعة)
+  String endsAt;
 
   AdminLoginSession({
     required this.sessionId,
@@ -402,6 +446,8 @@ class AdminLoginSession {
     required this.loginTime,
     required this.lastActivity,
     this.isActive = true,
+    this.account = '',
+    this.endsAt = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -410,6 +456,8 @@ class AdminLoginSession {
         'loginTime': loginTime,
         'lastActivity': lastActivity,
         'isActive': isActive,
+        'account': account,
+        'endsAt': endsAt,
       };
 
   factory AdminLoginSession.fromJson(Map<String, dynamic> json) =>
@@ -419,6 +467,8 @@ class AdminLoginSession {
         loginTime: (json['loginTime'] ?? '').toString(),
         lastActivity: (json['lastActivity'] ?? '').toString(),
         isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+        account: (json['account'] ?? '').toString(),
+        endsAt: (json['endsAt'] ?? '').toString(),
       );
 }
 
@@ -556,6 +606,8 @@ class MeterRecord {
   // خلفية بطاقة العميل: صورة من الجوال أو خلفية صنعانية جاهزة
   String avatarImagePath;
   String avatarPreset;
+  // هل غيّر العميل كلمة المرور الافتراضية؟ (توصية التغيير تظهر حتى يغيّرها)
+  bool passwordChanged;
   // تنبيه السداد لكل شهر: لا تظهر عبارة المطالبة في الفاتورة إلا إذا فعّلها
   // المحصّل أو المسؤول لذلك الشهر.
   Map<String, Map<String, dynamic>> monthAlerts;
@@ -614,6 +666,7 @@ class MeterRecord {
     List<Map<String, dynamic>>? notifications,
     this.avatarImagePath = '',
     this.avatarPreset = '',
+    this.passwordChanged = false,
     Map<String, Map<String, dynamic>>? monthAlerts,
     this.openingBalance = 0.0,
     List<Map<String, dynamic>>? openingPayments,
@@ -1337,6 +1390,7 @@ class MeterRecord {
         'notifications': notifications,
         'avatarImagePath': avatarImagePath,
         'avatarPreset': avatarPreset,
+        'passwordChanged': passwordChanged,
         'monthAlerts': monthAlerts,
         'openingBalance': openingBalance,
         'openingPayments': openingPayments,
@@ -1462,6 +1516,7 @@ class MeterRecord {
           : <Map<String, dynamic>>[],
       avatarImagePath: (json['avatarImagePath'] ?? '').toString(),
       avatarPreset: (json['avatarPreset'] ?? '').toString(),
+      passwordChanged: json['passwordChanged'] == true,
       // بيانات قديمة: المتأخرات اليدوية تتحول إلى رصيد سابق حقيقي مرة واحدة
       openingBalance: json.containsKey('openingBalance')
           ? ((json['openingBalance'] ?? 0) as num).toDouble()
@@ -1601,6 +1656,10 @@ class DawadiyaStore {
   String adminAvatarPath = '';
   // سجل أرقام الفاتورة: كل تغيير يسري من شهر معيّن، والأشهر السابقة تبقى بأرقامها
   List<Map<String, dynamic>> invoicePhonesHistory = [];
+  // المسؤولون تحت المالك
+  List<AdminAccount> adminAccounts = [];
+  // طلبات موافقة المالك على العمليات الحساسة
+  List<Map<String, dynamic>> approvalRequests = [];
 
   /// أرقام الهواتف التي تظهر في فاتورة [month]
   List<String> invoicePhonesFor(String month) {
@@ -1654,6 +1713,8 @@ class DawadiyaStore {
         'adminPhone': adminPhone,
         'adminAvatarPath': adminAvatarPath,
         'invoicePhonesHistory': invoicePhonesHistory,
+        'adminAccounts': adminAccounts.map((e) => e.toJson()).toList(),
+        'approvalRequests': approvalRequests,
         'adminTwoFactorEnabled': adminTwoFactorEnabled,
         'adminTwoFactorPin': adminTwoFactorPin,
         'defaultUnitPrice': defaultUnitPrice,
@@ -1689,6 +1750,18 @@ class DawadiyaStore {
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
     s.adminPhone = (json['adminPhone'] ?? '').toString();
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
+    if (json['adminAccounts'] is List) {
+      s.adminAccounts = (json['adminAccounts'] as List)
+          .whereType<Map>()
+          .map((e) => AdminAccount.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (json['approvalRequests'] is List) {
+      s.approvalRequests = (json['approvalRequests'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
     if (json['invoicePhonesHistory'] is List) {
       s.invoicePhonesHistory = (json['invoicePhonesHistory'] as List)
           .whereType<Map>()
@@ -2556,6 +2629,8 @@ class SessionInfo {
   final String sessionId;
   final StaffAccount? staffAccount;
   final MeterRecord? clientMeter;
+  // للمسؤول: null = المالك، وإلا حساب المسؤول
+  final AdminAccount? adminAccount;
 
   const SessionInfo({
     required this.role,
@@ -2564,7 +2639,10 @@ class SessionInfo {
     this.sessionId = '',
     this.staffAccount,
     this.clientMeter,
+    this.adminAccount,
   });
+
+  bool get isOwner => role == UserRoleType.admin && adminAccount == null;
 }
 
 class DawadiyaControllerScreen extends StatefulWidget {
@@ -2620,10 +2698,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     super.initState();
     _loadStore();
     _loadRememberedLogin();
-    _lockTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+    _lockTicker = Timer.periodic(const Duration(seconds: 1), (t) {
       if (mounted && _store.securityLock.isLocked) {
         setState(() {});
       }
+      // انتهاء جلسة المسؤول القديمة بعد 24 ساعة من دخول جلسة أحدث
+      if (t.tick % 30 == 0) _checkAdminSessionExpiry();
     });
   }
 
@@ -2799,7 +2879,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     for (final m in _store.meters) {
       if (m.meterNumber.trim() == mNum &&
           m.clientName.trim() == cName &&
-          m.password == p) {
+          PasswordSecurityUtil.verifyPassword(p, m.password)) {
         matchedMeter = m;
         break;
       }
@@ -2812,6 +2892,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     lock.failedAttempts = 0;
     lock.lockedUntil = null;
+    // ترقية كلمة المرور القديمة المحفوظة كنص إلى صيغة مشفّرة (بدون أي تغيير على العميل)
+    if (!PasswordSecurityUtil.isHashed(matchedMeter.password)) {
+      matchedMeter.password = PasswordSecurityUtil.hashPassword(p);
+    }
     await _saveStore(persistOnly: true);
     await _persistRememberedLogin(cName, mNum);
 
@@ -2825,7 +2909,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     if (_changePassAfterAuth) {
       final newPass = await _promptNewPassword(session.displayName);
       if (newPass != null && newPass.isNotEmpty) {
-        matchedMeter.password = newPass;
+        matchedMeter.password = PasswordSecurityUtil.hashPassword(newPass);
+        matchedMeter.passwordChanged = true;
         _addLog(
           category: 'password',
           monthKey: _selectedMonthFilter,
@@ -2847,6 +2932,32 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     });
 
     _showSnack('مرحبا ${session.displayName} ${utcGreeting()}');
+
+    // توصية بتغيير كلمة المرور تظهر في كل دخول حتى يغيّرها العميل
+    if (!matchedMeter.passwordChanged && mounted) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (!mounted) return;
+      final change = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.lock_reset, size: 36, color: DawadiyaColors.blue),
+          title: const Text('ننصحك بتغيير كلمة المرور'),
+          content: const Text(
+              'لحماية حسابك وفواتيرك، غيّر كلمة المرور الافتراضية إلى رقم تتذكره (4 أرقام أو أكثر).'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('لاحقاً')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('تغيير الآن')),
+          ],
+        ),
+      );
+      if (change == true && mounted) {
+        await _openChangeOwnPasswordDialog(session);
+      }
+    }
   }
 
   void _addSecurityEvent({
@@ -3277,42 +3388,62 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     : () async {
                         final u = userCtrl.text.trim();
                         final p = passCtrl.text;
-                        final usernameMatch = u == _store.adminUsername.trim();
-                        final passwordMatch =
+                        // المالك: الحساب الأساسي. المسؤولون: من قائمة المالك.
+                        AdminAccount? matchedAdmin;
+                        for (final a in _store.adminAccounts) {
+                          if (a.isActive &&
+                              a.username.trim().toLowerCase() == u.toLowerCase() &&
+                              PasswordSecurityUtil.verifyPassword(p, a.password)) {
+                            matchedAdmin = a;
+                          }
+                        }
+                        final ownerUser = u == _store.adminUsername.trim();
+                        final ownerPass = ownerUser &&
                             PasswordSecurityUtil.verifyPassword(
                                 p, _store.adminPassword);
-                        final twoFactorMatch = !_store.adminTwoFactorEnabled ||
+                        final usernameMatch = ownerUser || matchedAdmin != null;
+                        final passwordMatch = ownerPass || matchedAdmin != null;
+                        final twoFactorMatch = matchedAdmin != null ||
+                            !_store.adminTwoFactorEnabled ||
                             twoFactorCtrl.text.trim() ==
                                 _store.adminTwoFactorPin.trim();
 
                         if (usernameMatch && passwordMatch && twoFactorMatch) {
                           _store.securityLock.failedAttempts = 0;
                           _store.securityLock.lockedUntil = null;
-                          final nowStr = formatFullTimestamp(DateTime.now());
+                          final now = DateTime.now();
+                          final nowStr = formatFullTimestamp(now);
+                          final account = matchedAdmin?.username ?? _store.adminUsername;
+                          final displayName = matchedAdmin?.name ?? _store.adminDisplayName;
+                          // قاعدة الجلستين: الجلسات الأقدم لنفس الحساب لا تُطرد فوراً،
+                          // وتنتهي بعد 24 ساعة من دخول هذه الجلسة الجديدة.
+                          for (final old in _store.adminSessions) {
+                            if (old.isActive &&
+                                (old.account.isEmpty ? account == _store.adminUsername : old.account == account) &&
+                                old.endsAt.isEmpty) {
+                              old.endsAt = now.add(const Duration(hours: 24)).toIso8601String();
+                            }
+                          }
                           final newSessionId =
-                              'ADM-${DateTime.now().microsecondsSinceEpoch}';
+                              'ADM-${now.microsecondsSinceEpoch}';
                           _store.adminSessions.insert(
                             0,
                             AdminLoginSession(
                               sessionId: newSessionId,
-                              deviceLabel: 'جهاز المسؤول الحالي (Android)',
+                              deviceLabel: 'جوال Android',
                               loginTime: nowStr,
                               lastActivity: nowStr,
                               isActive: true,
+                              account: account,
                             ),
                           );
+                          if (_store.adminSessions.length > 50) {
+                            _store.adminSessions.removeRange(50, _store.adminSessions.length);
+                          }
                           _addSecurityEvent(
                             eventType: 'تسجيل دخول ناجح',
                             description:
-                                'تم تسجيل دخول المسؤول (${_store.adminUsername}) بنجاح.',
-                          );
-                          _addLog(
-                            category: 'admin_ops',
-                            monthKey: _selectedMonthFilter,
-                            title: 'تسجيل دخول المسؤول',
-                            details:
-                                'تسجيل دخول المسؤول (${_store.adminUsername}) وبدء جلسة آمنة.',
-                            actor: 'المسؤول',
+                                'تسجيل دخول ${matchedAdmin == null ? 'المالك' : 'المسؤول ${matchedAdmin.name}'} ($account).',
                           );
                           await _saveStore(persistOnly: true);
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -3320,17 +3451,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           setState(() {
                             _session = SessionInfo(
                               role: UserRoleType.admin,
-                              displayName: _store.adminDisplayName,
-                              username: _store.adminUsername,
+                              displayName: displayName,
+                              username: account,
                               sessionId: newSessionId,
+                              adminAccount: matchedAdmin,
                             );
                             _focusedMeter = null;
                             _lastBackPressAt = null;
                             _adminActiveModule = 'dashboard';
                             _navIndex = 0;
                           });
-                          _showSnack(
-                              'مرحبا ${_store.adminDisplayName} ${utcGreeting()}');
+                          _showSnack('مرحبا $displayName ${utcGreeting()}');
                         } else {
                           _addSecurityEvent(
                             eventType: 'محاولة دخول فاشلة',
@@ -3444,7 +3575,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 );
                 return;
               }
-              target.password = np;
+              target.password = PasswordSecurityUtil.hashPassword(np);
+              target.passwordChanged = true;
               _addLog(
                 category: 'password',
                 monthKey: _selectedMonthFilter,
@@ -3801,9 +3933,33 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   String _actorLabel(SessionInfo session) {
     if (session.role == UserRoleType.admin) {
-      return 'المسؤول';
+      return session.isOwner ? 'المالك' : 'المسؤول: ${session.displayName}';
     }
     return 'موظف: ${session.displayName}';
+  }
+
+  AdminLoginSession? _currentAdminSessionRecord() {
+    final s = _session;
+    if (s == null || s.role != UserRoleType.admin) return null;
+    for (final r in _store.adminSessions) {
+      if (r.sessionId == s.sessionId) return r;
+    }
+    return null;
+  }
+
+  Future<void> _checkAdminSessionExpiry() async {
+    final rec = _currentAdminSessionRecord();
+    if (rec == null) return;
+    final ends = DateTime.tryParse(rec.endsAt);
+    final ended = !rec.isActive || (ends != null && DateTime.now().isAfter(ends));
+    if (!ended) return;
+    rec.isActive = false;
+    _addSecurityEvent(
+      eventType: 'انتهاء جلسة',
+      description: 'انتهت جلسة (${rec.account}) لوجود جلسة أحدث منذ 24 ساعة أو إنهائها يدوياً.',
+    );
+    await _logout();
+    _showSnack('انتهت جلستك على هذا الجهاز. سجّل الدخول من جديد.', isError: true);
   }
 
   Future<void> _logout() async {
@@ -3818,16 +3974,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           s.lastActivity = formatFullTimestamp(DateTime.now());
         }
       }
+      // الدخول والخروج يُحفظان في السجل الأمني فقط (لا يظهران في الرقابة)
       _addSecurityEvent(
         eventType: 'تسجيل خروج',
-        description: 'تم تسجيل خروج المسؤول (${current.username}) من الجلسة.',
-      );
-      _addLog(
-        category: 'admin_ops',
-        monthKey: _selectedMonthFilter,
-        title: 'تسجيل خروج المسؤول',
-        details: 'قام المسؤول (${current.username}) بتسجيل الخروج من النظام.',
-        actor: 'المسؤول',
+        description: 'تم تسجيل خروج (${current.username}) من الجلسة.',
       );
       await _saveStore(persistOnly: true);
     } else if (current != null && current.role == UserRoleType.staff) {
@@ -5339,7 +5489,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
       children: [
         GlassCard(
-          onTap: () => _openAdminProfilePage(),
+          onTap: s.isOwner ? () => _openAdminProfilePage() : null,
           child: Row(
             children: [
               CircleAvatar(
@@ -5357,14 +5507,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_store.adminDisplayName,
+                    Text(s.isOwner ? _store.adminDisplayName : s.displayName,
                         style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w900,
                             color: DawadiyaColors.text)),
-                    Text(_store.adminPhone.isEmpty
-                        ? 'اضغط لإضافة صورة ورقم جوال'
-                        : _store.adminPhone),
+                    Text(s.isOwner
+                        ? '👑 المالك${_store.adminPhone.isEmpty ? '' : ' • ${_store.adminPhone}'}'
+                        : 'مسؤول${(s.adminAccount?.phone ?? '').isEmpty ? '' : ' • ${s.adminAccount!.phone}'}'),
                   ],
                 ),
               ),
@@ -5372,6 +5522,28 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             ],
           ),
         ),
+        if (s.isOwner) ...[
+          SettingsTile(
+            icon: Icons.admin_panel_settings,
+            title: 'إدارة المسؤولين',
+            subtitle: '${_store.adminAccounts.length} مسؤول — إضافة وتعديل وإيقاف وإقالة',
+            onTap: _openAdminsManagementPage,
+          ),
+          SettingsTile(
+            icon: Icons.approval,
+            title: 'طلبات الموافقة',
+            subtitle: 'عمليات حساسة طلبها المسؤولون',
+            trailing: _pendingApprovals > 0
+                ? CircleAvatar(
+                    radius: 13,
+                    backgroundColor: DawadiyaColors.danger,
+                    child: Text('$_pendingApprovals',
+                        style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  )
+                : null,
+            onTap: _openApprovalsPage,
+          ),
+        ],
         SettingsTile(
           icon: Icons.tune,
           title: 'إعدادات المشروع',
@@ -5650,6 +5822,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       _showSnack('أدخل سعراً صحيحاً أكبر من صفر.', isError: true);
       return;
     }
+    if (!await _ownerGate('unit_price',
+        'تعديل سعر الوحدة إلى ${parsed.toStringAsFixed(2)} ر.ي', {'price': parsed})) {
+      return;
+    }
+    await _applyUnitPrice(parsed);
+  }
+
+  Future<void> _applyUnitPrice(double parsed) async {
     final old = _store.defaultUnitPrice;
     _store.defaultUnitPrice = parsed;
     for (final m in _store.meters) {
@@ -6140,6 +6320,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         _showSnack('لم يتم الحذف.', isError: true);
         return;
       }
+      if (!await _ownerGate('delete_staff', 'حذف الموظف ${st.name} نهائياً',
+          {'username': st.username})) {
+        return;
+      }
       _store.staffAccounts.remove(st);
       _addLog(
         category: 'admin_ops',
@@ -6189,12 +6373,587 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('تم حفظ بيانات الموظف.');
   }
 
-  // ---------------- الخصوصية والأمان ----------------
-  Future<void> _openPrivacySecurityPage() {
-    return _pushThemedPage('الخصوصية والأمان', 'حماية حساب المسؤول والبيانات', (setLocal) {
+  int get _pendingApprovals =>
+      _store.approvalRequests.where((r) => r['status'] == 'pending').length;
+
+  // ---------------- الجلسات ----------------
+  Future<void> _openSessionsPage() {
+    return _pushThemedPage('الجلسات', 'الأجهزة المسجّل دخولها الآن', (setLocal) {
+      final s = _session!;
+      final now = DateTime.now();
+      final active = _store.adminSessions.where((r) {
+        if (!r.isActive) return false;
+        final ends = DateTime.tryParse(r.endsAt);
+        if (ends != null && now.isAfter(ends)) return false;
+        final acc = r.account.isEmpty ? _store.adminUsername : r.account;
+        return s.isOwner || acc == s.username;
+      }).toList();
+      String who(AdminLoginSession r) {
+        final acc = r.account.isEmpty ? _store.adminUsername : r.account;
+        if (acc == _store.adminUsername) return 'المالك';
+        for (final a in _store.adminAccounts) {
+          if (a.username == acc) return 'المسؤول: ${a.name}';
+        }
+        return acc;
+      }
+
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
         children: [
+          if (active.length > 1)
+            GlassCard(
+              color: const Color(0xFFFFF3E0),
+              child: const Text(
+                '⚠️ يوجد أكثر من جلسة مفتوحة. الجلسة الأقدم تنتهي تلقائياً بعد 24 ساعة من دخول الأحدث، ويمكنك إنهاؤها الآن.',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          for (final r in active)
+            GlassCard(
+              accent: r.sessionId == s.sessionId
+                  ? DawadiyaColors.success
+                  : DawadiyaColors.warning,
+              child: Row(
+                children: [
+                  const Icon(Icons.smartphone, color: DawadiyaColors.blue, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            '${who(r)}${r.sessionId == s.sessionId ? ' — هذا الجهاز' : ''}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: DawadiyaColors.text)),
+                        Text('دخول: ${r.loginTime}',
+                            style: const TextStyle(fontSize: 12.5)),
+                        if (r.endsAt.isNotEmpty)
+                          Text(
+                              'تنتهي: ${formatFullTimestamp(DateTime.parse(r.endsAt))}',
+                              style: const TextStyle(
+                                  fontSize: 12.5, color: DawadiyaColors.warning)),
+                      ],
+                    ),
+                  ),
+                  if (r.sessionId != s.sessionId)
+                    TextButton(
+                      onPressed: () async {
+                        r.isActive = false;
+                        _addSecurityEvent(
+                          eventType: 'إنهاء جلسة',
+                          description: 'تم إنهاء جلسة ${who(r)} يدوياً.',
+                        );
+                        await _saveStore(persistOnly: true);
+                        setLocal(() {});
+                      },
+                      style: TextButton.styleFrom(
+                          foregroundColor: DawadiyaColors.danger),
+                      child: const Text('إنهاء'),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  // ---------------- إدارة المسؤولين (للمالك) ----------------
+  Future<void> _openAdminsManagementPage() {
+    final nameCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    return _pushThemedPage('إدارة المسؤولين', 'المالك فقط', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('إضافة مسؤول',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: DawadiyaColors.text)),
+                const SizedBox(height: 10),
+                TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'اسم المسؤول', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: userCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'اسم المستخدم', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                        labelText: 'كلمة المرور',
+                        helperText: '8 أحرف على الأقل مع حروف وأرقام',
+                        border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                        labelText: 'رقم الجوال', border: OutlineInputBorder())),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final err = _validateAdminInput(
+                        nameCtrl.text, userCtrl.text, passCtrl.text, null, false);
+                    if (err != null) {
+                      _showSnack(err, isError: true);
+                      return;
+                    }
+                    final a = AdminAccount(
+                      id: 'ADM${DateTime.now().microsecondsSinceEpoch}',
+                      name: nameCtrl.text.trim(),
+                      username: userCtrl.text.trim(),
+                      password: PasswordSecurityUtil.hashPassword(passCtrl.text.trim()),
+                      phone: phoneCtrl.text.trim(),
+                    );
+                    _store.adminAccounts.add(a);
+                    _addLog(
+                      category: 'admin_ops',
+                      monthKey: _selectedMonthFilter,
+                      title: 'إضافة مسؤول — ${a.name}',
+                      details: 'أضاف المالك المسؤول ${a.name} (${a.username}).',
+                      actor: 'المالك',
+                    );
+                    await _saveStore();
+                    for (final c in [nameCtrl, userCtrl, passCtrl, phoneCtrl]) {
+                      c.clear();
+                    }
+                    setLocal(() {});
+                    _showSnack('تمت إضافة المسؤول.');
+                  },
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('إضافة مسؤول'),
+                ),
+              ],
+            ),
+          ),
+          for (final a in _store.adminAccounts)
+            GlassCard(
+              accent: a.isActive ? DawadiyaColors.success : DawadiyaColors.danger,
+              onTap: () async {
+                await _editAdminDialog(a);
+                setLocal(() {});
+              },
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: DawadiyaColors.ice,
+                    child: Icon(
+                        a.isActive ? Icons.admin_panel_settings : Icons.block,
+                        color: DawadiyaColors.blue),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(a.name,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: DawadiyaColors.text)),
+                        Text(a.username, style: const TextStyle(fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  Text(a.isActive ? 'نشط' : 'موقوف',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: a.isActive
+                              ? DawadiyaColors.success
+                              : DawadiyaColors.danger)),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  String? _validateAdminInput(String name, String user, String pass,
+      AdminAccount? editing, bool passOptional) {
+    if (name.trim().isEmpty) return 'اسم المسؤول مطلوب.';
+    if (!isValidAdminUsername(user)) return 'اسم المستخدم غير صالح.';
+    final u = user.trim().toLowerCase();
+    if (u == _store.adminUsername.trim().toLowerCase() ||
+        _store.adminAccounts
+            .any((a) => a != editing && a.username.trim().toLowerCase() == u) ||
+        _store.staffAccounts.any((a) => a.username.trim().toLowerCase() == u)) {
+      return 'اسم المستخدم مستخدم مسبقاً.';
+    }
+    if (!(passOptional && pass.trim().isEmpty) && !isStrongPassword(pass.trim())) {
+      return 'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.';
+    }
+    return null;
+  }
+
+  Future<void> _editAdminDialog(AdminAccount a) async {
+    final nameCtrl = TextEditingController(text: a.name);
+    final userCtrl = TextEditingController(text: a.username);
+    final passCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController(text: a.phone);
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('تعديل ${a.name}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'الاسم', border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: userCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم', border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'كلمة مرور جديدة (اختياري)',
+                      border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رقم الجوال', border: OutlineInputBorder())),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(ctx, 'toggle'),
+                      icon: Icon(a.isActive ? Icons.pause_circle : Icons.play_circle),
+                      label: Text(a.isActive ? 'إيقاف' : 'تفعيل'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DawadiyaColors.danger,
+                        side: const BorderSide(color: DawadiyaColors.danger),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, 'delete'),
+                      icon: const Icon(Icons.person_remove),
+                      label: const Text('إقالة'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (action == null) return;
+    void endSessions() {
+      for (final r in _store.adminSessions) {
+        if (r.account == a.username) r.isActive = false;
+      }
+    }
+
+    if (action == 'toggle') {
+      a.isActive = !a.isActive;
+      if (!a.isActive) endSessions();
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: '${a.isActive ? 'تفعيل' : 'إيقاف'} مسؤول — ${a.name}',
+        details: 'المالك ${a.isActive ? 'فعّل' : 'أوقف'} حساب المسؤول ${a.name} (${a.username}).',
+        actor: 'المالك',
+      );
+    } else if (action == 'delete') {
+      if (!mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('إقالة المسؤول'),
+          content: Text('حذف حساب ${a.name} نهائياً؟ عملياته تبقى في السجل.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('إقالة')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      endSessions();
+      _store.adminAccounts.remove(a);
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'إقالة مسؤول — ${a.name}',
+        details: 'أقال المالك المسؤول ${a.name} (${a.username}) وحذف حسابه.',
+        actor: 'المالك',
+      );
+    } else {
+      final err = _validateAdminInput(
+          nameCtrl.text, userCtrl.text, passCtrl.text, a, true);
+      if (err != null) {
+        _showSnack(err, isError: true);
+        return;
+      }
+      final oldUser = a.username;
+      a.name = nameCtrl.text.trim();
+      a.username = userCtrl.text.trim();
+      a.phone = phoneCtrl.text.trim();
+      final passChanged = passCtrl.text.trim().isNotEmpty;
+      if (passChanged) {
+        a.password = PasswordSecurityUtil.hashPassword(passCtrl.text.trim());
+      }
+      if (passChanged || oldUser != a.username) {
+        for (final r in _store.adminSessions) {
+          if (r.account == oldUser) r.isActive = false;
+        }
+      }
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: 'تعديل بيانات مسؤول — ${a.name}',
+        details: 'عدّل المالك بيانات المسؤول ${a.name}'
+            '${oldUser != a.username ? ' | اسم المستخدم: $oldUser ← ${a.username}' : ''}'
+            '${passChanged ? ' | تم تغيير كلمة المرور' : ''}.',
+        actor: 'المالك',
+      );
+    }
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم الحفظ.');
+  }
+
+  // ---------------- موافقة المالك على العمليات الحساسة ----------------
+  bool _executingApproval = false;
+
+  /// يرجع true إذا كان المنفّذ هو المالك (أو أثناء تنفيذ طلب موافَق عليه).
+  /// إذا كان مسؤولاً، يُسجَّل طلب للمالك ويرجع false.
+  Future<bool> _ownerGate(String type, String title, Map<String, dynamic> params) async {
+    final s = _session;
+    if (s == null || s.role != UserRoleType.admin) return false;
+    if (s.isOwner || _executingApproval) return true;
+    final dup = _store.approvalRequests.any((r) =>
+        r['status'] == 'pending' &&
+        r['type'] == type &&
+        jsonEncode(r['params']) == jsonEncode(params));
+    if (dup) {
+      _showSnack('يوجد طلب مماثل بانتظار موافقة المالك.', isError: true);
+      return false;
+    }
+    _store.approvalRequests.insert(0, {
+      'id': 'REQ${DateTime.now().microsecondsSinceEpoch}',
+      'type': type,
+      'title': title,
+      'params': params,
+      'requestedBy': _actorLabel(s),
+      'date': formatFullTimestamp(DateTime.now()),
+      'status': 'pending',
+    });
+    _addLog(
+      category: 'admin_ops',
+      monthKey: _selectedMonthFilter,
+      title: 'طلب موافقة المالك — $title',
+      details: '${_actorLabel(s)} طلب: $title.',
+      actor: _actorLabel(s),
+    );
+    await _saveStore();
+    _showSnack('هذه العملية تحتاج موافقة المالك، وتم إرسال الطلب.');
+    return false;
+  }
+
+  Future<void> _openApprovalsPage() {
+    return _pushThemedPage('طلبات الموافقة', 'عمليات طلبها المسؤولون', (setLocal) {
+      final reqs = _store.approvalRequests;
+      if (reqs.isEmpty) {
+        return const Center(
+            child: Text('لا توجد طلبات',
+                style: TextStyle(color: Colors.white, fontSize: 15)));
+      }
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          for (final r in reqs)
+            GlassCard(
+              accent: r['status'] == 'pending'
+                  ? DawadiyaColors.warning
+                  : r['status'] == 'approved'
+                      ? DawadiyaColors.success
+                      : DawadiyaColors.danger,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${r['title']}',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                  Text('${r['requestedBy']} • ${r['date']}',
+                      style: const TextStyle(fontSize: 12.5)),
+                  if (r['status'] != 'pending')
+                    Text(r['status'] == 'approved' ? 'تمت الموافقة ✅' : 'مرفوض ❌',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  if (r['status'] == 'pending')
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () async {
+                              await _decideApproval(r, true);
+                              setLocal(() {});
+                            },
+                            child: const Text('موافقة وتنفيذ'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DawadiyaColors.danger,
+                              side: const BorderSide(color: DawadiyaColors.danger),
+                            ),
+                            onPressed: () async {
+                              await _decideApproval(r, false);
+                              setLocal(() {});
+                            },
+                            child: const Text('رفض'),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  Future<void> _decideApproval(Map<String, dynamic> r, bool approve) async {
+    final s = _session;
+    if (s == null || !s.isOwner) return;
+    if (approve) {
+      final p = Map<String, dynamic>.from(r['params'] as Map);
+      MeterRecord? meterById(String? id) {
+        for (final m in _store.meters) {
+          if (m.id == id) return m;
+        }
+        return null;
+      }
+
+      _executingApproval = true;
+      try {
+        switch (r['type']) {
+          case 'archive_meter':
+            final m = meterById(p['meterId']?.toString());
+            if (m != null) await _archiveMeter(s, m, '${p['month']}');
+            break;
+          case 'cancel_month_payments':
+            final m = meterById(p['meterId']?.toString());
+            if (m != null) await _cancelMonthPayments(s, m, '${p['month']}');
+            break;
+          case 'unit_price':
+            await _applyUnitPrice((p['price'] as num).toDouble());
+            break;
+          case 'delete_staff':
+            final st = _store.staffAccounts
+                .where((a) => a.username == p['username'])
+                .toList();
+            if (st.isNotEmpty) {
+              _store.staffAccounts.remove(st.first);
+              _addLog(
+                category: 'admin_ops',
+                monthKey: _selectedMonthFilter,
+                title: 'حذف موظف نهائياً — ${st.first.name}',
+                details: 'بموافقة المالك على طلب ${r['requestedBy']}.',
+                actor: 'المالك',
+              );
+            }
+            break;
+          case 'restore_backup':
+            final parsed = jsonDecode('${p['json']}') as Map<String, dynamic>;
+            _store = DawadiyaStore.fromJson(parsed);
+            _addSecurityEvent(
+              eventType: 'استعادة نسخة احتياطية',
+              description: 'بموافقة المالك على طلب ${r['requestedBy']}.',
+            );
+            break;
+        }
+      } finally {
+        _executingApproval = false;
+      }
+    }
+    r['status'] = approve ? 'approved' : 'rejected';
+    r['decidedAt'] = formatFullTimestamp(DateTime.now());
+    _addLog(
+      category: 'admin_ops',
+      monthKey: _selectedMonthFilter,
+      title: '${approve ? 'موافقة' : 'رفض'} المالك — ${r['title']}',
+      details: 'طلب ${r['requestedBy']}.',
+      actor: 'المالك',
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack(approve ? 'تمت الموافقة والتنفيذ.' : 'تم رفض الطلب.');
+  }
+
+  // ---------------- الخصوصية والأمان ----------------
+  Future<void> _openPrivacySecurityPage() {
+    return _pushThemedPage('الخصوصية والأمان', 'حماية حساب المسؤول والبيانات', (setLocal) {
+      final owner = _session?.isOwner ?? false;
+      if (!owner) {
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+          children: [
+            SettingsTile(
+              icon: Icons.lock,
+              title: 'كلمة المرور',
+              subtitle: 'تتطلب كلمة المرور الحالية',
+              onTap: () => _openChangeOwnPasswordDialog(_session!),
+            ),
+            SettingsTile(
+              icon: Icons.devices,
+              title: 'الجلسات',
+              subtitle: 'الأجهزة المسجّل دخولها بحسابك الآن',
+              onTap: _openSessionsPage,
+            ),
+          ],
+        );
+      }
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          SettingsTile(
+            icon: Icons.devices,
+            title: 'الجلسات',
+            subtitle: 'الأجهزة المسجّل دخولها الآن',
+            onTap: _openSessionsPage,
+          ),
           SettingsTile(
             icon: Icons.person_pin,
             title: 'اسم المستخدم',
@@ -6221,8 +6980,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           ),
           SettingsTile(
             icon: Icons.verified_user,
-            title: 'التحقق بخطوتين والجلسات',
-            subtitle: 'رمز PIN، الجلسات المسجلة، فك الحظر، السجل الأمني',
+            title: 'التحقق بخطوتين والسجل الأمني',
+            subtitle: 'رمز PIN، فك الحظر، السجل الأمني',
             onTap: () => _openAdminControlCenterDialog(onlySection: 'security'),
           ),
           SettingsTile(
@@ -7045,10 +7804,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 TextField(
                   controller: newCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                       labelText: 'كلمة المرور الجديدة',
-                      helperText: '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
-                      border: OutlineInputBorder()),
+                      helperText: s.role == UserRoleType.client
+                          ? '4 أرقام على الأقل'
+                          : '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
+                      border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -7078,12 +7839,24 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   setLocal(() => error = 'كلمتا المرور غير متطابقتين.');
                   return;
                 }
-                if (!isStrongPassword(newP)) {
+                if (s.role == UserRoleType.client) {
+                  if (newP.length < 4) {
+                    setLocal(() => error = 'كلمة المرور 4 أرقام أو أحرف على الأقل.');
+                    return;
+                  }
+                } else if (!isStrongPassword(newP)) {
                   setLocal(() => error =
                       'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.');
                   return;
                 }
-                if (s.role == UserRoleType.admin) {
+                if (s.role == UserRoleType.admin && s.adminAccount != null) {
+                  final acc = s.adminAccount!;
+                  if (!PasswordSecurityUtil.verifyPassword(oldP, acc.password)) {
+                    setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
+                    return;
+                  }
+                  acc.password = PasswordSecurityUtil.hashPassword(newP);
+                } else if (s.role == UserRoleType.admin) {
                   if (!PasswordSecurityUtil.verifyPassword(
                       oldP, _store.adminPassword)) {
                     setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
@@ -7092,11 +7865,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   _store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
                 } else if (s.role == UserRoleType.client) {
                   final m = s.clientMeter;
-                  if (m == null || m.password != oldP) {
+                  if (m == null ||
+                      !PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
                     setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
                     return;
                   }
-                  m.password = newP;
+                  m.password = PasswordSecurityUtil.hashPassword(newP);
+                  m.passwordChanged = true;
                 } else {
                   StaffAccount? st;
                   for (final a in _store.staffAccounts) {
@@ -7572,7 +8347,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       meter.email = emailCtrl.text.trim();
                       final np = newPassCtrl.text.trim();
                       if (np.isNotEmpty) {
-                        meter.password = np;
+                        meter.password = PasswordSecurityUtil.hashPassword(np);
+                        meter.passwordChanged = true;
                       }
                       newPassCtrl.clear();
                       _addLog(
@@ -7920,6 +8696,59 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  /// المالك فقط: تعيين كلمة مرور جديدة للعميل (تظهر له توصية التغيير بعدها)
+  Future<void> _ownerResetCustomerPassword(MeterRecord m) async {
+    if (!(_session?.isOwner ?? false)) return;
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('كلمة مرور ${m.clientName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'كلمة المرور الجديدة (4 أرقام على الأقل)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text('أعطها للعميل، وسيُطلب منه تغييرها بعد الدخول.',
+                style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final np = ctrl.text.trim();
+    if (np.length < 4) {
+      _showSnack('كلمة المرور 4 أرقام أو أحرف على الأقل.', isError: true);
+      return;
+    }
+    m.password = PasswordSecurityUtil.hashPassword(np);
+    m.passwordChanged = false;
+    _addLog(
+      category: 'password',
+      monthKey: _selectedMonthFilter,
+      title: 'تعيين كلمة مرور عميل — المالك',
+      details: 'عيّن المالك كلمة مرور جديدة للعميل ${m.clientName} (عداد ${m.meterNumber}).',
+      actor: 'المالك',
+    );
+    await _saveStore();
+    _showSnack('تم تعيين كلمة المرور الجديدة.');
+  }
+
   /// صفحة العداد عند المسؤول: الاسم والرقم والمستحق + أزرار مربعة للإجراءات
   Future<void> _openAdminMeterActions(
       SessionInfo session, MeterRecord m, String activeMonth) async {
@@ -8010,6 +8839,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         () => go(() => _openMeterReplaceDialog(session, m))),
                     tile(Icons.archive_outlined, 'أرشفة', DawadiyaColors.danger,
                         () => go(() => _archiveMeter(session, m, activeMonth))),
+                    if (session.isOwner)
+                      tile(Icons.key, 'كلمة مرور العميل', DawadiyaColors.blue,
+                          () => go(() => _ownerResetCustomerPassword(m))),
                   ],
                 ),
               ],
@@ -8392,6 +9224,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     MeterRecord meter,
     String activeMonth,
   ) async {
+    if (!await _ownerGate(
+        'archive_meter',
+        'أرشفة عداد ${meter.meterNumber} (${meter.clientName})',
+        {'meterId': meter.id, 'month': activeMonth})) {
+      return;
+    }
     if (session.role != UserRoleType.admin) {
       _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
       return;
@@ -9032,9 +9870,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     meterNumber: mNum,
                     phone: phoneCtrl.text.trim(),
                     email: '',
-                    password: passCtrl.text.trim().isEmpty
-                        ? '1111'
-                        : passCtrl.text.trim(),
+                    password: PasswordSecurityUtil.hashPassword(
+                        passCtrl.text.trim().isEmpty
+                            ? '1111'
+                            : passCtrl.text.trim()),
                     previousReading: prev,
                     currentReading: curr,
                     tariffPerUnit: effectivePrice,
@@ -9688,6 +10527,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     MeterRecord meter,
     String month,
   ) async {
+    if (!await _ownerGate(
+        'cancel_month_payments',
+        'إلغاء دفعات $month — ${meter.clientName} (عداد ${meter.meterNumber})',
+        {'meterId': meter.id, 'month': month})) {
+      return;
+    }
     final payments = meter.monthPayments[month] ?? <Map<String, dynamic>>[];
     int walletHalalas = riyalsToHalalas(meter.walletBalance);
     for (final p in payments) {
@@ -11022,6 +11867,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     }
     final monthScoped = _store.logs
         .where((e) => _auditMonthFilter == 'الكل' || e.monthKey == _auditMonthFilter)
+        // دخول وخروج المسؤول لا يظهران في الرقابة (مكانهما الجلسات)
+        .where((e) => !(e.title.startsWith('تسجيل دخول المسؤول') ||
+            e.title.startsWith('تسجيل خروج المسؤول')))
         .toList();
     final displayed =
         monthScoped.where(_auditSections[_auditSectionFilter]!).toList();
