@@ -1487,7 +1487,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'الرقم : ${meter.receiptSerial.isEmpty ? '-' : meter.receiptSerial}  |  تاريخ الإصدار: $monthLabel',
+                  'الرقم : ${meter.currentDeviceSerial}  |  تاريخ الإصدار: $monthLabel',
                   style: TextStyle(
                     fontSize: singlePageCompact ? 7.8 : 9.2,
                     fontWeight: FontWeight.bold,
@@ -4409,7 +4409,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     String monthLabel, {
     bool canEdit = false,
   }) async {
-    final serialCtrl = TextEditingController(text: meter.receiptSerial);
+    // الرقم التسلسلي يُشتق تلقائياً من الجهاز الفعلي المثبَّت، ولا يُكتب يدوياً هنا.
     final accCtrl = TextEditingController(text: meter.accountNumber);
     final zoneCtrl = TextEditingController(text: meter.zoneName);
     final squareCtrl = TextEditingController(text: meter.squareName);
@@ -4582,7 +4582,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     FilledButton.icon(
                       onPressed: () async {
-                        meter.receiptSerial = serialCtrl.text.trim();
                         meter.accountNumber = accCtrl.text.trim();
                         meter.zoneName = zoneCtrl.text.trim();
                         meter.squareName = squareCtrl.text.trim();
@@ -4715,7 +4714,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final phoneCtrl = TextEditingController();
     final passCtrl = TextEditingController(text: '1111');
 
-    final receiptSerialCtrl = TextEditingController();
     final accountNumCtrl = TextEditingController();
     final zoneCtrl = TextEditingController();
     final squareCtrl = TextEditingController();
@@ -4912,15 +4910,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
-                            controller: receiptSerialCtrl,
-                            style: fieldTextStyle,
-                            onChanged: (_) => refreshDraft(),
-                            decoration: const InputDecoration(
-                              labelText: 'رقم الفاتورة / الإيصال',
-                              labelStyle: fieldLabelStyle,
-                              contentPadding: fieldPad,
-                              border: OutlineInputBorder(),
+                          child: Container(
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 14),
+                            decoration: BoxDecoration(
+                              border:
+                                  Border.all(color: const Color(0xFFBDBDBD)),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'الرقم التسلسلي للجهاز: يُؤخذ تلقائياً من رقم '
+                              'العداد عند الإنشاء',
+                              style: TextStyle(fontSize: 11.5, color: Colors.black54),
                             ),
                           ),
                         ),
@@ -5361,6 +5363,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     String chosenMonth = defaultNextMonth;
     final oldDeviceSerial = meter.currentDeviceSerial;
+    final confirmOldSerialCtrl = TextEditingController();
     final newNumberCtrl = TextEditingController();
     final startReadingCtrl = TextEditingController(text: '0');
 
@@ -5400,6 +5403,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       'كما هي دون أي تغيير. هذا الإجراء يُسجَّل في سجل الرقابة ولا '
                       'يمكن التراجع عنه تلقائياً.',
                       style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmOldSerialCtrl,
+                    decoration: const InputDecoration(
+                      labelText:
+                          'للتأكيد: اكتب الرقم التسلسلي المكتوب على العداد الحالي',
+                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -5445,11 +5457,29 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ),
               FilledButton(
                 onPressed: () {
+                  final confirmSerial = confirmOldSerialCtrl.text.trim();
                   final newSerial = newNumberCtrl.text.trim();
                   final startReading =
                       double.tryParse(startReadingCtrl.text.trim());
+                  if (confirmSerial.isEmpty) {
+                    _showSnack(
+                        'اكتب الرقم التسلسلي المكتوب على العداد الحالي للتأكيد.',
+                        isError: true);
+                    return;
+                  }
+                  if (confirmSerial != oldDeviceSerial) {
+                    _showSnack('هذا الرقم غير تابع لهذا العداد.',
+                        isError: true);
+                    return;
+                  }
                   if (newSerial.isEmpty) {
                     _showSnack('أدخل الرقم التسلسلي للجهاز الجديد.',
+                        isError: true);
+                    return;
+                  }
+                  if (newSerial == oldDeviceSerial) {
+                    _showSnack(
+                        'الرقم الجديد مطابق للرقم القديم، أدخل رقماً مختلفاً.',
                         isError: true);
                     return;
                   }
