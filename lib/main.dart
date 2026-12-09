@@ -3857,6 +3857,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final isAdmin = s.role == UserRoleType.admin;
     if (isClient) return _buildClientShell(s);
     if (!isAdmin) return _buildStaffShell(s);
+    return _buildAdminShell(s);
 
     if (!isAdmin && !isClient) {
       _navIndex = 0;
@@ -4782,6 +4783,174 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  // ---------------- واجهة المسؤول بنفس الهوية ----------------
+  Widget _buildAdminShell(SessionInfo s) {
+    const items = [
+      DawadiyaNavItem(Icons.speed, 'العدادات'),
+      DawadiyaNavItem(Icons.analytics, 'الإيرادات'),
+      DawadiyaNavItem(Icons.history, 'الرقابة'),
+      DawadiyaNavItem(Icons.settings, 'الإعدادات'),
+    ];
+    final idx = _navIndex.clamp(0, items.length - 1);
+    final pending = _store.depositSubmissions
+        .where((d) => d.status == 'قيد المراجعة')
+        .length;
+    const titles = ['العدادات والسداد', 'الإيرادات والأرشيف', 'سجل الرقابة', 'الإعدادات'];
+    Widget content;
+    switch (idx) {
+      case 1:
+        content = _buildRevenueArchiveTab(s);
+        break;
+      case 2:
+        content = _buildAuditTab();
+        break;
+      case 3:
+        content = _buildAdminSettingsPage(s, pending);
+        break;
+      default:
+        content = _buildMetersAndPaymentsTab(s);
+    }
+    final Widget body = Column(
+      children: [
+        DawadiyaHeader(
+          title: titles[idx],
+          subtitle: _focusedMeter != null
+              ? 'عداد ${_focusedMeter!.meterNumber} — ${_focusedMeter!.clientName}'
+              : 'المسؤول — ${_store.adminDisplayName}',
+          onBack: _focusedMeter != null
+              ? () => setState(() => _focusedMeter = null)
+              : null,
+          trailing: pending > 0 && idx != 3
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: ActionChip(
+                    avatar: const Icon(Icons.account_balance_wallet,
+                        size: 18, color: Colors.white),
+                    backgroundColor: DawadiyaColors.danger,
+                    label: Text('$pending طلب شحن',
+                        style: const TextStyle(color: Colors.white)),
+                    onPressed: _openAdminWalletRequestsModal,
+                  ),
+                )
+              : null,
+        ),
+        Expanded(
+          child: idx == 3
+              ? content
+              : Container(
+                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 92),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: content,
+                ),
+        ),
+      ],
+    );
+    return _shellScaffold(
+      body: body,
+      items: items,
+      index: idx,
+      onTab: (i) => setState(() {
+        _navIndex = i;
+        _focusedMeter = null;
+      }),
+    );
+  }
+
+  Widget _buildAdminSettingsPage(SessionInfo s, int pending) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
+      children: [
+        GlassCard(
+          child: Row(
+            children: [
+              const CircleAvatar(
+                radius: 30,
+                backgroundColor: DawadiyaColors.deep,
+                child: Icon(Icons.admin_panel_settings,
+                    color: Colors.white, size: 32),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_store.adminDisplayName,
+                        style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                            color: DawadiyaColors.text)),
+                    Text('اسم المستخدم: ${_store.adminUsername}'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        SettingsTile(
+          icon: Icons.account_balance_wallet,
+          title: 'طلبات شحن المحافظ',
+          subtitle: 'مراجعة الإيصالات واعتمادها أو رفضها',
+          trailing: pending > 0
+              ? CircleAvatar(
+                  radius: 13,
+                  backgroundColor: DawadiyaColors.danger,
+                  child: Text('$pending',
+                      style: const TextStyle(color: Colors.white, fontSize: 12)),
+                )
+              : null,
+          onTap: _openAdminWalletRequestsModal,
+        ),
+        SettingsTile(
+          icon: Icons.lock,
+          title: 'تغيير كلمة مرور المسؤول',
+          subtitle: 'يتطلب كلمة المرور الحالية',
+          onTap: () => _openChangeOwnPasswordDialog(s),
+        ),
+        SettingsTile(
+          icon: Icons.headset_mic,
+          title: 'الدعم الفني',
+          subtitle: 'أرقام الدعم وحسابات السداد',
+          onTap: () => _pushThemedPage(
+              'الدعم الفني', 'كما يراه العملاء', (_) => _buildSupportPage()),
+        ),
+        SettingsTile(
+          icon: Icons.info,
+          title: 'معلومات التطبيق',
+          subtitle: '$kProjectName • الإصدار 1.0.0',
+          trailing: const SizedBox.shrink(),
+        ),
+        SettingsTile(
+          icon: Icons.logout,
+          title: 'تسجيل الخروج',
+          subtitle: 'إنهاء جلسة المسؤول',
+          danger: true,
+          onTap: () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('تسجيل الخروج'),
+                content: const Text('هل تريد تسجيل الخروج؟'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('إلغاء')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('خروج')),
+                ],
+              ),
+            );
+            if (ok == true) await _logout();
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _buildStaffShell(SessionInfo s) {
     const items = [
       DawadiyaNavItem(Icons.receipt_long, 'سجل العمليات'),
@@ -5427,7 +5596,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.');
                   return;
                 }
-                if (s.role == UserRoleType.client) {
+                if (s.role == UserRoleType.admin) {
+                  if (!PasswordSecurityUtil.verifyPassword(
+                      oldP, _store.adminPassword)) {
+                    setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
+                    return;
+                  }
+                  _store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
+                } else if (s.role == UserRoleType.client) {
                   final m = s.clientMeter;
                   if (m == null || m.password != oldP) {
                     setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
