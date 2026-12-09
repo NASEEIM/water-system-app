@@ -505,6 +505,7 @@ class AdminAccount {
   String username;
   String password; // مشفّرة
   String phone;
+  String email;
   bool isActive;
 
   AdminAccount({
@@ -513,6 +514,7 @@ class AdminAccount {
     required this.username,
     required this.password,
     this.phone = '',
+    this.email = '',
     this.isActive = true,
   });
 
@@ -522,6 +524,7 @@ class AdminAccount {
         'username': username,
         'password': password,
         'phone': phone,
+        'email': email,
         'isActive': isActive,
       };
 
@@ -531,6 +534,7 @@ class AdminAccount {
         username: (j['username'] ?? '').toString(),
         password: (j['password'] ?? '').toString(),
         phone: (j['phone'] ?? '').toString(),
+        email: (j['email'] ?? '').toString(),
         isActive: j['isActive'] != false,
       );
 }
@@ -5593,7 +5597,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           title: titles[idx],
           subtitle: _focusedMeter != null
               ? 'عداد ${_focusedMeter!.meterNumber} — ${_focusedMeter!.clientName}'
-              : 'المسؤول — ${_store.adminDisplayName}',
+              : (s.isOwner
+                  ? 'المالك'
+                  : (s.adminAccount?.name ?? s.displayName)),
           onBack: _focusedMeter != null
               ? () => setState(() => _focusedMeter = null)
               : null,
@@ -5644,7 +5650,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
       children: [
         GlassCard(
-          onTap: s.isOwner ? () => _openAdminProfilePage() : null,
+          onTap: s.isOwner
+              ? () => _openAdminProfilePage()
+              : (s.adminAccount != null
+                  ? () => _openAdminSelfEdit(s, s.adminAccount!)
+                  : null),
           child: Row(
             children: [
               CircleAvatar(
@@ -5662,14 +5672,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(s.isOwner ? _store.adminDisplayName : s.displayName,
+                    Text(
+                        s.isOwner
+                            ? _store.adminDisplayName
+                            : (s.adminAccount?.name ?? s.displayName),
                         style: TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w900,
                             color: DawadiyaColors.text)),
-                    Text(s.isOwner
-                        ? '👑 المالك${_store.adminPhone.isEmpty ? '' : ' • ${_store.adminPhone}'}'
-                        : 'مسؤول${(s.adminAccount?.phone ?? '').isEmpty ? '' : ' • ${s.adminAccount!.phone}'}'),
+                    Text(
+                        s.isOwner
+                            ? '👑 المالك${_store.adminPhone.isEmpty ? '' : ' • ${_store.adminPhone}'}'
+                            : 'مسؤول${(s.adminAccount?.phone ?? '').isEmpty ? '' : ' • ${s.adminAccount!.phone}'}',
+                        style: TextStyle(color: DawadiyaColors.muted)),
                   ],
                 ),
               ),
@@ -5780,6 +5795,82 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   // ---------------- بطاقة المسؤول: صورة، اسم، جوال ----------------
+  /// المسؤول يعدّل بياناته: الاسم والبريد ورقم الجوال
+  /// (الرقم يُستخدم لاحقاً ليتعرّف عليه البوت الذكي عند الربط)
+  Future<void> _openAdminSelfEdit(SessionInfo s, AdminAccount a) async {
+    final nameCtrl = TextEditingController(text: a.name);
+    final emailCtrl = TextEditingController(text: a.email);
+    final phoneCtrl = TextEditingController(text: a.phone);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('بياناتي'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'الاسم',
+                    prefixIcon: Icon(Icons.person),
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                    labelText: 'البريد الإلكتروني',
+                    prefixIcon: Icon(Icons.email_outlined),
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                    labelText: 'رقم الجوال',
+                    helperText: 'يُستخدم للتعرّف عليك عند ربط البوت الذكي',
+                    prefixIcon: Icon(Icons.phone),
+                    border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final name = nameCtrl.text.trim();
+    final email = emailCtrl.text.trim();
+    if (name.isEmpty) {
+      _showSnack('الاسم مطلوب.', isError: true);
+      return;
+    }
+    if (email.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      _showSnack('البريد الإلكتروني غير صحيح.', isError: true);
+      return;
+    }
+    a.name = name;
+    a.email = email;
+    a.phone = phoneCtrl.text.trim();
+    _addSecurityEvent(
+      eventType: 'تعديل بيانات مسؤول',
+      description: 'عدّل المسؤول (${a.username}) اسمه/بريده/جواله.',
+    );
+    await _saveStore();
+    _showSnack('تم حفظ بياناتك.');
+  }
+
   Future<void> _openAdminProfilePage() {
     final nameCtrl = TextEditingController(text: _store.adminDisplayName);
     final phoneCtrl = TextEditingController(text: _store.adminPhone);
