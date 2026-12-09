@@ -3960,12 +3960,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   // ---------------- الرئيسية للعميل: سجل الفواتير ----------------
   Widget _buildClientHomePage(MeterRecord meter) {
+    // كل الأشهر المفوترة تظهر للعميل، حتى لو كان مبلغها صفراً
     final months = MeterRecord._sortMonthsChronologically(meter.billedMonths)
-        .where((m) => meter.amountForMonth(m) > 0 || meter.paidForMonth(m) > 0)
-        .toList()
         .reversed
         .toList();
     String stateOf(String m) {
+      if (meter.amountForMonth(m) <= 0) return 'paid';
       if (meter.remainingForMonth(m) <= 0) return 'paid';
       if (meter.paidForMonth(m) > 0) return 'partial';
       return 'unpaid';
