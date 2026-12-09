@@ -340,6 +340,7 @@ class StaffAccount {
   String employeeNumber;
   String username;
   String password;
+  String phone;
   bool isActive;
   bool canManageMeters;
   bool canRecordPayments;
@@ -350,6 +351,7 @@ class StaffAccount {
     required this.employeeNumber,
     required this.username,
     required this.password,
+    this.phone = '',
     this.isActive = true,
     this.canManageMeters = false,
     this.canRecordPayments = true,
@@ -361,6 +363,7 @@ class StaffAccount {
         'employeeNumber': employeeNumber,
         'username': username,
         'password': password,
+        'phone': phone,
         'isActive': isActive,
         'canManageMeters': canManageMeters,
         'canRecordPayments': canRecordPayments,
@@ -373,6 +376,7 @@ class StaffAccount {
       employeeNumber: (json['employeeNumber'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       password: (json['password'] ?? '').toString(),
+      phone: (json['phone'] ?? '').toString(),
       isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
       canManageMeters:
           json['canManageMeters'] is bool ? json['canManageMeters'] as bool : false,
@@ -560,6 +564,8 @@ class MeterRecord {
   List<Map<String, dynamic>> openingPayments;
   // رسوم كل شهر داخل مبلغ فاتورته: {'sub': رسوم الاشتراك, 'other': رسوم أخرى}
   Map<String, Map<String, double>> monthFees;
+  // المحصّل الذي سجّل قراءة كل شهر: {'name':..., 'phone':...}
+  Map<String, Map<String, String>> monthCollectors;
   String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
   List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
@@ -612,6 +618,7 @@ class MeterRecord {
     this.openingBalance = 0.0,
     List<Map<String, dynamic>>? openingPayments,
     Map<String, Map<String, double>>? monthFees,
+    Map<String, Map<String, String>>? monthCollectors,
     String? physicalDeviceSerial,
     List<Map<String, dynamic>>? meterNumberHistory,
     this.accountNumber = '',
@@ -648,6 +655,7 @@ class MeterRecord {
         monthAlerts = monthAlerts ?? <String, Map<String, dynamic>>{},
         openingPayments = openingPayments ?? <Map<String, dynamic>>[],
         monthFees = monthFees ?? <String, Map<String, double>>{},
+        monthCollectors = monthCollectors ?? <String, Map<String, String>>{},
         physicalDeviceSerial = physicalDeviceSerial ?? '',
         meterNumberHistory = meterNumberHistory ?? <Map<String, dynamic>>[];
 
@@ -764,6 +772,21 @@ class MeterRecord {
       notifications.removeRange(100, notifications.length);
     }
   }
+
+  /// يسجّل المحصّل الذي أدخل قراءة الشهر ليظهر اسمه ورقمه في فاتورة ذلك الشهر
+  void setMonthCollector(String month, String name, String phone) {
+    monthCollectors[month] = {'name': name, 'phone': phone};
+  }
+
+  String collectorNameFor(String month) =>
+      (monthCollectors[month]?['name'] ?? '').trim().isNotEmpty
+          ? monthCollectors[month]!['name']!.trim()
+          : collectorName;
+
+  String collectorPhoneFor(String month) =>
+      monthCollectors.containsKey(month)
+          ? (monthCollectors[month]!['phone'] ?? '').trim()
+          : collectorPhone;
 
   double monthSubFee(String month) => monthFees[month]?['sub'] ?? 0.0;
   double monthOtherFee(String month) => monthFees[month]?['other'] ?? 0.0;
@@ -1318,6 +1341,7 @@ class MeterRecord {
         'openingBalance': openingBalance,
         'openingPayments': openingPayments,
         'monthFees': monthFees,
+        'monthCollectors': monthCollectors,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -1448,6 +1472,13 @@ class MeterRecord {
               .map((e) => Map<String, dynamic>.from(e))
               .toList()
           : <Map<String, dynamic>>[],
+      monthCollectors: (json['monthCollectors'] is Map)
+          ? (json['monthCollectors'] as Map).map((k, v) => MapEntry(
+              k.toString(),
+              v is Map
+                  ? v.map((kk, vv) => MapEntry(kk.toString(), '${vv ?? ''}'))
+                  : <String, String>{}))
+          : <String, Map<String, String>>{},
       monthFees: (json['monthFees'] is Map)
           ? (json['monthFees'] as Map).map((k, v) => MapEntry(
               k.toString(),
@@ -2177,13 +2208,13 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       fontSize: fBody, padding: cellPad),
                   _cell('المحصل',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
-                  _cell(meter.collectorName.isEmpty ? '-' : meter.collectorName,
+                  _cell(meter.collectorNameFor(monthLabel).isEmpty ? '-' : meter.collectorNameFor(monthLabel),
                       fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('رقم التلفون',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
-                      meter.collectorPhone.isEmpty ? '-' : meter.collectorPhone,
+                      meter.collectorPhoneFor(monthLabel).isEmpty ? '-' : meter.collectorPhoneFor(monthLabel),
                       fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('المدفوعات +',
@@ -5823,6 +5854,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   onTap: () => _openWalletPage(s.clientMeter!),
                 ),
               ],
+              if (s.role == UserRoleType.staff && s.staffAccount != null)
+                SettingsTile(
+                  icon: Icons.phone_android,
+                  title: 'رقم جوالي',
+                  subtitle: s.staffAccount!.phone.isEmpty
+                      ? 'لم يُضف — يظهر في الفواتير التي تقرأها'
+                      : '${s.staffAccount!.phone} — يظهر في الفواتير التي تقرأها',
+                  onTap: () => _editStaffPhone(s.staffAccount!),
+                ),
               SettingsTile(
                 icon: Icons.lock,
                 title: 'تغيير كلمة المرور',
@@ -5900,6 +5940,53 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         ),
       ],
     );
+  }
+
+  Future<void> _editStaffPhone(StaffAccount st) async {
+    final ctrl = TextEditingController(text: st.phone);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('رقم جوالي'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.phone,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                  labelText: 'رقم الجوال', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'سيظهر رقمك واسمك في خانة "المحصل" بفواتير الأشهر التي تسجّل قراءتها.',
+              style: TextStyle(fontSize: 12.5, color: Colors.black54),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    st.phone = ctrl.text.trim();
+    _addLog(
+      category: 'general',
+      monthKey: _selectedMonthFilter,
+      title: 'تحديث رقم جوال الموظف — ${st.name}',
+      details: 'قام الموظف ${st.name} بتحديث رقم جواله إلى ${st.phone.isEmpty ? '(فارغ)' : st.phone}.',
+      actor: 'موظف: ${st.name}',
+    );
+    await _saveStore();
+    if (mounted) setState(() {});
+    _showSnack('تم حفظ رقم جوالك.');
   }
 
   Future<void> _openChangeOwnPasswordDialog(SessionInfo s) async {
@@ -8423,6 +8510,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   meter.normalizeMonthsSequence();
 
                   meter.applyMonthAmount(chosenMonth, monthBillAmount);
+                  if (session.role == UserRoleType.admin) {
+                    meter.setMonthCollector(chosenMonth, _store.adminDisplayName, '');
+                  } else {
+                    meter.setMonthCollector(
+                      chosenMonth,
+                      session.staffAccount?.name ?? session.displayName,
+                      session.staffAccount?.phone ?? '',
+                    );
+                  }
 
                   final noteVal = noteCtrl.text.trim();
                   if (noteVal.isEmpty) {
@@ -10149,6 +10245,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
       meter.normalizeMonthsSequence();
       meter.applyMonthAmount(month, amount);
+      meter.setMonthCollector(
+        month,
+        session.staffAccount?.name.trim().isNotEmpty == true
+            ? session.staffAccount!.name.trim()
+            : session.displayName,
+        session.staffAccount?.phone ?? '',
+      );
       if (addAlert) meter.setAlert(month, true, _actorLabel(session));
     });
     _addLog(
@@ -10992,6 +11095,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final staffEmpNoCtrl = TextEditingController();
     final staffUserCtrl = TextEditingController();
     final staffPassCtrl = TextEditingController();
+    final staffPhoneCtrl = TextEditingController();
     bool canManageMeters = false;
     bool canRecordPayments = true;
     bool canViewArchive = true;
@@ -11228,6 +11332,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    TextField(
+                      controller: staffPhoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'رقم جوال الموظف (يظهر في الفواتير التي يقرأها)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -11305,6 +11419,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             employeeNumber: empNo,
                             username: u,
                             password: PasswordSecurityUtil.hashPassword(p),
+                            phone: staffPhoneCtrl.text.trim(),
                             canManageMeters: canManageMeters,
                             canRecordPayments: canRecordPayments,
                             canViewArchive: canViewArchive,
@@ -11314,6 +11429,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         staffEmpNoCtrl.clear();
                         staffUserCtrl.clear();
                         staffPassCtrl.clear();
+                        staffPhoneCtrl.clear();
                         _addSecurityEvent(
                           eventType: 'إضافة موظف',
                           description:

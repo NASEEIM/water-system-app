@@ -710,4 +710,27 @@ void main() {
       expect(m.isMonthPaid(jan), isFalse);
     });
   });
+
+  group('المحصّل في فاتورة كل شهر', () {
+    test('كل شهر يظهر فيه الموظف الذي سجّل قراءته', () {
+      final m = newMeter('C', 'عميل', '9100');
+      m.currentReading = 0;
+      recordReading(m, jan, 10);
+      m.setMonthCollector(jan, 'علي', '777111222');
+      recordReading(m, feb, 20);
+      m.setMonthCollector(feb, 'أحمد', '');
+      expect(m.collectorNameFor(jan), 'علي');
+      expect(m.collectorPhoneFor(jan), '777111222');
+      expect(m.collectorNameFor(feb), 'أحمد');
+      expect(m.collectorPhoneFor(feb), '', reason: 'أحمد لم يضف رقمه');
+      final r = reload(m);
+      expect(r.collectorNameFor(jan), 'علي');
+      expect(r.collectorNameFor(feb), 'أحمد');
+    });
+
+    test('شهر بدون قراءة موظف يعرض بيانات العداد القديمة إن وجدت', () {
+      final m = newMeter('D', 'عميل', '9101')..collectorName = 'محصل قديم';
+      expect(m.collectorNameFor(jan), 'محصل قديم');
+    });
+  });
 }
