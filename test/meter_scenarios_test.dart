@@ -49,7 +49,7 @@ bool recordReading(MeterRecord meter, String month, double newReading,
   meter.monthCurrentReadings[month] = newReading;
   if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
   meter.normalizeMonthsSequence();
-  meter.customMonthAmounts[month] = amount;
+  meter.applyMonthAmount(month, amount);
   return true;
 }
 
@@ -664,6 +664,49 @@ void main() {
       final m = MeterRecord.fromJson(old);
       expect(m.openingBalance, 1700);
       expect(m.totalUnpaidAmount, 1700);
+    });
+  });
+
+  group('الرسوم داخل مبلغ الفاتورة', () {
+    test('مثالك: 10 وحدات × 150 + رسوم أخرى 500 = 2000', () {
+      final m = newMeter('F', 'عميل', '8001');
+      m.currentReading = 0;
+      recordReading(m, jan, 10, tariff: 150);
+      expect(m.amountForMonth(jan), 1500);
+      m.setMonthFees(jan, sub: 0, other: 500);
+      expect(m.amountForMonth(jan), 2000);
+      expect(m.monthConsumptionCost(jan), 1500);
+      expect(m.totalUnpaidAmount, 2000);
+      // الرسوم الأخرى لمرة واحدة: فبراير بدونها
+      recordReading(m, feb, 12, tariff: 150);
+      expect(m.amountForMonth(feb), 300);
+    });
+
+    test('رسوم الاشتراك تتكرر كل شهر', () {
+      final m = newMeter('G', 'عميل', '8002');
+      m.currentReading = 0;
+      m.subscriptionFee = 100;
+      recordReading(m, jan, 10, tariff: 150);
+      recordReading(m, feb, 20, tariff: 150);
+      expect(m.amountForMonth(jan), 1600);
+      expect(m.amountForMonth(feb), 1600);
+      expect(m.monthSubFee(feb), 100);
+      // تصحيح قراءة لا يضاعف الرسوم
+      recordReading(m, feb, 21, tariff: 150);
+      expect(m.amountForMonth(feb), 1750);
+    });
+
+    test('لا يمكن تخفيض الرسوم لأقل من المدفوع، والزيادة تجعل الشهر جزئياً', () {
+      final m = newMeter('H', 'عميل', '8003');
+      m.currentReading = 0;
+      recordReading(m, jan, 10, tariff: 150);
+      m.setMonthFees(jan, sub: 0, other: 500);
+      m.applyPayment(1800, preferKey: jan, method: 'نقدي', by: 'المسؤول');
+      expect(() => m.setMonthFees(jan, sub: 0, other: 0), throwsStateError);
+      expect(m.amountForMonth(jan), 2000);
+      m.setMonthFees(jan, sub: 0, other: 600);
+      expect(m.remainingForMonth(jan), 300);
+      expect(m.isMonthPaid(jan), isFalse);
     });
   });
 }

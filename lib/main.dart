@@ -557,6 +557,8 @@ class MeterRecord {
   // الرصيد السابق: ديون العميل من قبل التطبيق — يُدخل مرة واحدة عند الإضافة
   double openingBalance;
   List<Map<String, dynamic>> openingPayments;
+  // رسوم كل شهر داخل مبلغ فاتورته: {'sub': رسوم الاشتراك, 'other': رسوم أخرى}
+  Map<String, Map<String, double>> monthFees;
   String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
   List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
@@ -608,6 +610,7 @@ class MeterRecord {
     Map<String, Map<String, dynamic>>? monthAlerts,
     this.openingBalance = 0.0,
     List<Map<String, dynamic>>? openingPayments,
+    Map<String, Map<String, double>>? monthFees,
     String? physicalDeviceSerial,
     List<Map<String, dynamic>>? meterNumberHistory,
     this.accountNumber = '',
@@ -643,6 +646,7 @@ class MeterRecord {
         notifications = notifications ?? <Map<String, dynamic>>[],
         monthAlerts = monthAlerts ?? <String, Map<String, dynamic>>{},
         openingPayments = openingPayments ?? <Map<String, dynamic>>[],
+        monthFees = monthFees ?? <String, Map<String, double>>{},
         physicalDeviceSerial = physicalDeviceSerial ?? '',
         meterNumberHistory = meterNumberHistory ?? <Map<String, dynamic>>[];
 
@@ -758,6 +762,48 @@ class MeterRecord {
     if (notifications.length > 100) {
       notifications.removeRange(100, notifications.length);
     }
+  }
+
+  double monthSubFee(String month) => monthFees[month]?['sub'] ?? 0.0;
+  double monthOtherFee(String month) => monthFees[month]?['other'] ?? 0.0;
+
+  /// قيمة الاستهلاك فقط في فاتورة الشهر (بدون الرسوم)
+  double monthConsumptionCost(String month) {
+    final h = riyalsToHalalas(amountForMonth(month)) -
+        riyalsToHalalas(monthSubFee(month)) -
+        riyalsToHalalas(monthOtherFee(month));
+    return h > 0 ? double.parse(halalasToRiyalsText(h)) : 0.0;
+  }
+
+  /// يضبط مبلغ فاتورة الشهر = قيمة الاستهلاك + رسوم الاشتراك + الرسوم الأخرى.
+  /// رسوم الاشتراك تتكرر شهرياً (من إعداد العداد)، والرسوم الأخرى لهذا الشهر فقط.
+  void applyMonthAmount(String month, double consumptionAmount) {
+    final sub = monthFees[month]?['sub'] ?? subscriptionFee;
+    final other = monthFees[month]?['other'] ?? 0.0;
+    monthFees[month] = {'sub': sub, 'other': other};
+    customMonthAmounts[month] = double.parse(halalasToRiyalsText(
+        riyalsToHalalas(consumptionAmount) +
+            riyalsToHalalas(sub) +
+            riyalsToHalalas(other)));
+    syncPaidStatus(month);
+  }
+
+  /// تعديل رسوم شهر من المسؤول. لا يُسمح أن يصبح المبلغ أقل من المدفوع.
+  void setMonthFees(String month, {required double sub, required double other}) {
+    if (sub < 0 || other < 0) throw StateError('الرسوم لا يمكن أن تكون سالبة.');
+    final consumption = monthConsumptionCost(month);
+    final newTotal = riyalsToHalalas(consumption) +
+        riyalsToHalalas(sub) +
+        riyalsToHalalas(other);
+    if (newTotal < riyalsToHalalas(paidForMonth(month))) {
+      throw StateError(
+          'لا يمكن أن تصبح الفاتورة أقل من المبلغ المدفوع عليها (${paidForMonth(month).toStringAsFixed(2)}).');
+    }
+    monthFees[month] = {'sub': sub, 'other': other};
+    if (!billedMonths.contains(month)) billedMonths.add(month);
+    customMonthAmounts[month] = double.parse(halalasToRiyalsText(newTotal));
+    normalizeMonthsSequence();
+    syncPaidStatus(month);
   }
 
   bool hasAlert(String month) => monthAlerts.containsKey(month);
@@ -1270,6 +1316,7 @@ class MeterRecord {
         'monthAlerts': monthAlerts,
         'openingBalance': openingBalance,
         'openingPayments': openingPayments,
+        'monthFees': monthFees,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -1400,6 +1447,14 @@ class MeterRecord {
               .map((e) => Map<String, dynamic>.from(e))
               .toList()
           : <Map<String, dynamic>>[],
+      monthFees: (json['monthFees'] is Map)
+          ? (json['monthFees'] as Map).map((k, v) => MapEntry(
+              k.toString(),
+              v is Map
+                  ? v.map((kk, vv) => MapEntry(kk.toString(),
+                      (vv is num) ? vv.toDouble() : double.tryParse('$vv') ?? 0.0))
+                  : <String, double>{}))
+          : <String, Map<String, double>>{},
       monthAlerts: (json['monthAlerts'] is Map)
           ? (json['monthAlerts'] as Map).map((k, v) => MapEntry(
               k.toString(),
@@ -1786,22 +1841,20 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
             ? (currReadingDisplay - prevReadingDisplay)
             : 0.0);
 
+    // مبلغ فاتورة الشهر يشمل الرسوم؛ نعرض كل جزء في خانته
     final int consumptionCostHalalas =
         meter.customMonthAmounts.containsKey(monthLabel)
-            ? riyalsToHalalas(meter.customMonthAmounts[monthLabel]!)
+            ? riyalsToHalalas(meter.monthConsumptionCost(monthLabel))
             : riyalsToHalalas(consumption * unitPrice);
-    final int subFeeHalalas = riyalsToHalalas(meter.subscriptionFee);
-    final int otherFeeHalalas = riyalsToHalalas(meter.otherFees);
+    final int subFeeHalalas = riyalsToHalalas(meter.monthSubFee(monthLabel));
+    final int otherFeeHalalas = riyalsToHalalas(meter.monthOtherFee(monthLabel));
     // المتأخرات والمدفوعات تُحسب تلقائياً من السجلات (لا إدخال يدوي)
     final int arrearsHalalas =
         riyalsToHalalas(meter.arrearsBefore(monthLabel));
     final int grandTotalHalalas =
         consumptionCostHalalas + subFeeHalalas + otherFeeHalalas + arrearsHalalas;
-    final int balanceDueHalalas = riyalsToHalalas(
-            meter.remainingForMonth(monthLabel)) +
-        subFeeHalalas +
-        otherFeeHalalas +
-        arrearsHalalas;
+    final int balanceDueHalalas =
+        riyalsToHalalas(meter.remainingForMonth(monthLabel)) + arrearsHalalas;
     final int paidValHalalas = grandTotalHalalas - balanceDueHalalas;
 
     final consumptionCost =
@@ -6803,10 +6856,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final squareCtrl = TextEditingController(text: meter.squareName);
     final collectorCtrl = TextEditingController(text: meter.collectorName);
     final collectorPhoneCtrl = TextEditingController(text: meter.collectorPhone);
-    final subFeeCtrl =
-        TextEditingController(text: meter.subscriptionFee.toStringAsFixed(0));
-    final otherFeeCtrl =
-        TextEditingController(text: meter.otherFees.toStringAsFixed(0));
+    final subFeeCtrl = TextEditingController(
+        text: (meter.monthFees[monthLabel]?['sub'] ?? meter.subscriptionFee)
+            .toStringAsFixed(0));
+    final otherFeeCtrl = TextEditingController(
+        text: meter.monthOtherFee(monthLabel).toStringAsFixed(0));
     final arrearsCtrl =
         TextEditingController(text: meter.previousArrears.toStringAsFixed(0));
     final paidPeriodCtrl =
@@ -6985,10 +7039,34 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         meter.squareName = squareCtrl.text.trim();
                         meter.collectorName = collectorCtrl.text.trim();
                         meter.collectorPhone = collectorPhoneCtrl.text.trim();
-                        meter.subscriptionFee =
+                        final newSub =
                             double.tryParse(subFeeCtrl.text.trim()) ?? 0;
-                        meter.otherFees =
+                        final newOther =
                             double.tryParse(otherFeeCtrl.text.trim()) ?? 0;
+                        final oldTotal = meter.amountForMonth(monthLabel);
+                        try {
+                          // الرسوم تدخل في مبلغ فاتورة هذا الشهر
+                          meter.setMonthFees(monthLabel,
+                              sub: newSub, other: newOther);
+                        } on StateError catch (e) {
+                          _showSnack(e.message, isError: true);
+                          return;
+                        }
+                        // رسوم الاشتراك تتكرر في الأشهر القادمة
+                        meter.subscriptionFee = newSub;
+                        final newTotal = meter.amountForMonth(monthLabel);
+                        if (newTotal != oldTotal) {
+                          _addLog(
+                            category: 'general',
+                            monthKey: monthLabel,
+                            title: 'تعديل رسوم فاتورة $monthLabel — المسؤول',
+                            details:
+                                'العميل ${meter.clientName} (عداد ${meter.meterNumber}) | '
+                                'رسوم الاشتراك: ${newSub.toStringAsFixed(2)} | رسوم أخرى: ${newOther.toStringAsFixed(2)} | '
+                                'مبلغ الفاتورة: ${oldTotal.toStringAsFixed(2)} ← ${newTotal.toStringAsFixed(2)} ر.ي.',
+                            actor: 'المسؤول',
+                          );
+                        }
                         meter.invoiceNote = noteCtrl.text.trim();
                         meter.disconnectionWarning = warning;
                         await _saveStore();
@@ -7788,8 +7866,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     disconnectionWarning: disconnectionWarning,
                   );
 
-                  rec.customMonthAmounts[chosenMonth] =
-                      double.parse(computedMonthCost.toStringAsFixed(2));
+                  rec.applyMonthAmount(chosenMonth,
+                      double.parse(computedMonthCost.toStringAsFixed(2)));
 
                   _store.meters.add(rec);
                   _addLog(
@@ -8375,7 +8453,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
                   meter.normalizeMonthsSequence();
 
-                  meter.customMonthAmounts[chosenMonth] = monthBillAmount;
+                  meter.applyMonthAmount(chosenMonth, monthBillAmount);
 
                   final noteVal = noteCtrl.text.trim();
                   if (noteVal.isEmpty) {
@@ -10101,8 +10179,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       meter.monthCurrentReadings[month] = value;
       if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
       meter.normalizeMonthsSequence();
-      meter.customMonthAmounts[month] = amount;
-      meter.syncPaidStatus(month);
+      meter.applyMonthAmount(month, amount);
       if (addAlert) meter.setAlert(month, true, _actorLabel(session));
     });
     _addLog(
