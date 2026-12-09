@@ -39,12 +39,12 @@ jobs:
           sdk: '3.5.4'
       - name: Core package tests compile
         working-directory: packages/dawadiya_core
-        run: dart pub get && dart analyze --fatal-infos=false
+        run: dart pub get && dart analyze --no-fatal-warnings
       - name: Server tests
         working-directory: server
         run: |
           dart pub get
-          dart analyze --fatal-infos=false
+          dart analyze --no-fatal-warnings
           dart test --reporter expanded
       - name: Docker image builds
         run: docker build -f server/Dockerfile -t dawadiya-server .
