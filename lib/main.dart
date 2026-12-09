@@ -1778,6 +1778,11 @@ class DawadiyaStore {
   List<Map<String, dynamic>> invoicePhonesHistory = [];
   // قفل محاولات الدخول لكل حساب على حدة (بدل القفل الشامل)
   Map<String, SecurityLockState> accountLocks = {};
+  // آخر نسخة احتياطية (للتذكير الأسبوعي للمالك)
+  DateTime? lastBackupAt;
+  bool get backupOverdue =>
+      lastBackupAt == null ||
+      DateTime.now().difference(lastBackupAt!) > const Duration(days: 7);
   // المسؤولون تحت المالك
   List<AdminAccount> adminAccounts = [];
   // طلبات موافقة المالك على العمليات الحساسة
@@ -1854,6 +1859,7 @@ class DawadiyaStore {
         'invoicePhonesHistory': invoicePhonesHistory,
         'adminAccounts': adminAccounts.map((e) => e.toJson()).toList(),
         'accountLocks': accountLocks.map((k, v) => MapEntry(k, v.toJson())),
+        'lastBackupAt': lastBackupAt?.toIso8601String(),
         'approvalRequests': approvalRequests,
         'adminTwoFactorEnabled': adminTwoFactorEnabled,
         'adminTwoFactorPin': adminTwoFactorPin,
@@ -1890,6 +1896,7 @@ class DawadiyaStore {
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
     s.adminPhone = (json['adminPhone'] ?? '').toString();
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
+    s.lastBackupAt = DateTime.tryParse((json['lastBackupAt'] ?? '').toString());
     if (json['accountLocks'] is Map) {
       s.accountLocks = (json['accountLocks'] as Map).map((k, v) => MapEntry(
           k.toString(),
@@ -3253,7 +3260,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     padding: const EdgeInsets.all(10),
                     margin: const EdgeInsets.only(bottom: 10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFEDEA),
+                      color: DawadiyaColors.tint(const Color(0xFFFFEDEA)),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: const Color(0xFFB3261E)),
                     ),
@@ -3595,6 +3602,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             _navIndex = 0;
                           });
                           _showSnack('مرحبا $displayName ${utcGreeting()}');
+                          if (matchedAdmin == null && _store.backupOverdue) {
+                            Future.delayed(const Duration(seconds: 3), () {
+                              if (mounted) {
+                                _showSnack(
+                                    'تذكير: مر أسبوع أو أكثر بدون نسخة احتياطية. خذ نسخة من الإعدادات ← الخصوصية والأمان.');
+                              }
+                            });
+                          }
                         } else {
                           _addSecurityEvent(
                             eventType: 'محاولة دخول فاشلة',
@@ -3823,7 +3838,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         padding: const EdgeInsets.all(10),
                         margin: const EdgeInsets.only(bottom: 10),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFEAF2F8),
+                          color: DawadiyaColors.tint(const Color(0xFFEAF2F8)),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
@@ -3845,8 +3860,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         return Card(
                           margin: const EdgeInsets.only(bottom: 8),
                           color: paid
-                              ? const Color(0xFFF3FBF5)
-                              : const Color(0xFFFFFBF4),
+                              ? DawadiyaColors.tint(const Color(0xFFF3FBF5))
+                              : DawadiyaColors.tint(const Color(0xFFFFFBF4)),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Column(
@@ -4016,7 +4031,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   width: 78,
                   height: 78,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF0F6FC),
+                    color: DawadiyaColors.tint(const Color(0xFFF0F6FC)),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: const Color(0xFF0E6BA8).withOpacity(0.4)),
                   ),
@@ -4861,7 +4876,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   Widget _notificationCard(Map<String, dynamic> n) {
     final unread = n['read'] != true;
     return GlassCard(
-      color: unread ? const Color(0xFFE3F2FD) : null,
+      color: unread ? DawadiyaColors.tint(const Color(0xFFE3F2FD)) : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -5654,12 +5669,36 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  Widget _backupReminderCard() {
+    final last = _store.lastBackupAt;
+    final days = last == null ? null : DateTime.now().difference(last).inDays;
+    return GlassCard(
+      color: DawadiyaColors.tint(const Color(0xFFFFF3E0)),
+      child: Row(
+        children: [
+          const Icon(Icons.backup_outlined, color: DawadiyaColors.warning, size: 30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              days == null
+                  ? 'لم تُؤخذ أي نسخة احتياطية بعد. خذ نسخة من: الخصوصية والأمان ← النسخ الاحتياطي.'
+                  : 'آخر نسخة احتياطية قبل $days يوم. خذ نسخة جديدة من: الخصوصية والأمان ← النسخ الاحتياطي.',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600, color: DawadiyaColors.text),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAdminSettingsPage(SessionInfo s, int pending) {
     final hasAvatar = _store.adminAvatarPath.isNotEmpty &&
         File(_store.adminAvatarPath).existsSync();
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
       children: [
+        if (s.isOwner && _store.backupOverdue) _backupReminderCard(),
         GlassCard(
           onTap: s.isOwner
               ? () => _openAdminProfilePage()
@@ -7059,7 +7098,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         children: [
           if (active.length > 1)
             GlassCard(
-              color: const Color(0xFFFFF3E0),
+              color: DawadiyaColors.tint(const Color(0xFFFFF3E0)),
               child: const Text(
                 '⚠️ يوجد أكثر من جلسة مفتوحة. الجلسة الأقدم تنتهي تلقائياً بعد 24 ساعة من دخول الأحدث، ويمكنك إنهاؤها الآن.',
                 style: TextStyle(fontWeight: FontWeight.w600),
@@ -7830,7 +7869,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             color: selected ? Colors.white : DawadiyaColors.text,
           ),
           selectedColor: DawadiyaColors.blue,
-          backgroundColor: Colors.white.withOpacity(0.92),
+          backgroundColor: DawadiyaColors.tint(Colors.white),
           shape: const StadiumBorder(),
           onSelected: (_) => setState(() => _invoiceFilter = key),
         ),
@@ -7884,7 +7923,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ),
               ),
               GlassCard(
-                color: due > 0 ? const Color(0xFFFFF3E0) : const Color(0xFFE8F5E9),
+                color: due > 0 ? DawadiyaColors.tint(const Color(0xFFFFF3E0)) : DawadiyaColors.tint(const Color(0xFFE8F5E9)),
                 child: Row(
                   children: [
                     Icon(due > 0 ? Icons.error_outline : Icons.check_circle,
@@ -10682,7 +10721,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF3E0),
+                      color: DawadiyaColors.tint(const Color(0xFFFFF3E0)),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
@@ -11001,7 +11040,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEAF2F8),
+                      color: DawadiyaColors.tint(const Color(0xFFEAF2F8)),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
@@ -11771,7 +11810,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   const SizedBox(height: 8),
                   ...archivedMeters.map(
                     (am) => Card(
-                      color: const Color(0xFFF7FAFD),
+                      color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
                         title: Text(
@@ -11922,7 +11961,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       children: _store.depositSubmissions.map((sub) {
                         final isPending = sub.status == 'قيد المراجعة';
                         return Card(
-                          color: const Color(0xFFF7FAFD),
+                          color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
                           margin: const EdgeInsets.only(bottom: 8),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
@@ -12089,7 +12128,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               ..._store.depositSubmissions.map((sub) {
                 final isPending = sub.status == 'قيد المراجعة';
                 return Card(
-                  color: const Color(0xFFF7FAFD),
+                  color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
                   margin: const EdgeInsets.only(bottom: 8),
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -12409,7 +12448,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 ...List.generate(_store.staffAccounts.length, (idx) {
                   final st = _store.staffAccounts[idx];
                   return Card(
-                    color: const Color(0xFFF7FAFD),
+                    color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
                       title: Text('${st.name} (رقم: ${st.employeeNumber})'),
@@ -12865,7 +12904,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           labelText: label,
           isDense: true,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: DawadiyaColors.tint(Colors.white),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -13013,8 +13052,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               horizontal: 14, vertical: 6),
                           leading: CircleAvatar(
                             backgroundColor: read
-                                ? const Color(0xFFE8F5E9)
-                                : const Color(0xFFE3F2FD),
+                                ? DawadiyaColors.tint(const Color(0xFFE8F5E9))
+                                : DawadiyaColors.tint(const Color(0xFFE3F2FD)),
                             child: Icon(
                               read ? Icons.check : Icons.speed,
                               color: read
@@ -13033,8 +13072,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                 horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(
                               color: read
-                                  ? const Color(0xFFE8F5E9)
-                                  : const Color(0xFFFFF3E0),
+                                  ? DawadiyaColors.tint(const Color(0xFFE8F5E9))
+                                  : DawadiyaColors.tint(const Color(0xFFFFF3E0)),
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text(
@@ -13226,7 +13265,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEAF2F8),
+                        color: DawadiyaColors.tint(const Color(0xFFEAF2F8)),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Column(
@@ -14003,6 +14042,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             'كلمة حماية النسخة',
                             'اختر كلمة تحمي النسخة من التعديل. ستُطلب عند الاستعادة.');
                         if (protect == null) return;
+                        _store.lastBackupAt = DateTime.now();
+                        await _saveStore(persistOnly: true);
                         final jsonStr = SignedBackup.create(
                             jsonEncode(_store.toJson()), protect);
                         final restoreCtrl = TextEditingController(text: jsonStr);

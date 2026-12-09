@@ -50,6 +50,41 @@ jobs:
           android.enableJetifier=true
           EOF
 
+      - name: Stable release signing (مفتاح توقيع ثابت)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import os, re, base64
+          g = 'android/app/build.gradle'
+          s = open(g).read()
+          # معرّف ثابت للتطبيق
+          s = re.sub(r'applicationId\s*=?\s*"[^"]*"', 'applicationId = "com.dawadiya.water"', s)
+          b64 = os.environ.get('KS_B64', '').strip()
+          if b64:
+              open('android/app/release.jks', 'wb').write(base64.b64decode(b64))
+              block = '''    signingConfigs {
+                  release {
+                      storeFile = file("release.jks")
+                      storePassword = System.getenv("KS_PASS")
+                      keyAlias = System.getenv("KS_ALIAS")
+                      keyPassword = System.getenv("KS_PASS")
+                  }
+              }
+          '''
+              if 'signingConfigs {' not in s:
+                  s = s.replace('    buildTypes {', block + '    buildTypes {', 1)
+              s = s.replace('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.release')
+              s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+              print('Signing with the stable release key')
+          else:
+              print('WARNING: no keystore secret, using debug signing')
+          open(g, 'w').write(s)
+          PY
+          grep -n "applicationId\|signingConfig" android/app/build.gradle
+
       - name: Get dependencies
         run: flutter pub get
 
@@ -57,6 +92,8 @@ jobs:
         run: flutter build apk --release --no-pub
         env:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx2048m"
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

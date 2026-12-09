@@ -844,4 +844,71 @@ void main() {
       expect(PasswordSecurityUtil.verifyPassword('9999', loaded.adminTwoFactorPin), isTrue);
     });
   });
+
+  group('الأداء', () {
+    test('5000 عداد × 12 شهر: الحفظ والتحميل والحسابات', () {
+      const names = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+          'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+      final months = [for (final n in names) '$n 2026'];
+      final sw = Stopwatch()..start();
+      final store = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
+      for (int i = 0; i < 5000; i++) {
+        final m = newMeter('M$i', 'عميل رقم $i', '${100000 + i}')
+          ..zoneName = 'منطقة ${i % 10}'
+          ..squareName = 'مربع ${i % 50}';
+        double r = 0;
+        for (int k = 0; k < months.length; k++) {
+          r += 5 + (i + k) % 20;
+          recordReading(m, months[k], r);
+          if ((i + k) % 3 != 0) {
+            payMonth(m, months[k], m.remainingForMonth(months[k]), staff: 'محصل');
+          }
+        }
+        store.meters.add(m);
+      }
+      final build = sw.elapsedMilliseconds;
+
+      sw.reset();
+      final raw = jsonEncode(store.toJson());
+      final save = sw.elapsedMilliseconds;
+
+      sw.reset();
+      final loaded = DawadiyaStore.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      final load = sw.elapsedMilliseconds;
+
+      sw.reset();
+      for (final m in loaded.meters) {
+        m.normalizeMonthsSequence();
+      }
+      final normalize = sw.elapsedMilliseconds;
+
+      sw.reset();
+      double totalRemaining = 0;
+      int unpaid = 0;
+      for (final m in loaded.meters) {
+        final rem = m.remainingForMonth('ديسمبر 2026');
+        totalRemaining += rem;
+        if (rem > 0) unpaid++;
+        m.dueItems();
+      }
+      final revenue = sw.elapsedMilliseconds;
+
+      sw.reset();
+      final hits = loaded.meters
+          .where((m) =>
+              m.zoneName == 'منطقة 3' &&
+              m.squareName == 'مربع 13' &&
+              (m.clientName.contains('13') || m.meterNumber.contains('13')))
+          .length;
+      final filter = sw.elapsedMilliseconds;
+
+      // ignore: avoid_print
+      print('PERF build=${build}ms size=${(raw.length / 1024 / 1024).toStringAsFixed(1)}MB '
+          'save=${save}ms load=${load}ms normalize=${normalize}ms '
+          'revenue=${revenue}ms filter=${filter}ms unpaid=$unpaid '
+          'remaining=${totalRemaining.toStringAsFixed(0)} hits=$hits');
+      expect(loaded.meters.length, 5000);
+      expect(unpaid, greaterThan(0));
+    });
+  });
 }

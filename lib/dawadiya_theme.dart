@@ -31,6 +31,17 @@ class DawadiyaColors {
   static const success = Color(0xFF2E7D32);
   static const warning = Color(0xFFEF6C00);
   static const danger = Color(0xFFC62828);
+  /// يحوّل لون خلفية فاتح إلى نسخة داكنة بنفس الدرجة في الوضع الليلي
+  static Color tint(Color light) {
+    if (!DawadiyaTheme.isDark) return light;
+    final h = HSLColor.fromColor(light);
+    return h
+        .withLightness(0.17)
+        .withSaturation(h.saturation > 0.45 ? 0.45 : h.saturation)
+        .withAlpha(1.0)
+        .toColor();
+  }
+
   // خلفية ونص التنبيهات الحمراء: فاتحة نهاراً، وداكنة هادئة في الوضع الليلي
   static Color get dangerBg =>
       DawadiyaTheme.isDark ? const Color(0xFF3A1D24) : const Color(0xFFFFEBEE);
