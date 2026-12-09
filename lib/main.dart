@@ -2159,8 +2159,6 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // سعر الوحدة الخاص بشهر هذه الفاتورة (لا يتأثر بتغيير السعر لاحقاً)
-    final double unitPrice = meter.unitPriceForMonth(monthLabel, this.unitPrice);
     // الفاتورة دائماً بيضاء (للطباعة والحفظ) حتى في الوضع الليلي
     return Theme(
       data: buildDawadiyaTheme(Brightness.light),
@@ -2172,6 +2170,8 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
   }
 
   Widget _buildSheet(BuildContext context) {
+    // سعر الوحدة الخاص بشهر هذه الفاتورة (لا يتأثر بتغيير السعر لاحقاً)
+    final double unitPrice = meter.unitPriceForMonth(monthLabel, this.unitPrice);
     final bool hasMonthReading =
         meter.monthCurrentReadings.containsKey(monthLabel);
     final double prevReadingDisplay = meter.previousReadingForMonth(monthLabel);
