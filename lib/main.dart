@@ -3137,7 +3137,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          'العميل: ${meter.clientName} | إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.س | المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.س | المتبقي: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                          'العميل: ${meter.clientName} | إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.ي | المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.ي | المتبقي: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                           style: const TextStyle(
                               fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
@@ -3188,7 +3188,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   style: const TextStyle(fontSize: 12.5),
                                 ),
                                 Text(
-                                  'قيمة الفاتورة: ${amtR.toStringAsFixed(2)} ر.س | تاريخ التسجيل/الاعتماد: ${meter.createdAt}',
+                                  'قيمة الفاتورة: ${amtR.toStringAsFixed(2)} ر.ي | تاريخ التسجيل/الاعتماد: ${meter.createdAt}',
                                   style: const TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600),
@@ -3904,18 +3904,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 Text('العداد (اسم المستخدم): ${meter.meterUsername}'),
                 Text('رقم العداد: ${meter.meterNumber}'),
                 Text(
-                    'سعر الوحدة المعتمد: ${_store.defaultUnitPrice.toStringAsFixed(2)} ر.س'),
+                    'سعر الوحدة المعتمد: ${_store.defaultUnitPrice.toStringAsFixed(2)} ر.ي'),
                 Text('القراءة السابقة: ${meter.previousReading}'),
                 Text('القراءة الحالية: ${meter.currentReading}'),
                 Text('الاستهلاك: ${meter.consumption} م³'),
                 Text(
-                  'إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.س',
+                  'إجمالي الفواتير: ${meter.totalBilledAmount.toStringAsFixed(2)} ر.ي',
                 ),
                 Text(
-                  'المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.س',
+                  'المسدد: ${meter.totalPaidAmount.toStringAsFixed(2)} ر.ي',
                 ),
                 Text(
-                  'المتبقي المستحق: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                  'المتبقي المستحق: ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     color: meter.totalUnpaidAmount < 0
@@ -3924,7 +3924,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ),
                 ),
                 Text(
-                  'رصيد المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                  'رصيد المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     color: Color(0xFF1B5E20),
@@ -3987,7 +3987,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         .join(' • ');
                     return ActionChip(
                       label: Text(
-                        '$m: ${paid ? 'مسدد' : (partial ? 'مسدد جزئياً — المتبقي ${meter.remainingForMonth(m).toStringAsFixed(2)}' : 'غير مسدد')} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
+                        '$m: ${paid ? 'مسدد' : (partial ? 'مسدد جزئياً — المتبقي ${meter.remainingForMonth(m).toStringAsFixed(2)}' : 'غير مسدد')} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.ي)${note != null && note.isNotEmpty ? ' • $note' : ''}',
                       ),
                       backgroundColor: paid
                           ? Colors.green.withOpacity(0.15)
@@ -4055,7 +4055,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'الرصيد الحالي في المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                    'الرصيد الحالي في المحفظة: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -4198,7 +4198,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         title:
                             'طلب شحن محفظة ($rechargeChannel) — ${meter.clientName}',
                         details:
-                            'العميل ${meter.clientName} (عداد ${meter.meterNumber}) أرسل طلب إضافة ${amt.toStringAsFixed(2)} ر.س عبر $rechargeChannel (المرفق: $label) بانتظار اعتماد المسؤول.',
+                            'العميل ${meter.clientName} (عداد ${meter.meterNumber}) أرسل طلب إضافة ${amt.toStringAsFixed(2)} ر.ي عبر $rechargeChannel (المرفق: $label) بانتظار اعتماد المسؤول.',
                         actor: meter.clientName,
                       );
                       rechargeAmtCtrl.clear();
@@ -4231,7 +4231,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                '• ${r.channel}: ${r.amount.toStringAsFixed(2)} ر.س | المرفق: ${r.receiptLabel} | الحالة: ${r.status}',
+                                '• ${r.channel}: ${r.amount.toStringAsFixed(2)} ر.ي | المرفق: ${r.receiptLabel} | الحالة: ${r.status}',
                                 style: const TextStyle(fontSize: 12.5),
                               ),
                             ),
@@ -4551,10 +4551,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                     fontSize: 12, color: Colors.black54),
                               ),
                               Text(
-                                'الشهر المحدد ($activeMonth): ${monthAmt.toStringAsFixed(2)} ر.س | المتبقي الكلي: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                                'الشهر المحدد ($activeMonth): ${monthAmt.toStringAsFixed(2)} ر.ي | المتبقي الكلي: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                               ),
                               Text(
-                                'رصيد المحفظة: ${m.walletBalance.toStringAsFixed(2)} ر.س',
+                                'رصيد المحفظة: ${m.walletBalance.toStringAsFixed(2)} ر.ي',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w600,
                                   color: Color(0xFF1B5E20),
@@ -5662,7 +5662,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     monthKey: chosenMonth,
                     title: 'تسجيل عداد وفاتورة — ${_actorLabel(session)}',
                     details:
-                        'تم تسجيل العداد رقم ${rec.meterNumber} للعميل: ${rec.clientName} (العداد: ${rec.meterUsername}) بقراءة سابقة $prev وحالية $curr وربط الفاتورة في شهر $chosenMonth بواسطة ${_actorLabel(session)} | المستحق: ${rec.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                        'تم تسجيل العداد رقم ${rec.meterNumber} للعميل: ${rec.clientName} (العداد: ${rec.meterUsername}) بقراءة سابقة $prev وحالية $curr وربط الفاتورة في شهر $chosenMonth بواسطة ${_actorLabel(session)} | المستحق: ${rec.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                     actor: _actorLabel(session),
                   );
                   await _saveStore();
@@ -6151,7 +6151,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     )
                   else
                     Text(
-                      'الاستهلاك المحسوب: ${consumption.toStringAsFixed(2)} م³ | قيمة الفاتورة التلقائية: ${computedAmount.toStringAsFixed(2)} ر.س',
+                      'الاستهلاك المحسوب: ${consumption.toStringAsFixed(2)} م³ | قيمة الفاتورة التلقائية: ${computedAmount.toStringAsFixed(2)} ر.ي',
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 12.5,
@@ -6255,7 +6255,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     title:
                         'إضافة قراءة / فاتورة جديدة ($chosenMonth) — ${_actorLabel(session)}',
                     details:
-                        'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $chosenMonth | القراءة القديمة التلقائية: $prevLocked | القراءة الجديدة: $currNew | الاستهلاك: ${cons.toStringAsFixed(2)} م³ | قيمة الفاتورة: ${monthBillAmount.toStringAsFixed(2)} ر.س.',
+                        'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $chosenMonth | القراءة القديمة التلقائية: $prevLocked | القراءة الجديدة: $currNew | الاستهلاك: ${cons.toStringAsFixed(2)} م³ | قيمة الفاتورة: ${monthBillAmount.toStringAsFixed(2)} ر.ي.',
                     actor: _actorLabel(session),
                   );
 
@@ -6301,7 +6301,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('تأكيد إلغاء السداد'),
         content: Text(
-          'سيتم إلغاء كل دفعات شهر $month للعميل ${meter.clientName} (المبلغ: ${cancelledAmt.toStringAsFixed(2)} ر.س) وإرجاع أثرها على المحفظة.',
+          'سيتم إلغاء كل دفعات شهر $month للعميل ${meter.clientName} (المبلغ: ${cancelledAmt.toStringAsFixed(2)} ر.ي) وإرجاع أثرها على المحفظة.',
         ),
         actions: [
           TextButton(
@@ -6325,7 +6325,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       monthKey: month,
       title: 'إلغاء سداد فاتورة — ${_actorLabel(session)}',
       details:
-          'تم إلغاء دفعات شهر $month للعميل ${meter.clientName} (عداد رقم ${meter.meterNumber}) بمبلغ ${cancelledAmt.toStringAsFixed(2)} ر.س.',
+          'تم إلغاء دفعات شهر $month للعميل ${meter.clientName} (عداد رقم ${meter.meterNumber}) بمبلغ ${cancelledAmt.toStringAsFixed(2)} ر.ي.',
       actor: _actorLabel(session),
     );
     await _saveStore();
@@ -6367,27 +6367,27 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           final diff = entered - dueAmount;
 
           String statusPreview = isWalletMode
-              ? 'رصيد المحفظة المتاح: ${meter.walletBalance.toStringAsFixed(2)} ر.س — اكتب المبلغ المراد خصمه من المحفظة.'
+              ? 'رصيد المحفظة المتاح: ${meter.walletBalance.toStringAsFixed(2)} ر.ي — اكتب المبلغ المراد خصمه من المحفظة.'
               : 'أدخل المبلغ لتحديد حالة السداد.';
           Color statusColor = Colors.black87;
 
           if (amountCtrl.text.trim().isNotEmpty) {
             if (isWalletMode && entered > meter.walletBalance) {
               statusPreview =
-                  'المبلغ أكبر من رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.س).';
+                  'المبلغ أكبر من رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.ي).';
               statusColor = const Color(0xFFB3261E);
             } else if (diff.abs() < 0.009) {
               statusPreview =
-                  'المبلغ كامل (${dueAmount.toStringAsFixed(2)} ر.س) — سيتم تسديد الفاتورة بالكامل.';
+                  'المبلغ كامل (${dueAmount.toStringAsFixed(2)} ر.ي) — سيتم تسديد الفاتورة بالكامل.';
               statusColor = const Color(0xFF1B5E20);
             } else if (diff > 0) {
               statusPreview = isWalletMode
-                  ? 'سيتم خصم ${dueAmount.toStringAsFixed(2)} ر.س فقط من المحفظة (قيمة المتبقي) وتسديد الفاتورة.'
-                  : 'المبلغ زائد بمقدار +${diff.toStringAsFixed(2)} ر.س — سيتم تسديد الفاتورة وإضافة الزائد إلى رصيد المحفظة.';
+                  ? 'سيتم خصم ${dueAmount.toStringAsFixed(2)} ر.ي فقط من المحفظة (قيمة المتبقي) وتسديد الفاتورة.'
+                  : 'المبلغ زائد بمقدار +${diff.toStringAsFixed(2)} ر.ي — سيتم تسديد الفاتورة وإضافة الزائد إلى رصيد المحفظة.';
               statusColor = const Color(0xFF0E6BA8);
             } else {
               statusPreview =
-                  'سداد جزئي — سيبقى ${(-diff).toStringAsFixed(2)} ر.س متبقياً على هذا الشهر.';
+                  'سداد جزئي — سيبقى ${(-diff).toStringAsFixed(2)} ر.ي متبقياً على هذا الشهر.';
               statusColor = const Color(0xFFB26A00);
             }
           }
@@ -6404,10 +6404,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   Text(partPaid > 0
-                      ? 'قيمة الفاتورة: ${totalDue.toStringAsFixed(2)} ر.س | المسدد سابقاً: ${partPaid.toStringAsFixed(2)} ر.س | المتبقي: ${dueAmount.toStringAsFixed(2)} ر.س'
-                      : 'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.س'),
+                      ? 'قيمة الفاتورة: ${totalDue.toStringAsFixed(2)} ر.ي | المسدد سابقاً: ${partPaid.toStringAsFixed(2)} ر.ي | المتبقي: ${dueAmount.toStringAsFixed(2)} ر.ي'
+                      : 'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.ي'),
                   Text(
-                    'رصيد محفظة العميل: ${meter.walletBalance.toStringAsFixed(2)} ر.س',
+                    'رصيد محفظة العميل: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       color: Color(0xFF1B5E20),
@@ -6520,7 +6520,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
                   if (isWalletMode && entered > maxAllowed + 0.0001) {
                     _showSnack(
-                      'المبلغ يتجاوز رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.س).',
+                      'المبلغ يتجاوز رصيد المحفظة المتاح (${meter.walletBalance.toStringAsFixed(2)} ر.ي).',
                       isError: true,
                     );
                     return;
@@ -6877,7 +6877,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       (u) => Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: Text(
-                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.remainingForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.س)',
+                          '• صاحب العداد: ${u.clientName} — رقم العداد: ${u.meterNumber} (${u.remainingForMonth(_revenueSpecificMonth).toStringAsFixed(2)} ر.ي)',
                           softWrap: true,
                           overflow: TextOverflow.visible,
                           style: const TextStyle(fontSize: 13),
@@ -6892,7 +6892,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      'مجموع الدخل لهذا الشهر ($_revenueSpecificMonth): ${monthIncome.toStringAsFixed(2)} ر.س',
+                      'مجموع الدخل لهذا الشهر ($_revenueSpecificMonth): ${monthIncome.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(fontWeight: FontWeight.w600),
@@ -6904,7 +6904,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      'مجموع المتبقي لهذا الشهر ($_revenueSpecificMonth): ${monthRemaining.toStringAsFixed(2)} ر.س',
+                      'مجموع المتبقي لهذا الشهر ($_revenueSpecificMonth): ${monthRemaining.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(fontWeight: FontWeight.w600),
@@ -6916,7 +6916,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      'مصروفات الصيانة ($_revenueSpecificMonth): ${monthExpenses.toStringAsFixed(2)} ر.س',
+                      'مصروفات الصيانة ($_revenueSpecificMonth): ${monthExpenses.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(fontWeight: FontWeight.w600),
@@ -6928,7 +6928,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      'صافي الدخل بعد خصم المصروفات ($_revenueSpecificMonth): ${monthNet.toStringAsFixed(2)} ر.س',
+                      'صافي الدخل بعد خصم المصروفات ($_revenueSpecificMonth): ${monthNet.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: TextStyle(
@@ -6970,7 +6970,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      'مجموع المشروع بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalBilled.toStringAsFixed(2)} ر.س',
+                      'مجموع المشروع بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalBilled.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(fontWeight: FontWeight.bold),
@@ -6981,7 +6981,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.س',
+                      'مجموع المتأخرات بالكامل (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${projectTotalArrears.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(
@@ -6996,7 +6996,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      'إجمالي مصروفات الصيانة (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${scopeExpenses.toStringAsFixed(2)} ر.س',
+                      'إجمالي مصروفات الصيانة (${_revenueAllMonths ? 'جميع الشهور' : _revenueSpecificMonth}): ${scopeExpenses.toStringAsFixed(2)} ر.ي',
                       softWrap: true,
                       overflow: TextOverflow.visible,
                       style: const TextStyle(
@@ -7038,7 +7038,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         subtitle: Text(
-                          'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.س',
+                          'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                         ),
                         trailing: TextButton.icon(
                           onPressed: () =>
@@ -7089,7 +7089,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       monthKey: _revenueSpecificMonth,
       title: 'تأكيد طلب شحن محفظة — المسؤول',
       details:
-          'أكد المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+          'أكد المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.ي عبر ${sub.channel} (${sub.receiptLabel}).',
       actor: 'المسؤول',
     );
     await _saveStore();
@@ -7107,7 +7107,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       monthKey: _revenueSpecificMonth,
       title: 'رفض طلب شحن محفظة — المسؤول',
       details:
-          'رفض المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.س عبر ${sub.channel} (${sub.receiptLabel}).',
+          'رفض المسؤول طلب شحن محفظة العميل ${sub.clientName} (عداد ${sub.meterNumber}) بمبلغ ${sub.amount.toStringAsFixed(2)} ر.ي عبر ${sub.channel} (${sub.receiptLabel}).',
       actor: 'المسؤول',
     );
     await _saveStore();
@@ -7156,7 +7156,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
                                 Text(
-                                  'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.س | المرفق: ${sub.receiptLabel}',
+                                  'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.ي | المرفق: ${sub.receiptLabel}',
                                   style: const TextStyle(fontSize: 12.5),
                                 ),
                                 Text(
@@ -7274,7 +7274,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.س | المرفق: ${sub.receiptLabel}',
+                          'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.ي | المرفق: ${sub.receiptLabel}',
                           style: const TextStyle(fontSize: 12.5),
                         ),
                         Text(
@@ -7370,7 +7370,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
-                  labelText: 'سعر الوحدة الواحدة (ر.س) — يُطبق على العدادات',
+                  labelText: 'سعر الوحدة الواحدة (ر.ي) — يُطبق على العدادات',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -7419,7 +7419,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     monthKey: _revenueSpecificMonth,
                     title: 'تحديث سعر الوحدات وحسابات الدفع — المسؤول',
                     details:
-                        'تم تعيين سعر الوحدة: ${parsed.toStringAsFixed(2)} ر.س وتحديث حسابات الدفع للعملاء.',
+                        'تم تعيين سعر الوحدة: ${parsed.toStringAsFixed(2)} ر.ي وتحديث حسابات الدفع للعملاء.',
                     actor: 'المسؤول',
                   );
                   await _saveStore();
@@ -8336,7 +8336,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                 monthKey: formMonth,
                 title: 'إضافة مصروف صيانة (${exp.id})',
                 details:
-                    'تمت إضافة صيانة "${exp.itemName}" بمبلغ ${exp.amount.toStringAsFixed(2)} ر.س لشهر ${exp.monthKey}.',
+                    'تمت إضافة صيانة "${exp.itemName}" بمبلغ ${exp.amount.toStringAsFixed(2)} ر.ي لشهر ${exp.monthKey}.',
                 actor: 'المسؤول',
               );
               _showSnack('تمت إضافة مصروف الصيانة.');
@@ -8359,7 +8359,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   monthKey: formMonth,
                   title: 'تعديل مصروف صيانة (${e.id})',
                   details:
-                      'تم تعديل صيانة "${e.itemName}" إلى مبلغ ${e.amount.toStringAsFixed(2)} ر.س لشهر ${e.monthKey}.',
+                      'تم تعديل صيانة "${e.itemName}" إلى مبلغ ${e.amount.toStringAsFixed(2)} ر.ي لشهر ${e.monthKey}.',
                   actor: 'المسؤول',
                 );
                 _showSnack('تم حفظ التعديل.');
@@ -8376,7 +8376,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               builder: (c2) => AlertDialog(
                 title: const Text('حذف مصروف الصيانة'),
                 content: Text(
-                    'هل تريد حذف "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س؟'),
+                    'هل تريد حذف "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.ي؟'),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(c2, false),
@@ -8397,7 +8397,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
               monthKey: e.monthKey,
               title: 'حذف مصروف صيانة (${e.id})',
               details:
-                  'تم حذف صيانة "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.س.',
+                  'تم حذف صيانة "${e.itemName}" بمبلغ ${e.amount.toStringAsFixed(2)} ر.ي.',
               actor: 'المسؤول',
             );
             await _saveStore();
@@ -8434,7 +8434,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'إجمالي المصروفات (${filterMonth == 'جميع الشهور' ? 'جميع الشهور' : filterMonth}): ${filteredTotal.toStringAsFixed(2)} ر.س',
+                            'إجمالي المصروفات (${filterMonth == 'جميع الشهور' ? 'جميع الشهور' : filterMonth}): ${filteredTotal.toStringAsFixed(2)} ر.ي',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               color: Color(0xFFB3261E),
@@ -8442,7 +8442,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           ),
                           if (filterMonth != 'جميع الشهور')
                             Text(
-                              'إجمالي مصروفات المشروع بالكامل: ${allTotal.toStringAsFixed(2)} ر.س',
+                              'إجمالي مصروفات المشروع بالكامل: ${allTotal.toStringAsFixed(2)} ر.ي',
                               style: const TextStyle(fontSize: 12.5),
                             ),
                         ],
@@ -8470,7 +8470,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'المبلغ (ر.س)',
+                        labelText: 'المبلغ (ر.ي)',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -8648,7 +8648,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                                       ),
                                     ),
                                     Text(
-                                      '${e.amount.toStringAsFixed(2)} ر.س',
+                                      '${e.amount.toStringAsFixed(2)} ر.ي',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.bold,
                                         color: Color(0xFFB3261E),
