@@ -1715,8 +1715,9 @@ class SecurityLockState {
 }
 
 class DawadiyaStore {
-  String adminUsername = 'admin';
-  String adminDisplayName = 'المسؤول العام';
+  // حساب المالك (أعلى رتبة). الافتراضي للتجربة: owner / 1234
+  String adminUsername = 'owner';
+  String adminDisplayName = 'المالك';
   String adminPassword;
   String adminEmail;
   String adminPhone = '';
@@ -1727,6 +1728,23 @@ class DawadiyaStore {
   List<AdminAccount> adminAccounts = [];
   // طلبات موافقة المالك على العمليات الحساسة
   List<Map<String, dynamic>> approvalRequests = [];
+
+  /// يضمن وجود حسابين منفصلين: المالك (owner) ومسؤول افتراضي (admin).
+  /// يُطبَّق على التثبيت الجديد، وعلى البيانات القديمة التي كان فيها
+  /// حساب المسؤول الوحيد باسم admin (يصبح owner ويُضاف مسؤول admin).
+  void ensureOwnerAndDefaultAdmin() {
+    if (adminAccounts.isNotEmpty) return;
+    if (adminUsername.trim().toLowerCase() == 'admin') {
+      adminUsername = 'owner';
+      if (adminDisplayName.trim() == 'المسؤول العام') adminDisplayName = 'المالك';
+    }
+    adminAccounts.add(AdminAccount(
+      id: 'ADM-DEFAULT',
+      name: 'المسؤول',
+      username: 'admin',
+      password: PasswordSecurityUtil.hashPassword('1234'),
+    ));
+  }
 
   /// أرقام الهواتف التي تظهر في فاتورة [month]
   List<String> invoicePhonesFor(String month) {
@@ -2787,7 +2805,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       } catch (_) {
         _store = DawadiyaStore();
       }
+      _store.ensureOwnerAndDefaultAdmin();
     } else {
+      _store.ensureOwnerAndDefaultAdmin();
       _addLog(
         category: 'general',
         monthKey: 'ديسمبر 2026',
@@ -12233,6 +12253,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     'القراءات': (e) => e.category == 'meter_edit' || e.category == 'meter_replace',
     'الصيانة': (e) => e.title.contains('صيانة'),
     'الموظفين': (e) => e.title.contains('موظف'),
+    'المسؤولين': (e) => e.actor.startsWith('المسؤول:'),
   };
 
   IconData _auditIcon(AuditLogEntry e) {

@@ -771,4 +771,25 @@ void main() {
       expect(reload(m).passwordChanged, isTrue);
     });
   });
+
+  group('حسابا المالك والمسؤول', () {
+    test('التثبيت الجديد: owner للمالك و admin مسؤول منفصل', () {
+      final store = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
+      expect(store.adminUsername, 'owner');
+      expect(PasswordSecurityUtil.verifyPassword('1234', store.adminPassword), isTrue);
+      expect(store.adminAccounts.single.username, 'admin');
+      expect(PasswordSecurityUtil.verifyPassword('1234', store.adminAccounts.single.password), isTrue);
+      store.ensureOwnerAndDefaultAdmin();
+      expect(store.adminAccounts.length, 1, reason: 'لا يتكرر');
+    });
+
+    test('بيانات قديمة باسم admin: تتحول للمالك owner ويُضاف المسؤول admin', () {
+      final old = DawadiyaStore().toJson()
+        ..['adminUsername'] = 'admin'
+        ..remove('adminAccounts');
+      final store = DawadiyaStore.fromJson(old)..ensureOwnerAndDefaultAdmin();
+      expect(store.adminUsername, 'owner');
+      expect(store.adminAccounts.single.username, 'admin');
+    });
+  });
 }
