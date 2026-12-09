@@ -4287,13 +4287,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               padding: const EdgeInsets.all(12),
                               margin: const EdgeInsets.only(bottom: 14),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFEBEE),
+                                color: DawadiyaColors.dangerBg,
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: Text(
                                 'تم إيقاف محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
-                                style: const TextStyle(
-                                  color: DawadiyaColors.danger,
+                                style: TextStyle(
+                                  color: DawadiyaColors.dangerText,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -11996,7 +11996,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       {String? sub, bool danger = false, VoidCallback? onTap}) {
     return GlassCard(
       onTap: onTap,
-      color: danger ? const Color(0xFFFFEBEE) : null,
+      color: danger ? DawadiyaColors.dangerBg : null,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
@@ -12018,13 +12018,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        color: danger ? DawadiyaColors.danger : DawadiyaColors.text)),
+                        color: danger ? DawadiyaColors.dangerText : DawadiyaColors.text)),
                 FittedBox(
                   alignment: AlignmentDirectional.centerStart,
                   fit: BoxFit.scaleDown,
                   child: Text(value,
                       style: TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.w900, color: color)),
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: danger ? DawadiyaColors.dangerText : color)),
                 ),
                 if (sub != null)
                   Text(sub,

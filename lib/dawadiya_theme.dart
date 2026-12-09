@@ -31,6 +31,11 @@ class DawadiyaColors {
   static const success = Color(0xFF2E7D32);
   static const warning = Color(0xFFEF6C00);
   static const danger = Color(0xFFC62828);
+  // خلفية ونص التنبيهات الحمراء: فاتحة نهاراً، وداكنة هادئة في الوضع الليلي
+  static Color get dangerBg =>
+      DawadiyaTheme.isDark ? const Color(0xFF3A1D24) : const Color(0xFFFFEBEE);
+  static Color get dangerText =>
+      DawadiyaTheme.isDark ? const Color(0xFFFF8A80) : const Color(0xFFC62828);
 }
 
 const String kProjectName = 'مشروع مياه الداودية';
