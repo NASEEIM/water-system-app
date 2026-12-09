@@ -9,6 +9,7 @@ import 'billing_ledger.dart';
 import 'permissions_and_meters.dart';
 import 'auth_security.dart';
 import 'invoice_export.dart';
+import 'staff_reading_screen.dart';
 import 'storage_sync.dart';
 
 class DawadiyaServices {
@@ -749,6 +750,30 @@ class MeterRecord {
     final prev = monthPreviousReadings[best] ?? 0.0;
     final diff = monthCurrentReadings[best]! - prev;
     return (diff > 0 ? diff : 0.0) + (meterCarryOverConsumption[best] ?? 0.0);
+  }
+
+  /// اسم الشهر الذي أُخذت منه القراءة السابقة لـ [month] — أو null إذا كانت
+  /// قراءة بداية تشغيل (عداد جديد أو بعد استبدال).
+  String? previousReadingMonthLabel(String month) {
+    final target = _monthSortRank(month);
+    if (target == null) return null;
+    String? best;
+    int? bestRank;
+    for (final m in monthCurrentReadings.keys) {
+      if ((monthCurrentReadings[m] ?? 0) <= 0) continue;
+      final r = _monthSortRank(m);
+      if (r != null && r < target && (bestRank == null || r > bestRank)) {
+        bestRank = r;
+        best = m;
+      }
+    }
+    for (final m in meterResetStartReadings.keys) {
+      final r = _monthSortRank(m);
+      if (r != null && r <= target && (bestRank == null || r > bestRank)) {
+        return null;
+      }
+    }
+    return best;
   }
 
   /// قراءة الشهر مقفلة إذا سُجّلت عليه أي دفعة.
@@ -2180,6 +2205,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   String _revenueSpecificMonth = 'ديسمبر 2026';
   String _revenueCategoryFilter = 'جميع الأصناف';
   String _searchQuery = '';
+  // فلاتر شاشة الموظف (تُحفظ ويتذكرها التطبيق)
+  String? _staffZone;
+  String? _staffSquare;
+  bool _staffOnlyUnread = false;
+  String _staffSearch = '';
+  bool _staffFiltersLoaded = false;
   String _auditMonthFilter = 'الكل';
   String _auditSectionFilter = 'الكل';
 
@@ -7860,36 +7891,373 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
-  Widget _buildStaffWorkspace(SessionInfo session) {
-    final staff = session.staffAccount;
-    if (staff == null) {
-      return _buildMetersAndPaymentsTab(session);
+  // ===================================================================
+  // واجهة الموظف: عمله إدخال القراءات فقط
+  // ===================================================================
+  static const _kStaffZoneKey = 'staff_filter_zone';
+  static const _kStaffSquareKey = 'staff_filter_square';
+  static const _kStaffUnreadKey = 'staff_filter_unread';
+
+  String get _currentReadingMonth {
+    final now = DateTime.now();
+    return '${kArabicMonthNames[now.month - 1]} ${now.year}';
+  }
+
+  Future<void> _loadStaffFilters() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _staffZone = prefs.getString(_kStaffZoneKey);
+      _staffSquare = prefs.getString(_kStaffSquareKey);
+      _staffOnlyUnread = prefs.getBool(_kStaffUnreadKey) ?? false;
+      _staffFiltersLoaded = true;
+    });
+  }
+
+  Future<void> _saveStaffFilters() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_staffZone == null) {
+      await prefs.remove(_kStaffZoneKey);
+    } else {
+      await prefs.setString(_kStaffZoneKey, _staffZone!);
     }
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          color: const Color(0xFFEAF2F8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _focusedMeter != null
-                      ? '${staff.name} (${staff.username}) • عداد: ${_focusedMeter!.meterNumber} — رجوع للعودة لقائمة العدادات'
-                      : '${staff.name} (${staff.username}) • محصّل (إضافة قراءة جديدة فقط)',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                    color: Color(0xFF0A2540),
-                  ),
-                ),
-              ),
-            ],
-          ),
+    if (_staffSquare == null) {
+      await prefs.remove(_kStaffSquareKey);
+    } else {
+      await prefs.setString(_kStaffSquareKey, _staffSquare!);
+    }
+    await prefs.setBool(_kStaffUnreadKey, _staffOnlyUnread);
+  }
+
+  /// يحفظ قراءة الموظف. يرجع رسالة خطأ أو null عند النجاح.
+  Future<String?> _saveStaffReading(
+    SessionInfo session,
+    MeterRecord meter,
+    String month,
+    double value,
+  ) async {
+    if (meter.isArchived) return 'العداد مؤرشف.';
+    if (meter.isMonthReadingLocked(month)) {
+      return 'شهر $month عليه دفعات مسجلة، وقراءته مقفلة.';
+    }
+    if (meter.hasReadingAfterMonth(month)) {
+      return 'توجد قراءة لشهر لاحق، لا يمكن إدخال قراءة لشهر أقدم.';
+    }
+    final double prev = meter.previousReadingForMonth(month);
+    if (value != 0 && value < prev) {
+      return 'القراءة الجديدة ($value) أقل من القديمة ($prev).';
+    }
+    final double cons = meter.consumptionForMonth(month, value);
+    final double tariff = _store.defaultUnitPrice;
+    final double amount = double.parse((cons * tariff).toStringAsFixed(2));
+
+    setState(() {
+      meter.previousReading = prev;
+      if (value > 0) meter.currentReading = value;
+      meter.tariffPerUnit = tariff;
+      meter.monthPreviousReadings[month] = prev;
+      meter.monthCurrentReadings[month] = value;
+      if (!meter.billedMonths.contains(month)) meter.billedMonths.add(month);
+      meter.normalizeMonthsSequence();
+      meter.customMonthAmounts[month] = amount;
+      meter.syncPaidStatus(month);
+    });
+    _addLog(
+      category: 'meter_edit',
+      monthKey: month,
+      title: 'إدخال قراءة ($month) — ${_actorLabel(session)}',
+      details:
+          'العميل: ${meter.clientName} (عداد ${meter.meterNumber}) | الشهر: $month | '
+          'القراءة القديمة: $prev | القراءة الجديدة: $value | '
+          'الاستهلاك: ${cons.toStringAsFixed(2)} م³ | قيمة الفاتورة: ${amount.toStringAsFixed(2)}.',
+      actor: _actorLabel(session),
+    );
+    await _saveStore();
+    return null;
+  }
+
+  Future<void> _openStaffReadingScreen(
+      SessionInfo session, MeterRecord meter, String month) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => StaffReadingScreen(
+          clientName: meter.clientName,
+          meterNumber: meter.meterNumber,
+          zoneName: meter.zoneName,
+          squareName: meter.squareName,
+          readingMonth: month,
+          previousReading: meter.previousReadingForMonth(month),
+          previousReadingMonth: meter.previousReadingMonthLabel(month),
+          existingReading: meter.monthCurrentReadings[month],
+          carriedConsumption: meter.meterCarryOverConsumption[month] ?? 0,
+          isLocked: meter.isMonthReadingLocked(month),
+          onSave: (v) => _saveStaffReading(session, meter, month, v),
         ),
-        Expanded(child: _buildMetersAndPaymentsTab(session)),
-      ],
+      ),
+    );
+    if (saved == true && mounted) {
+      _showSnack('تم حفظ قراءة ${meter.clientName} (عداد ${meter.meterNumber}).');
+    }
+  }
+
+  Widget _buildStaffWorkspace(SessionInfo session) {
+    if (!_staffFiltersLoaded) {
+      _staffFiltersLoaded = true;
+      Future.microtask(_loadStaffFilters);
+    }
+    final staffName = session.staffAccount?.name ?? session.displayName;
+    final month = _currentReadingMonth;
+    final active = _store.meters.where((m) => !m.isArchived).toList();
+
+    String norm(String v) => v.trim();
+    final zones = active
+        .map((m) => norm(m.zoneName))
+        .where((z) => z.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_staffZone != null && !zones.contains(_staffZone)) _staffZone = null;
+    final squares = active
+        .where((m) => _staffZone == null || norm(m.zoneName) == _staffZone)
+        .map((m) => norm(m.squareName))
+        .where((q) => q.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_staffSquare != null && !squares.contains(_staffSquare)) {
+      _staffSquare = null;
+    }
+
+    final inArea = active.where((m) {
+      if (_staffZone != null && norm(m.zoneName) != _staffZone) return false;
+      if (_staffSquare != null && norm(m.squareName) != _staffSquare) {
+        return false;
+      }
+      return true;
+    }).toList();
+    bool isRead(MeterRecord m) => m.monthCurrentReadings.containsKey(month);
+    final readCount = inArea.where(isRead).length;
+
+    final q = _staffSearch.trim().toLowerCase();
+    final visible = inArea.where((m) {
+      if (_staffOnlyUnread && isRead(m)) return false;
+      if (q.isEmpty) return true;
+      return m.clientName.toLowerCase().contains(q) ||
+          m.meterNumber.toLowerCase().contains(q) ||
+          m.accountNumber.toLowerCase().contains(q);
+    }).toList()
+      ..sort((a, b) {
+        // غير المقروء أولاً، ثم حسب رقم العداد
+        final ra = isRead(a) ? 1 : 0;
+        final rb = isRead(b) ? 1 : 0;
+        if (ra != rb) return ra - rb;
+        final na = int.tryParse(a.meterNumber);
+        final nb = int.tryParse(b.meterNumber);
+        if (na != null && nb != null) return na.compareTo(nb);
+        return a.meterNumber.compareTo(b.meterNumber);
+      });
+
+    final areaLabel = _staffSquare != null
+        ? _staffSquare!
+        : (_staffZone != null ? _staffZone! : 'كل المناطق');
+    final progress = inArea.isEmpty ? 0.0 : readCount / inArea.length;
+
+    InputDecoration dd(String label) => InputDecoration(
+          labelText: label,
+          isDense: true,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        );
+
+    return Container(
+      color: const Color(0xFFEFF6FF),
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [kDawadiyaNavy, kDawadiyaBlue],
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('قراءات شهر $month — $staffName',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        value: _staffZone,
+                        isExpanded: true,
+                        decoration: dd('المنطقة'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                              value: null, child: Text('كل المناطق')),
+                          ...zones.map((z) => DropdownMenuItem<String?>(
+                              value: z, child: Text(z))),
+                        ],
+                        onChanged: (v) {
+                          setState(() {
+                            _staffZone = v;
+                            _staffSquare = null;
+                          });
+                          _saveStaffFilters();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        value: _staffSquare,
+                        isExpanded: true,
+                        decoration: dd('المربع'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                              value: null, child: Text('كل المربعات')),
+                          ...squares.map((sq) => DropdownMenuItem<String?>(
+                              value: sq, child: Text(sq))),
+                        ],
+                        onChanged: (v) {
+                          setState(() => _staffSquare = v);
+                          _saveStaffFilters();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  decoration: dd('بحث برقم العداد أو اسم العميل').copyWith(
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  keyboardType: TextInputType.text,
+                  onChanged: (v) => setState(() => _staffSearch = v),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('$areaLabel: قُرئ $readCount من ${inArea.length}',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 8,
+                              backgroundColor: Colors.white24,
+                              color: const Color(0xFF66BB6A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilterChip(
+                      selected: _staffOnlyUnread,
+                      label: const Text('لم تُقرأ فقط'),
+                      onSelected: (v) {
+                        setState(() => _staffOnlyUnread = v);
+                        _saveStaffFilters();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: visible.isEmpty
+                ? Center(
+                    child: Text(
+                      _staffOnlyUnread && inArea.isNotEmpty
+                          ? '✅ تمت قراءة كل عدادات $areaLabel لهذا الشهر'
+                          : 'لا توجد عدادات مطابقة',
+                      style: const TextStyle(fontSize: 15),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                    itemCount: visible.length,
+                    itemBuilder: (ctx, i) {
+                      final m = visible[i];
+                      final read = isRead(m);
+                      final place = [m.zoneName, m.squareName]
+                          .where((e) => e.trim().isNotEmpty)
+                          .join(' • ');
+                      return Card(
+                        elevation: 1.5,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                        child: ListTile(
+                          onTap: () => _openStaffReadingScreen(session, m, month),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          leading: CircleAvatar(
+                            backgroundColor: read
+                                ? const Color(0xFFE8F5E9)
+                                : const Color(0xFFE3F2FD),
+                            child: Icon(
+                              read ? Icons.check : Icons.speed,
+                              color: read
+                                  ? const Color(0xFF2E7D32)
+                                  : kDawadiyaBlue,
+                            ),
+                          ),
+                          title: Text(m.clientName,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: kDawadiyaNavy)),
+                          subtitle: Text(
+                              'عداد ${m.meterNumber}${place.isEmpty ? '' : ' • $place'}'),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: read
+                                  ? const Color(0xFFE8F5E9)
+                                  : const Color(0xFFFFF3E0),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              read
+                                  ? 'قُرئ: ${m.monthCurrentReadings[month]!.toStringAsFixed(0)}'
+                                  : 'لم يُقرأ',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: read
+                                    ? const Color(0xFF2E7D32)
+                                    : const Color(0xFFE65100),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
