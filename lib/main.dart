@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'billing_ledger.dart';
 import 'permissions_and_meters.dart';
 import 'auth_security.dart';
+import 'invoice_export.dart';
 import 'storage_sync.dart';
 
 class DawadiyaServices {
@@ -4655,6 +4656,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final noteCtrl = TextEditingController(text: meter.invoiceNote);
     bool warning = meter.disconnectionWarning;
     bool editMode = false;
+    final invoiceKey = GlobalKey();
+    bool exporting = false;
+
+    Future<void> runExport(
+        StateSetter setLocal, Future<void> Function() action) async {
+      if (exporting) return;
+      setLocal(() => exporting = true);
+      try {
+        await action();
+      } catch (e) {
+        _showSnack('تعذر تصدير الفاتورة: $e', isError: true);
+      } finally {
+        if (mounted) setLocal(() => exporting = false);
+      }
+    }
 
     await showDialog(
       context: context,
@@ -4835,17 +4851,59 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     const Divider(height: 20),
                   ],
-                  OfficialWaterInvoiceSheet(
-                    meter: meter,
-                    monthLabel: monthLabel,
-                    unitPrice: _store.defaultUnitPrice,
-                    singlePageCompact: true,
+                  RepaintBoundary(
+                    key: invoiceKey,
+                    child: Container(
+                      color: Colors.white,
+                      child: OfficialWaterInvoiceSheet(
+                        meter: meter,
+                        monthLabel: monthLabel,
+                        unitPrice: _store.defaultUnitPrice,
+                        singlePageCompact: true,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
           actions: [
+            if (!editMode) ...[
+              OutlinedButton.icon(
+                onPressed: exporting
+                    ? null
+                    : () => runExport(
+                          setLocal,
+                          () => InvoiceExporter.exportImage(
+                            invoiceKey,
+                            meterNumber: meter.meterNumber,
+                            periodKey: monthLabel,
+                          ),
+                        ),
+                icon: const Icon(Icons.image_outlined),
+                label: const Text('صورة'),
+              ),
+              FilledButton.icon(
+                onPressed: exporting
+                    ? null
+                    : () => runExport(
+                          setLocal,
+                          () => InvoiceExporter.exportPdf(
+                            invoiceKey,
+                            meterNumber: meter.meterNumber,
+                            periodKey: monthLabel,
+                          ),
+                        ),
+                icon: exporting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('PDF'),
+              ),
+            ],
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('إغلاق'),
