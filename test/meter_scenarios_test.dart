@@ -280,7 +280,7 @@ void main() {
       final febRemainingBefore = m.remainingForMonth(feb);
 
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
 
       expect(m.amountForMonth(jan), janBefore);
       expect(m.remainingForMonth(feb), febRemainingBefore);
@@ -293,7 +293,7 @@ void main() {
 
     test('أول قراءة بعد الاستبدال تبدأ من قراءة الجهاز الجديد', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       expect(m.previousReadingForMonth(mar), 0);
       expect(recordReading(m, mar, 25), isTrue);
       expect(m.amountForMonth(mar), 87.5);
@@ -306,7 +306,7 @@ void main() {
 
     test('قراءة الجهاز الجديد الأقل من القديم لا تُرفض', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 3, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 3, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       expect(recordReading(m, mar, 10), isTrue,
           reason: '10 أقل من 560 (القديم) لكنها أكبر من بداية الجديد 3');
       expect(m.amountForMonth(mar), 24.5);
@@ -314,7 +314,7 @@ void main() {
 
     test('الاستبدال يبقى بعد الحفظ والاسترجاع', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       final r = reload(m);
       expect(r.currentDeviceSerial, 'NEW-1');
       expect(r.previousReadingForMonth(mar), 0);
@@ -323,10 +323,10 @@ void main() {
 
     test('استبدالان متتاليان', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       recordReading(m, mar, 30);
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-2', startReading: 5, fromMonth: may, by: 'مسؤول');
+          newDeviceSerial: 'NEW-2', startReading: 5, fromMonth: may, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(may));
       recordReading(m, apr, 45); // ما زال على NEW-1
       expect(m.amountForMonth(apr), 52.5);
       recordReading(m, may, 15); // NEW-2 يبدأ من 5
@@ -337,7 +337,7 @@ void main() {
 
     test('تصحيح قراءة شهر الاستبدال بعد إدخالها يبقى من بداية الجهاز الجديد', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       recordReading(m, mar, 25);
       recordReading(m, mar, 30); // تصحيح
       expect(m.monthPreviousReadings[mar], 0);
@@ -348,7 +348,7 @@ void main() {
       recordReading(m, mar, 600); // 40 وحدة = 140
       expect(m.amountForMonth(mar), 140.0);
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: 600);
       expect(m.amountForMonth(mar), 140.0, reason: 'المبلغ لا ينقص');
       expect(m.meterNumberHistory.last['recordedOldReadingThisMonth'], 600);
       // قراءة الجهاز الجديد تُضاف فوق استهلاك القديم
@@ -389,7 +389,7 @@ void main() {
       recordReading(m, mar, 600);
       expect(
           () => m.replaceMeterDevice(
-              newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: feb, by: 'مسؤول'),
+              newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: feb, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(feb)),
           throwsStateError);
     });
 
@@ -403,7 +403,7 @@ void main() {
 
     test('استبدال بدون قراءة للشهر: الشهر التالي يبدأ من الجهاز الجديد', () {
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       // مارس لم يُقرأ، أبريل قراءته 30 على الجهاز الجديد
       expect(m.previousReadingForMonth(apr), 0);
       recordReading(m, apr, 30);
@@ -416,7 +416,7 @@ void main() {
       recordReading(other, jan, 520);
       recordReading(other, feb, 560);
       m.replaceMeterDevice(
-          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول');
+          newDeviceSerial: 'NEW-1', startReading: 0, fromMonth: mar, by: 'مسؤول', oldFinalReading: m.previousReadingForMonth(mar));
       expect(other.previousReadingForMonth(mar), 560);
       expect(other.currentDeviceSerial, '3002');
     });
@@ -466,6 +466,102 @@ void main() {
       expect(riyalsToHalalas(m.totalUnpaidAmount),
           riyalsToHalalas(m.totalBilledAmount - m.totalPaidAmount));
       expect(m.remainingForMonth(mar), 3.17);
+    });
+  });
+
+  group('مثال محمد — تعطّل العداد في منتصف الشهر', () {
+    const jun = 'يونيو 2026';
+    const jul = 'يوليو 2026';
+    const aug = 'أغسطس 2026';
+    late MeterRecord mohammed;
+
+    setUp(() {
+      mohammed = newMeter('M', 'محمد', '7001');
+      mohammed.currentReading = 450;
+      recordReading(mohammed, may, 470);
+      recordReading(mohammed, jun, 500); // فاتورة يونيو صدرت
+    });
+
+    test('النظام يحدد شهر الاستبدال تلقائياً = أول شهر لم تصدر فاتورته', () {
+      expect(mohammed.replacementMonth(fallback: jan), jul);
+    });
+
+    test('فاتورة يوليو = (530 − 500) + (40 − 0) = 70 وحدة، ويونيو لا يتغير', () {
+      final junBefore = mohammed.amountForMonth(jun);
+      final month = mohammed.replacementMonth(fallback: jan);
+      mohammed.replaceMeterDevice(
+          newDeviceSerial: 'NEW-7001',
+          startReading: 0,
+          fromMonth: month,
+          by: 'مسؤول',
+          oldFinalReading: 530);
+      expect(mohammed.amountForMonth(jun), junBefore);
+      expect(recordReading(mohammed, jul, 40), isTrue);
+      expect(mohammed.amountForMonth(jul), 70 * kTariff);
+      // أغسطس يتسلسل من العداد الجديد
+      recordReading(mohammed, aug, 65);
+      expect(mohammed.amountForMonth(aug), 25 * kTariff);
+      expect(mohammed.replacementNotes[jul], contains('NEW-7001'));
+    });
+
+    test('العداد الجديد يبدأ برقم غير الصفر', () {
+      mohammed.replaceMeterDevice(
+          newDeviceSerial: 'NEW-7001',
+          startReading: 12,
+          fromMonth: jul,
+          by: 'مسؤول',
+          oldFinalReading: 530);
+      recordReading(mohammed, jul, 52);
+      expect(mohammed.amountForMonth(jul), (30 + 40) * kTariff);
+    });
+
+    test('القراءة الظاهرة على القديم إلزامية', () {
+      expect(
+          () => mohammed.replaceMeterDevice(
+              newDeviceSerial: 'NEW-7001', startReading: 0, fromMonth: jul, by: 'مسؤول'),
+          throwsStateError);
+    });
+
+    test('القراءة الظاهرة على القديم لا تقل عن آخر قراءة صدرت', () {
+      expect(
+          () => mohammed.replaceMeterDevice(
+              newDeviceSerial: 'NEW-7001',
+              startReading: 0,
+              fromMonth: jul,
+              by: 'مسؤول',
+              oldFinalReading: 490),
+          throwsStateError);
+    });
+
+    test('عداد قديم غير مقروء: بدون ملاحظة يُرفض', () {
+      expect(
+          () => mohammed.replaceMeterDevice(
+              newDeviceSerial: 'NEW-7001',
+              startReading: 0,
+              fromMonth: jul,
+              by: 'مسؤول',
+              oldMeterUnreadable: true),
+          throwsStateError);
+    });
+
+    test('عداد قديم غير مقروء: يُقدّر حسب الشهر السابق وتظهر الملاحظة للعميل', () {
+      mohammed.replaceMeterDevice(
+          newDeviceSerial: 'NEW-7001',
+          startReading: 0,
+          fromMonth: jul,
+          by: 'مسؤول',
+          oldMeterUnreadable: true,
+          note: 'شاشة العداد محترقة، تم التقدير حسب استهلاك يونيو');
+      // استهلاك يونيو = 30 وحدة
+      expect(mohammed.meterCarryOverConsumption[jul], 30);
+      recordReading(mohammed, jul, 40);
+      expect(mohammed.amountForMonth(jul), 70 * kTariff);
+      expect(mohammed.replacementNotes[jul], contains('شاشة العداد محترقة'));
+      expect(mohammed.meterNumberHistory.last['oldMeterUnreadable'], isTrue);
+      // الملاحظة لا تُمسح عند إدخال القراءة ولا بعد الحفظ والاسترجاع
+      final r = reload(mohammed);
+      expect(r.replacementNotes[jul], contains('شاشة العداد محترقة'));
+      expect(r.amountForMonth(jul), 70 * kTariff);
     });
   });
 }

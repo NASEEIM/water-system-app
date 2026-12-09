@@ -535,6 +535,9 @@ class MeterRecord {
   // استهلاك الجهاز القديم في شهر الاستبدال (من آخر قراءة له حتى فكّه)،
   // يُضاف لفاتورة ذلك الشهر حتى لا يضيع أي استهلاك.
   Map<String, double> meterCarryOverConsumption;
+  // ملاحظات الاستبدال لكل شهر — إلزامية عند عدّاد قديم غير مقروء، تظهر للعميل
+  // وفي الفاتورة، ولا تُمسح عند إدخال القراءات.
+  Map<String, String> replacementNotes;
   String physicalDeviceSerial; // الرقم التسلسلي لجسم العداد الفيزيائي
   List<Map<String, dynamic>> meterNumberHistory;
   String accountNumber;
@@ -579,6 +582,7 @@ class MeterRecord {
     Map<String, List<Map<String, dynamic>>>? monthPayments,
     Map<String, double>? meterResetStartReadings,
     Map<String, double>? meterCarryOverConsumption,
+    Map<String, String>? replacementNotes,
     String? physicalDeviceSerial,
     List<Map<String, dynamic>>? meterNumberHistory,
     this.accountNumber = '',
@@ -610,6 +614,7 @@ class MeterRecord {
             meterResetStartReadings ?? <String, double>{},
         meterCarryOverConsumption =
             meterCarryOverConsumption ?? <String, double>{},
+        replacementNotes = replacementNotes ?? <String, String>{},
         physicalDeviceSerial = physicalDeviceSerial ?? '',
         meterNumberHistory = meterNumberHistory ?? <Map<String, dynamic>>[];
 
@@ -711,6 +716,40 @@ class MeterRecord {
     }
   }
 
+  /// شهر الاستبدال يحدده النظام تلقائياً: أول شهر بعد آخر شهر صدرت له فاتورة
+  /// (قراءة أو مبلغ). الفاتورة الصادرة لا يمكن أن يدخلها الاستبدال.
+  String replacementMonth({required String fallback}) {
+    int? lastRank;
+    for (final m in {...monthCurrentReadings.keys, ...customMonthAmounts.keys}) {
+      final r = _monthSortRank(m);
+      if (r != null && (lastRank == null || r > lastRank)) lastRank = r;
+    }
+    if (lastRank == null) return fallback;
+    final next = lastRank + 1;
+    return '${kArabicMonthNames[next % 12]} ${next ~/ 12}';
+  }
+
+  /// استهلاك آخر شهر صدرت له قراءة قبل [month] — يُستخدم تقديراً عندما تكون
+  /// شاشة العداد القديم تالفة ولا تُقرأ.
+  double lastRecordedConsumptionBefore(String month) {
+    final target = _monthSortRank(month);
+    String? best;
+    int? bestRank;
+    for (final m in monthCurrentReadings.keys) {
+      if ((monthCurrentReadings[m] ?? 0) <= 0) continue;
+      final r = _monthSortRank(m);
+      if (r != null && target != null && r < target &&
+          (bestRank == null || r > bestRank)) {
+        bestRank = r;
+        best = m;
+      }
+    }
+    if (best == null) return 0.0;
+    final prev = monthPreviousReadings[best] ?? 0.0;
+    final diff = monthCurrentReadings[best]! - prev;
+    return (diff > 0 ? diff : 0.0) + (meterCarryOverConsumption[best] ?? 0.0);
+  }
+
   /// قراءة الشهر مقفلة إذا سُجّلت عليه أي دفعة.
   /// (أول إدخال لقراءة شهر عليه دفعات مسموح لأنه لا يُنقص المبلغ أبداً.)
   bool isMonthReadingLocked(String month) =>
@@ -741,7 +780,16 @@ class MeterRecord {
   String? validateDeviceReplacement({
     required String fromMonth,
     double? oldFinalReading,
+    bool oldMeterUnreadable = false,
+    String note = '',
   }) {
+    if (oldFinalReading == null && !oldMeterUnreadable) {
+      return 'أدخل القراءة الظاهرة على العداد القديم وقت التبديل، '
+          'أو حدّد أن شاشته تالفة ولا تُقرأ.';
+    }
+    if (oldMeterUnreadable && note.trim().length < 5) {
+      return 'العداد القديم غير مقروء: يجب كتابة ملاحظة توضيحية للعميل.';
+    }
     if (hasReadingAfterMonth(fromMonth)) {
       return 'توجد قراءات مسجلة بعد شهر $fromMonth — اختر آخر شهر أو بعده.';
     }
@@ -777,9 +825,14 @@ class MeterRecord {
     required String fromMonth,
     required String by,
     double? oldFinalReading,
+    bool oldMeterUnreadable = false,
+    String note = '',
   }) {
     final error = validateDeviceReplacement(
-        fromMonth: fromMonth, oldFinalReading: oldFinalReading);
+        fromMonth: fromMonth,
+        oldFinalReading: oldFinalReading,
+        oldMeterUnreadable: oldMeterUnreadable,
+        note: note);
     if (error != null) throw StateError(error);
 
     // آخر قراءة معروفة للجهاز القديم قبل هذا الشهر
@@ -791,8 +844,14 @@ class MeterRecord {
         ? monthCurrentReadings[fromMonth]
         : null;
     final double? effectiveOldFinal = oldFinalReading ?? recordedOld;
-    final double carried =
-        effectiveOldFinal == null ? 0.0 : effectiveOldFinal - prevOld;
+    // عداد قديم غير مقروء: يُقدَّر استهلاكه باستهلاك آخر شهر صدرت فاتورته
+    final double estimated =
+        oldMeterUnreadable && effectiveOldFinal == null
+            ? lastRecordedConsumptionBefore(fromMonth)
+            : 0.0;
+    final double carried = effectiveOldFinal == null
+        ? estimated
+        : effectiveOldFinal - prevOld;
 
     // رقم العداد (حساب/هوية العميل) لا يتغيّر أبداً. يتغيّر فقط الرقم
     // التسلسلي للجهاز الفيزيائي المركَّب فعلياً.
@@ -804,6 +863,8 @@ class MeterRecord {
       'oldLastRecordedReading': prevOld,
       'oldFinalReading': effectiveOldFinal,
       'carriedConsumption': carried,
+      'oldMeterUnreadable': oldMeterUnreadable && effectiveOldFinal == null,
+      if (note.trim().isNotEmpty) 'note': note.trim(),
       if (recordedOld != null) 'recordedOldReadingThisMonth': recordedOld,
       'by': by,
       'date': formatFullTimestamp(DateTime.now()),
@@ -827,6 +888,12 @@ class MeterRecord {
       customMonthAmounts[fromMonth] =
           carriedAmount > amountBefore ? carriedAmount : amountBefore;
     }
+    final autoNote = 'تم استبدال العداد (الجهاز القديم $currentDeviceSerial ← الجديد '
+        '$newDeviceSerial). '
+        '${oldMeterUnreadable && effectiveOldFinal == null ? 'شاشة العداد القديم تالفة، فقُدّر استهلاكه (${carried.toStringAsFixed(2)} وحدة) حسب استهلاك الشهر السابق.' : 'استهلاك العداد القديم حتى فكّه: ${carried.toStringAsFixed(2)} وحدة، ويُضاف لفاتورة هذا الشهر.'}';
+    replacementNotes[fromMonth] = note.trim().isEmpty
+        ? autoNote
+        : '$autoNote ملاحظة الإدارة: ${note.trim()}';
     syncPaidStatus(fromMonth);
     physicalDeviceSerial = newDeviceSerial;
     currentReading = startReading;
@@ -962,6 +1029,7 @@ class MeterRecord {
         'monthPayments': monthPayments,
         'meterResetStartReadings': meterResetStartReadings,
         'meterCarryOverConsumption': meterCarryOverConsumption,
+        'replacementNotes': replacementNotes,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -1074,6 +1142,10 @@ class MeterRecord {
       monthPayments: paymentsMap,
       meterResetStartReadings: resetReadingsMap,
       meterCarryOverConsumption: carryMap,
+      replacementNotes: (json['replacementNotes'] is Map)
+          ? (json['replacementNotes'] as Map)
+              .map((k, v) => MapEntry(k.toString(), (v ?? '').toString()))
+          : <String, String>{},
       physicalDeviceSerial: (json['physicalDeviceSerial'] ?? '').toString(),
       meterNumberHistory: numberHistoryList,
       accountNumber: (json['accountNumber'] ?? '').toString(),
@@ -1881,6 +1953,15 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 2),
+                if ((meter.replacementNotes[monthLabel] ?? '').isNotEmpty)
+                  Text(
+                    'تنبيه: ${meter.replacementNotes[monthLabel]}',
+                    style: TextStyle(
+                      fontSize: singlePageCompact ? 7.4 : 8.5,
+                      fontWeight: FontWeight.bold,
+                      color: const Color(0xFF0A2540),
+                    ),
+                  ),
                 Text(
                   'ملاحظات: ${meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع'}',
                   style: TextStyle(
@@ -3868,7 +3949,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       .map((m) {
                     final paid = meter.isMonthPaid(m);
                     final partial = meter.isMonthPartial(m);
-                    final note = meter.monthNotes[m];
+                    final replaceNote = meter.replacementNotes[m];
+                    final note = [meter.monthNotes[m], replaceNote]
+                        .where((e) => e != null && e.isNotEmpty)
+                        .join(' • ');
                     return ActionChip(
                       label: Text(
                         '$m: ${paid ? 'مسدد' : (partial ? 'مسدد جزئياً — المتبقي ${meter.remainingForMonth(m).toStringAsFixed(2)}' : 'غير مسدد')} (${meter.amountForMonth(m).toStringAsFixed(2)} ر.س)${note != null && note.isNotEmpty ? ' • $note' : ''}',
@@ -5504,10 +5588,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       defaultNextMonth = '${kArabicMonthNames[nextMonthIdx]} $nextYear';
     }
 
-    String chosenMonth = defaultNextMonth;
+    // الشهر يحدده النظام تلقائياً (أول شهر لم تصدر فاتورته) ولا يُختار يدوياً.
+    final String chosenMonth =
+        meter.replacementMonth(fallback: defaultNextMonth);
+    final double lastIssuedReading =
+        meter.previousReadingForMonth(chosenMonth);
     final oldDeviceSerial = meter.currentDeviceSerial;
     final confirmOldSerialCtrl = TextEditingController();
     final oldFinalReadingCtrl = TextEditingController();
+    final replaceNoteCtrl = TextEditingController();
+    bool oldUnreadable = false;
     final newNumberCtrl = TextEditingController();
     final startReadingCtrl = TextEditingController(text: '0');
 
@@ -5515,14 +5605,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
-          final selectableMonths = availableMonthsSequence(
-            maxYear: 2026,
-            extraMonths: [...baseMonths, chosenMonth],
-            includeNextYearAfterDecember: true,
-          );
-          if (!selectableMonths.contains(chosenMonth)) {
-            chosenMonth = selectableMonths.first;
-          }
           return AlertDialog(
             title: Text(
               'استبدال العداد (تلف/تغيير) — ${meter.clientName}',
@@ -5559,18 +5641,47 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'الاستبدال يُحتسب في فاتورة شهر (تلقائي)',
+                      border: OutlineInputBorder(),
+                    ),
+                    child: Text(
+                      '$chosenMonth — آخر قراءة صدرت بها فاتورة: '
+                      '${lastIssuedReading.toStringAsFixed(2)}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: oldUnreadable,
+                    onChanged: (v) => setLocal(() => oldUnreadable = v ?? false),
+                    title: const Text(
+                        'شاشة العداد القديم تالفة ولا تُقرأ (يُقدّر الاستهلاك حسب الشهر السابق)'),
+                  ),
+                  if (!oldUnreadable)
+                    TextField(
+                      controller: oldFinalReadingCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText:
+                            'القراءة الظاهرة على العداد القديم وقت التبديل (إلزامي)',
+                        helperText:
+                            'يجب ألا تقل عن ${lastIssuedReading.toStringAsFixed(2)}. '
+                            'الفرق يُضاف لفاتورة $chosenMonth.',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
                   TextField(
-                    controller: oldFinalReadingCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    controller: replaceNoteCtrl,
+                    maxLines: 2,
                     decoration: InputDecoration(
-                      labelText:
-                          'آخر قراءة على العداد القديم لحظة فكّه (آخر قراءة مسجلة: '
-                          '${meter.previousReadingForMonth(chosenMonth).toStringAsFixed(2)})',
-                      helperText:
-                          'الفرق يُضاف لفاتورة الشهر حتى لا يضيع أي استهلاك. '
-                          'اتركه فارغاً إذا كانت شاشة العداد تالفة ولا تُقرأ.',
-                      helperMaxLines: 2,
+                      labelText: oldUnreadable
+                          ? 'ملاحظة للعميل (إلزامية) — تظهر في الفاتورة والتنبيهات'
+                          : 'ملاحظة للعميل (اختيارية) — تظهر في الفاتورة والتنبيهات',
                       border: const OutlineInputBorder(),
                     ),
                   ),
@@ -5592,20 +5703,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           'القراءة الظاهرة في العداد الجديد قبل التشغيل',
                       border: OutlineInputBorder(),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: chosenMonth,
-                    decoration: const InputDecoration(
-                      labelText: 'أول شهر تُقرأ فيه قراءة حقيقية على العداد الجديد',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: selectableMonths
-                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => chosenMonth = v);
-                    },
                   ),
                 ],
               ),
@@ -5647,17 +5744,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     _showSnack('أدخل قراءة ابتدائية صحيحة.', isError: true);
                     return;
                   }
-                  final oldFinalText = oldFinalReadingCtrl.text.trim();
+                  final oldFinalText =
+                      oldUnreadable ? '' : oldFinalReadingCtrl.text.trim();
                   final double? oldFinal =
                       oldFinalText.isEmpty ? null : double.tryParse(oldFinalText);
                   if (oldFinalText.isNotEmpty && (oldFinal == null || oldFinal < 0)) {
-                    _showSnack('آخر قراءة للعداد القديم غير صحيحة.',
+                    _showSnack('القراءة الظاهرة على العداد القديم غير صحيحة.',
                         isError: true);
                     return;
                   }
+                  final replaceNote = replaceNoteCtrl.text.trim();
                   final validation = meter.validateDeviceReplacement(
                     fromMonth: chosenMonth,
                     oldFinalReading: oldFinal,
+                    oldMeterUnreadable: oldUnreadable,
+                    note: replaceNote,
                   );
                   if (validation != null) {
                     _showSnack(validation, isError: true);
@@ -5671,6 +5772,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     startReading: startReading,
                     fromMonth: chosenMonth,
                     oldFinalReading: oldFinal,
+                    oldMeterUnreadable: oldUnreadable,
+                    note: replaceNote,
                   );
                 },
                 child: const Text('استبدال'),
@@ -5689,6 +5792,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     required double startReading,
     required String fromMonth,
     double? oldFinalReading,
+    bool oldMeterUnreadable = false,
+    String note = '',
   }) async {
     final oldDeviceSerial = meter.currentDeviceSerial;
     final bool? ok = await showDialog<bool>(
@@ -5724,6 +5829,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         fromMonth: fromMonth,
         by: _actorLabel(session),
         oldFinalReading: oldFinalReading,
+        oldMeterUnreadable: oldMeterUnreadable,
+        note: note,
       );
     } on StateError catch (e) {
       _showSnack(e.message, isError: true);
@@ -5739,7 +5846,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           'تم استبدال الجهاز الفيزيائي رقمه التسلسلي $oldDeviceSerial بجهاز جديد '
           'رقمه التسلسلي $newDeviceSerial، بقراءة ابتدائية '
           '${startReading.toStringAsFixed(2)} اعتباراً من شهر $fromMonth. '
-          'آخر قراءة للعداد القديم: ${oldFinalReading?.toStringAsFixed(2) ?? 'غير مقروءة'}، '
+          'آخر قراءة للعداد القديم: ${oldFinalReading?.toStringAsFixed(2) ?? 'غير مقروءة (تقدير حسب الشهر السابق)'}، '
           'والاستهلاك المرحَّل لفاتورة الشهر: ${carried.toStringAsFixed(2)} وحدة.',
       actor: _actorLabel(session),
     );
