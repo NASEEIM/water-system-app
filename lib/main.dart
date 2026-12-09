@@ -4658,6 +4658,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     bool editMode = false;
     final invoiceKey = GlobalKey();
     bool exporting = false;
+    // الموظف عمله إدخال القراءات فقط — التصدير للعميل والمسؤول
+    final bool canExportInvoice = _session?.role == UserRoleType.client ||
+        _session?.role == UserRoleType.admin;
 
     Future<void> runExport(
         StateSetter setLocal, Future<void> Function() action) async {
@@ -4851,7 +4854,38 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     ),
                     const Divider(height: 20),
                   ],
-                  RepaintBoundary(
+                  if (canExportInvoice && !editMode)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        'اضغط على الفاتورة لحفظها صورة أو PDF',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                    ),
+                  GestureDetector(
+                    onTap: (!canExportInvoice || editMode || exporting)
+                        ? null
+                        : () => _showInvoiceExportOptions(
+                              ctx,
+                              onImage: () => runExport(
+                                setLocal,
+                                () => InvoiceExporter.exportImage(
+                                  invoiceKey,
+                                  meterNumber: meter.meterNumber,
+                                  periodKey: monthLabel,
+                                ),
+                              ),
+                              onPdf: () => runExport(
+                                setLocal,
+                                () => InvoiceExporter.exportPdf(
+                                  invoiceKey,
+                                  meterNumber: meter.meterNumber,
+                                  periodKey: monthLabel,
+                                ),
+                              ),
+                            ),
+                    child: RepaintBoundary(
                     key: invoiceKey,
                     child: Container(
                       color: Colors.white,
@@ -4863,47 +4897,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ),
                     ),
                   ),
+                  ),
                 ],
               ),
             ),
           ),
           actions: [
-            if (!editMode) ...[
-              OutlinedButton.icon(
-                onPressed: exporting
-                    ? null
-                    : () => runExport(
-                          setLocal,
-                          () => InvoiceExporter.exportImage(
-                            invoiceKey,
-                            meterNumber: meter.meterNumber,
-                            periodKey: monthLabel,
-                          ),
-                        ),
-                icon: const Icon(Icons.image_outlined),
-                label: const Text('صورة'),
-              ),
-              FilledButton.icon(
-                onPressed: exporting
-                    ? null
-                    : () => runExport(
-                          setLocal,
-                          () => InvoiceExporter.exportPdf(
-                            invoiceKey,
-                            meterNumber: meter.meterNumber,
-                            periodKey: monthLabel,
-                          ),
-                        ),
-                icon: exporting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.picture_as_pdf_outlined),
-                label: const Text('PDF'),
-              ),
-            ],
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('إغلاق'),
@@ -4912,6 +4911,40 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _showInvoiceExportOptions(
+    BuildContext ctx, {
+    required VoidCallback onImage,
+    required VoidCallback onPdf,
+  }) async {
+    final choice = await showModalBottomSheet<String>(
+      context: ctx,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('حفظ الفاتورة',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('حفظ كصورة'),
+              onTap: () => Navigator.pop(sheetCtx, 'image'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('حفظ كملف PDF'),
+              onTap: () => Navigator.pop(sheetCtx, 'pdf'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'image') onImage();
+    if (choice == 'pdf') onPdf();
   }
 
   Future<void> _archiveMeter(
