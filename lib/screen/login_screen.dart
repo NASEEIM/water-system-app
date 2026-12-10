@@ -204,11 +204,22 @@ extension _LoginScreenPart on _DawadiyaControllerScreenState {
                               onPressed: _openSupportDialog,
                             ),
                           ),
-                          if (_serverMode) ...[
+                          // ما يطلع شي والاتصال طبيعي، والتنبيه بس لو ما فيه اتصال
+                          if (_serverMode && _netChecked && _sync?.online != true) ...[
                             const SizedBox(height: 8),
-                            const Center(
-                              child: Text('مربوط بالسيرفر 🟢',
-                                  style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                            Center(
+                              child: InkWell(
+                                onTap: () async {
+                                  await _sync?.testConnection();
+                                  if (mounted) setState(() {});
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.all(4),
+                                  child: Text('⚠️ ما فيه اتصال بالإنترنت الحين — اضغط لإعادة المحاولة',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: Color(0xFFFFCC80), fontSize: 12.5)),
+                                ),
+                              ),
                             ),
                           ],
                           const SizedBox(height: 22),

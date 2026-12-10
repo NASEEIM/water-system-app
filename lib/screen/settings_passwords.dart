@@ -51,7 +51,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                 SettingsTile(
                   icon: Icons.badge,
                   title: 'معلوماتي الخاصة',
-                  subtitle: 'الجوال، البريد، خلفية بطاقتي',
+                  subtitle: 'الجوال وخلفية بطاقتي',
                   onTap: () => _openMyInfoPage(s.clientMeter!),
                 ),
                 SettingsTile(
@@ -76,9 +76,11 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                 ),
               SettingsTile(
                 icon: Icons.lock,
-                title: 'تغيير كلمة المرور',
-                subtitle: 'قم بتحديث كلمة المرور الخاصة بك',
-                onTap: () => _openChangeOwnPasswordDialog(s),
+                title: 'الخصوصية والأمان',
+                subtitle: isClient
+                    ? 'كلمة المرور، البصمة، رمز الاستعادة، البريد'
+                    : 'كلمة المرور، البصمة، الجلسات',
+                onTap: () => _openAccountSecurityPage(s),
               ),
               if (isClient && s.clientMeter != null)
                 SettingsTile(
@@ -107,7 +109,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
               SettingsTile(
                 icon: Icons.info,
                 title: 'معلومات التطبيق',
-                subtitle: '$kProjectName • الإصدار 1.0.0',
+                subtitle: '$kProjectName • الإصدار ${_appVersionLabel()}',
                 trailing: const SizedBox.shrink(),
               ),
               SettingsTile(
@@ -231,6 +233,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                       helperText: s.role == UserRoleType.client
                           ? '6 أرقام أو أحرف على الأقل، وما تكون سهلة'
                           : '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
+                      helperMaxLines: 3,
                       border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),

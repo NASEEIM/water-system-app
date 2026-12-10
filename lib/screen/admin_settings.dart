@@ -203,15 +203,6 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             subtitle: 'رقم الفاتورة الجاية: ${_store.nextInvoiceNumber}',
             onTap: _editInvoiceStart,
           ),
-        if (_isOwnerSession)
-          SettingsTile(
-            icon: Icons.key_outlined,
-            title: 'رمز الاستعادة',
-            subtitle: _store.ownerRecoveryCode.isNotEmpty
-                ? 'مفعّل ✅ — تقدر تغيّره'
-                : 'غير مفعّل — يحميك لو نسيت كلمة المرور',
-            onTap: () => _promptRecoveryCode(),
-          ),
         SettingsTile(
           icon: Icons.smart_toy_outlined,
           title: 'المساعد الذكي',
@@ -230,6 +221,13 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             title: 'مسح بيانات التجربة',
             subtitle: 'يحذف العدادات والمصروفات والتنبيهات، والحسابات تبقى',
             onTap: _wipeTestData,
+          ),
+        if (_isOwnerSession)
+          SettingsTile(
+            icon: Icons.science_outlined,
+            title: 'بيانات تجريبية',
+            subtitle: 'يضيف عدادات وسنة كاملة للتجربة، وتنمسح بـ«مسح بيانات التجربة»',
+            onTap: _openDemoSeed,
           ),
         if (_isOwnerSession)
           SettingsTile(
@@ -295,7 +293,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
         SettingsTile(
           icon: Icons.info,
           title: 'معلومات التطبيق',
-          subtitle: '$kProjectName • الإصدار 1.0.0',
+          subtitle: '$kProjectName • الإصدار ${_appVersionLabel()}',
           trailing: const SizedBox.shrink(),
         ),
         SettingsTile(

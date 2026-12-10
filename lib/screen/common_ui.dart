@@ -2,6 +2,8 @@
 part of '../main.dart';
 
 extension _CommonUiPart on _DawadiyaControllerScreenState {
+  String _appVersionLabel() => _appVersion.isEmpty ? '…' : _appVersion;
+
   Future<String?> _pickImagePath({bool fromCamera = false}) async {
     try {
       final XFile? picked = await _imagePicker.pickImage(

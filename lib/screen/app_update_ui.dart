@@ -297,10 +297,21 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
             ),
           for (final r in current) releaseCard(r),
           if (archivedList.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('الأرشيف (${archivedList.length})',
-                style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.bold)),
-            for (final r in archivedList) releaseCard(r),
+            const SizedBox(height: 6),
+            GlassCard(
+              child: Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.inventory_2_outlined, color: DawadiyaColors.blue),
+                  title: Text('التحديثات المؤرشفة (${archivedList.length})',
+                      style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                  subtitle: const Text('اضغط لعرضها', style: TextStyle(fontSize: 12)),
+                  children: [for (final r in archivedList) releaseCard(r)],
+                ),
+              ),
+            ),
           ],
         ],
       );

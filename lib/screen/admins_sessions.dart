@@ -44,7 +44,7 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
         };
 
     var started = false;
-    await _pushThemedPage('الجلسات', 'الأجوال المسجّل دخولها الآن', (setLocal) {
+    await _pushThemedPage('الجلسات', 'الجوالات المسجّل دخولها الآن', (setLocal) {
       if (!started) {
         started = true;
         load(setLocal);
