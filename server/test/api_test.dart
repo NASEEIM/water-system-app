@@ -472,7 +472,7 @@ void main() {
   test('تنبيه العملاء: للكل أو المنطقة أو المربع، والمسؤول ما يشوف تحركات المالك', () async {
     await cmd(admin, 'create_meter', {
       'meterNumber': '7002', 'clientName': 'شمالي', 'password': '5813',
-      'zoneName': 'الشمالية', 'squareName': 'A',
+      'zoneName': 'الشرقية', 'squareName': 'A',
     });
     Map<String, dynamic> ann(String id, String audience,
             {String zone = '', String square = '', bool toStaff = false}) =>
@@ -483,9 +483,9 @@ void main() {
         };
     await cmd(owner, 'save_announcement', {'announcement': ann('ANN-all', 'all', toStaff: true)});
     await cmd(admin, 'save_announcement',
-        {'announcement': ann('ANN-zone', 'zone', zone: 'الشمالية')});
+        {'announcement': ann('ANN-zone', 'zone', zone: 'الشرقية')});
     await cmd(admin, 'save_announcement',
-        {'announcement': ann('ANN-sqB', 'square', zone: 'الشمالية', square: 'B')});
+        {'announcement': ann('ANN-sqB', 'square', zone: 'الشرقية', square: 'B')});
     await cmd(admin, 'save_announcement',
         {'announcement': ann('ANN-bad', 'zone')}, expectStatus: 400);
     await cmd(staff, 'save_announcement',
