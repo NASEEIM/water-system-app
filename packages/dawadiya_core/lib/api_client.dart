@@ -223,6 +223,7 @@ class SyncOutbox {
   }
 
   bool get isEmpty => ops.isEmpty;
+  bool get isNotEmpty => ops.isNotEmpty;
   int get length => ops.length;
 
   /// يرسل العمليات بالترتيب. يتوقف عند انقطاع الشبكة أو خطأ السيرفر

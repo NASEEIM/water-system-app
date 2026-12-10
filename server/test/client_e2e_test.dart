@@ -61,8 +61,8 @@ void main() {
     outbox.add('record_reading', {'meterId': 'M-app-1', 'month': 'يناير 2026', 'reading': 7},
         meterId: 'M-app-1');
     outbox.add('pay', {'meterId': 'M-app-1', 'amount': 1200}, meterId: 'M-app-1');
-    outbox.add('pay', {'meterId': 'M-app-1', 'amount': 5, 'fromWallet': true},
-        meterId: 'M-app-1'); // المحفظة فاضية: يُرفض ولا يوقف الطابور
+    outbox.add('pay', {'meterId': 'M-app-1', 'amount': 500, 'fromWallet': true},
+        meterId: 'M-app-1'); // أكثر من رصيد المحفظة: يُرفض ولا يوقف الطابور
     final rep = await outbox.flush(api);
     expect(rep.stoppedOffline, isFalse);
     expect(outbox.isEmpty, isTrue);
@@ -128,9 +128,10 @@ void main() {
     final api = DawadiyaApiClient(base);
     await api.login(type: 'admin', username: 'owner', password: 'owner-pass');
     final st = await api.settings();
-    final local = DawadiyaStore()..adminPassword = 'LOCAL-SECRET';
+    final local = DawadiyaStore()
+      ..adminPassword = PasswordSecurityUtil.hashPassword('my-local-secret');
     final merged = ServerMerge.applySettings(local, st.body['settings'] as Map<String, dynamic>);
-    expect(merged.adminPassword, 'LOCAL-SECRET');
+    expect(PasswordSecurityUtil.verifyPassword('my-local-secret', merged.adminPassword), isTrue);
     expect(merged.defaultUnitPrice, 150);
     expect(merged.staffAccounts.single.username, 'ali');
 
