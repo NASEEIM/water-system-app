@@ -929,7 +929,8 @@ class DawadiyaApi {
         _need(c.isAdmin);
         return _restore(tx, c, b);
       case 'cancel_month_payments':
-        _need(c.isOwner);
+        // المسؤول يلغي مباشرة (ينسجل في السجل، والعميل يشوف فاتورته رجعت غير مسددة)
+        _need(c.isAdmin);
         return _cancelPayments(tx, c, b);
       case 'patch_meter':
         return _patchMeter(tx, c, b);

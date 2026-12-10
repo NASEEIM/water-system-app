@@ -7,12 +7,6 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
     MeterRecord meter,
     String month,
   ) async {
-    if (!await _ownerGate(
-        'cancel_month_payments',
-        'إلغاء دفعات $month — ${meter.clientName} (عداد ${meter.meterNumber})',
-        {'meterId': meter.id, 'month': month})) {
-      return;
-    }
     // فحص مسبق بنسخة تجريبية (القاعدة نفسها في النواة والسيرفر)
     final probe = MeterRecord.fromJson(meter.toJson());
     final probeErr = probe.cancelMonthPayments(month);
@@ -700,114 +694,274 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
     _showSnack('تم رفض طلب شحن المحفظة.');
   }
 
+  /// لون وحرف لكل وسيلة دفع (أيقونات بسيطة من عندنا، بدون شعارات البنوك)
+  static ({Color color, IconData icon}) _channelStyle(String channel) {
+    final c = channel.trim();
+    if (c.contains('كريمي')) return (color: const Color(0xFF2E7D32), icon: Icons.account_balance);
+    if (c.contains('جيب')) return (color: const Color(0xFFEF6C00), icon: Icons.phone_android);
+    if (c.contains('كاش') || c.contains('موبايل')) {
+      return (color: const Color(0xFF6A1B9A), icon: Icons.smartphone);
+    }
+    if (c.contains('بنك') || c.contains('مصرف')) {
+      return (color: const Color(0xFF1565C0), icon: Icons.account_balance);
+    }
+    if (c.contains('نقد') || c.contains('كاش')) return (color: const Color(0xFF00897B), icon: Icons.payments);
+    const palette = [Color(0xFF1565C0), Color(0xFF00838F), Color(0xFF5D4037), Color(0xFFAD1457)];
+    return (color: palette[c.hashCode.abs() % palette.length], icon: Icons.account_balance_wallet);
+  }
+
+  static ({String label, Color color, IconData icon}) _depositStatusStyle(String status) =>
+      switch (status) {
+        'مؤكد' => (label: 'معتمد', color: DawadiyaColors.success, icon: Icons.check_circle),
+        'مرفوض' => (label: 'مرفوض', color: DawadiyaColors.danger, icon: Icons.cancel),
+        _ => (label: 'بانتظار المراجعة', color: DawadiyaColors.warning, icon: Icons.hourglass_top),
+      };
+
+  /// صفحة «طلبات شحن المحافظ» للمسؤول والمالك
   void _openAdminWalletRequestsModal() {
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.account_balance_wallet_outlined, color: DawadiyaColors.text),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'قائمة طلبات شحن المحافظ المستقلة (للمسؤول)',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
-                ),
+    var tab = 'قيد المراجعة';
+    var query = '';
+    final searchCtrl = TextEditingController();
+    _pushThemedPage('طلبات شحن المحافظ', 'راجع الإيصالات واعتمدها أو ارفضها', (setLocal) {
+      final all = _store.depositSubmissions;
+      int count(String s) => all.where((d) => d.status == s).length;
+      final q = query.trim();
+      final list = [
+        for (final d in all.reversed)
+          if (d.status == tab &&
+              (q.isEmpty ||
+                  d.clientName.contains(q) ||
+                  d.meterNumber.contains(q) ||
+                  d.receiptLabel.contains(q)))
+            d
+      ];
+      final pendingTotal = all
+          .where((d) => d.status == 'قيد المراجعة')
+          .fold<double>(0, (a, d) => a + d.amount);
+
+      Widget tabChip(String status, String label) {
+        final sel = tab == status;
+        final st = _depositStatusStyle(status);
+        return Expanded(
+          child: GestureDetector(
+            onTap: () => setLocal(() => tab = status),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: sel ? st.color : Colors.white.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: sel ? st.color : Colors.white24),
               ),
-            ],
+              child: Column(
+                children: [
+                  Text('${count(status)}',
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18)),
+                  Text(label,
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      textAlign: TextAlign.center),
+                ],
+              ),
+            ),
           ),
-          content: SizedBox(
-            width: 660,
-            child: _store.depositSubmissions.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('لا توجد طلبات شحن محفظة واردة حالياً.'),
-                  )
-                : SingleChildScrollView(
+        );
+      }
+
+      Widget card(DepositReceiptSubmission d) {
+        final ch = _channelStyle(d.channel);
+        final st = _depositStatusStyle(d.status);
+        final pending = d.status == 'قيد المراجعة';
+        final img = d.receiptImagePath.trim();
+        final hasImg = img.isNotEmpty && File(img).existsSync();
+        return GlassCard(
+          accent: st.color,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: ch.color.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: ch.color.withOpacity(0.5)),
+                    ),
+                    child: Icon(ch.icon, color: ch.color, size: 26),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: _store.depositSubmissions.map((sub) {
-                        final isPending = sub.status == 'قيد المراجعة';
-                        return Card(
-                          color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'العميل: ${sub.clientName} — عداد رقم ${sub.meterNumber}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                Text(
-                                  'الوسيلة: ${sub.channel} | المبلغ: ${sub.amount.toStringAsFixed(2)} ر.ي | المرفق: ${sub.receiptLabel}',
-                                  style: const TextStyle(fontSize: 12.5),
-                                ),
-                                Text(
-                                  'الحالة: ${sub.status} • ${sub.timestamp}',
-                                  style: TextStyle(
-                                      fontSize: 12, color: DawadiyaColors.muted),
-                                ),
-                                if (sub.receiptImagePath.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  TextButton.icon(
-                                    onPressed: () => _openFullImagePreview(
-                                        'صورة الإيداع — ${sub.receiptLabel}',
-                                        sub.receiptImagePath),
-                                    icon: const Icon(Icons.image_outlined, size: 17),
-                                    label: const Text('معاينة صورة الإيداع'),
-                                  ),
-                                ],
-                                if (isPending) ...[
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      FilledButton.icon(
-                                        onPressed: () async {
-                                          await _confirmDepositSubmission(sub);
-                                          setLocal(() {});
-                                        },
-                                        icon: const Icon(Icons.check_circle_outline,
-                                            size: 18),
-                                        label: const Text('تأكيد'),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: const Color(0xFFB3261E),
-                                          side: const BorderSide(
-                                              color: Color(0xFFB3261E)),
-                                        ),
-                                        onPressed: () async {
-                                          await _rejectDepositSubmission(sub);
-                                          setLocal(() {});
-                                        },
-                                        icon: const Icon(Icons.cancel_outlined,
-                                            size: 18),
-                                        label: const Text('رفض'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${d.amount.toStringAsFixed(2)} ر.ي',
+                            style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w900,
+                                color: DawadiyaColors.text)),
+                        Text(d.clientName,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, color: DawadiyaColors.text)),
+                        Text('عداد ${d.meterNumber}',
+                            style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+                      ],
                     ),
                   ),
+                  if (img.isNotEmpty)
+                    GestureDetector(
+                      onTap: () => _openFullImagePreview('إيصال ${d.receiptLabel}', img),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          width: 54,
+                          height: 54,
+                          color: DawadiyaColors.tint(const Color(0xFFEFF4FA)),
+                          child: hasImg
+                              ? Image.file(File(img), fit: BoxFit.cover)
+                              : const Icon(Icons.receipt_long, color: DawadiyaColors.blue),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: st.color.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(st.icon, size: 15, color: st.color),
+                      const SizedBox(width: 4),
+                      Text(st.label,
+                          style: TextStyle(
+                              color: st.color, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    ]),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: ch.color.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(d.channel,
+                        style: TextStyle(
+                            color: ch.color, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  ),
+                  if (d.receiptLabel.trim().isNotEmpty)
+                    Text('رقم الحوالة: ${d.receiptLabel}',
+                        style: TextStyle(fontSize: 12.5, color: DawadiyaColors.text)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(children: [
+                Icon(Icons.schedule, size: 14, color: DawadiyaColors.muted),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(d.timestamp,
+                      style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+                ),
+                if (d.phone.trim().isNotEmpty)
+                  Text(d.phone, style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+              ]),
+              if (d.status == 'مرفوض' && d.reviewNote.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('سبب الرفض: ${d.reviewNote}',
+                    style: const TextStyle(fontSize: 12.5, color: DawadiyaColors.danger)),
+              ],
+              if (pending) ...[
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: DawadiyaColors.success,
+                          minimumSize: const Size.fromHeight(44)),
+                      onPressed: () async {
+                        await _confirmDepositSubmission(d);
+                        setLocal(() {});
+                      },
+                      icon: const Icon(Icons.check_circle_outline, size: 19),
+                      label: const Text('اعتماد'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DawadiyaColors.danger,
+                        side: const BorderSide(color: DawadiyaColors.danger),
+                        minimumSize: const Size.fromHeight(44),
+                      ),
+                      onPressed: () async {
+                        await _rejectDepositSubmission(d);
+                        setLocal(() {});
+                      },
+                      icon: const Icon(Icons.cancel_outlined, size: 19),
+                      label: const Text('رفض'),
+                    ),
+                  ),
+                ]),
+              ],
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('إغلاق'),
-            ),
+        );
+      }
+
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          Row(children: [
+            tabChip('قيد المراجعة', 'بانتظار المراجعة'),
+            const SizedBox(width: 8),
+            tabChip('مؤكد', 'المعتمدة'),
+            const SizedBox(width: 8),
+            tabChip('مرفوض', 'المرفوضة'),
+          ]),
+          if (pendingTotal > 0) ...[
+            const SizedBox(height: 8),
+            Text('المنتظر مراجعته: ${pendingTotal.toStringAsFixed(2)} ر.ي',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
           ],
-        ),
-      ),
-    );
+          const SizedBox(height: 10),
+          TextField(
+            controller: searchCtrl,
+            onChanged: (v) => setLocal(() => query = v),
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              hintText: 'بحث بالاسم أو رقم العداد أو رقم الحوالة',
+              hintStyle: const TextStyle(color: Colors.white60),
+              prefixIcon: const Icon(Icons.search, color: Colors.white70),
+              filled: true,
+              fillColor: Colors.white.withOpacity(0.10),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (list.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                tab == 'قيد المراجعة' ? 'ما فيه طلبات تنتظر المراجعة 🎉' : 'ما فيه طلبات هنا',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 15),
+              ),
+            ),
+          for (final d in list) card(d),
+        ],
+      );
+    });
   }
 
   /// بطاقة إحصائية بأيقونة دائرية (الإيرادات والرقابة)
