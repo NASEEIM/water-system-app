@@ -461,15 +461,17 @@ void main() {
 
     // ---------------------------------------------------- أرشفة واستعادة
     for (final m in sims.sublist(45, 48)) {
-      (s, _) = await cmd(admin, 'archive_meter', {'meterId': m.id});
-      check(s == 403, 'المسؤول ممنوع من الأرشفة', 'status $s');
-      (s, j) = await cmd(owner, 'archive_meter', {'meterId': m.id});
-      check(s == 200, 'المالك يؤرشف', '$s $j');
+      (s, _) = await cmd(staff, 'archive_meter', {'meterId': m.id});
+      check(s == 403, 'الموظف ممنوع من الأرشفة', 'status $s');
+      (s, j) = await cmd(admin, 'archive_meter', {'meterId': m.id});
+      check(s == 200, 'المسؤول يؤرشف', '$s $j');
       m.archived = true;
       stat('أرشفة');
       (s, _) = await cmd(admin, 'pay', {'meterId': m.id, 'amount': 10});
       check(s == 409, 'السداد على عداد مؤرشف مرفوض', 'status $s');
     }
+    (s, _) = await cmd(admin, 'restore_meter', {'meterId': sims[45].id});
+    check(s == 403, 'المسؤول ممنوع من الاسترجاع', 'status $s');
     (s, j) = await cmd(owner, 'restore_meter', {'meterId': sims[45].id});
     check(s == 200, 'المالك يستعيد عداد', '$s $j');
     sims[45].archived = false;

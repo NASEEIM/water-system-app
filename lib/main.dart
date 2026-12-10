@@ -9499,12 +9499,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     MeterRecord meter,
     String activeMonth,
   ) async {
-    if (!await _ownerGate(
-        'archive_meter',
-        'أرشفة عداد ${meter.meterNumber} (${meter.clientName})',
-        {'meterId': meter.id, 'month': activeMonth})) {
-      return;
-    }
+    // المسؤول والمالك يأرشفون مباشرة؛ الأرشيف نفسه (استرجاع وحذف) للمالك بس
     if (session.role != UserRoleType.admin) {
       _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
       return;

@@ -214,8 +214,9 @@ void main() {
   });
 
   test('الأرشفة للمالك فقط، والخروج يلغي الجلسة', () async {
-    await cmd(admin, 'archive_meter', {'meterId': meter2Id}, expectStatus: 403);
-    await cmd(owner, 'archive_meter', {'meterId': meter2Id});
+    await cmd(staff, 'archive_meter', {'meterId': meter2Id}, expectStatus: 403);
+    await cmd(admin, 'archive_meter', {'meterId': meter2Id});
+    await cmd(admin, 'restore_meter', {'meterId': meter2Id}, expectStatus: 403);
     await cmd(staff, 'record_reading', {'meterId': meter2Id, 'month': 'مارس 2026', 'reading': 130},
         expectStatus: 409);
     final t = await login({'type': 'staff', 'username': 'ali', 'password': '5555'});

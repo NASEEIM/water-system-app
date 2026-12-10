@@ -653,7 +653,8 @@ class DawadiyaApi {
         _need(c.isAdmin);
         return _setUnitPrice(tx, c, b);
       case 'archive_meter':
-        _need(c.isOwner);
+        // المسؤول يأرشف؛ الاسترجاع والحذف للمالك بس
+        _need(c.isAdmin);
         return _archive(tx, c, b);
       case 'change_password':
         return _changePassword(tx, c, b);
