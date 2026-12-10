@@ -27,3 +27,6 @@ services:
       # لا حسابات تجريبية: المالك يدخل بكلمته المؤقتة ويغيّرها أول دخول
       - key: SEED_TEST_ACCOUNTS
         value: "false"
+      # مفتاح رفع نسخ التطبيق من GitHub (نفس قيمة سر RELEASE_UPLOAD_TOKEN في GitHub)
+      - key: RELEASE_UPLOAD_TOKEN
+        sync: false
