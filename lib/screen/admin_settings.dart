@@ -224,6 +224,13 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
           ),
         if (_isOwnerSession)
           SettingsTile(
+            icon: Icons.science_outlined,
+            title: 'بيانات تجريبية',
+            subtitle: 'يضيف عدادات وسنة كاملة للتجربة، وتنمسح بـ«مسح بيانات التجربة»',
+            onTap: _openDemoSeed,
+          ),
+        if (_isOwnerSession)
+          SettingsTile(
             icon: Icons.system_update,
             title: 'تحديثات التطبيق',
             subtitle: 'نشر نسخة جديدة للعملاء والموظفين',

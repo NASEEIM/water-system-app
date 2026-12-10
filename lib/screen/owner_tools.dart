@@ -102,6 +102,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     required String typeLabel,
     required String mustType,
     required String button,
+    Widget? extra,
   }) async {
     final typeCtrl = TextEditingController();
     final passCtrl = TextEditingController();
@@ -118,6 +119,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
               children: [
                 Text(message, style: const TextStyle(fontSize: 13.5)),
                 const SizedBox(height: 12),
+                if (extra != null) ...[extra, const SizedBox(height: 8)],
                 TextField(
                   controller: typeCtrl,
                   decoration: InputDecoration(
@@ -194,6 +196,125 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     await _saveStore(persistOnly: true);
     if (mounted) setState(() {});
     _showSnack('انحذف العداد ${m.meterNumber} نهائياً.');
+  }
+
+  /// بيانات تجريبية: السيرفر يولّد عدادات وسنة كاملة، وهنا نتابع التقدم والتقرير
+  Future<void> _openDemoSeed() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('يحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    var st = await sync.api.demoStatus();
+    if (!mounted) return;
+    final running = st.ok && st.body['running'] == true;
+    if (!running) {
+      final countCtrl = TextEditingController(text: '200');
+      final pass = await _ownerConfirm(
+        title: 'بيانات تجريبية',
+        message: 'السيرفر بيضيف عدادات تجريبية (أرقامها من 90001) مع 12 شهر قراءات وفواتير، '
+            'وعملاء ملتزمين ومتأخرين 3 شهور وأكثر، وسداد جزئي وزائد، ومحافظ، وصيانة. '
+            'ياخذ عدة دقائق. وتمسحها كلها بعدين بـ«مسح بيانات التجربة».',
+        typeLabel: 'اكتب كلمة «تجربة» للتأكيد',
+        mustType: 'تجربة',
+        button: 'ابدأ',
+        extra: TextField(
+          controller: countCtrl,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+              labelText: 'عدد العدادات (حتى 500)', border: OutlineInputBorder()),
+        ),
+      );
+      if (pass == null) return;
+      final r = await sync.api.demoSeed(int.tryParse(countCtrl.text.trim()) ?? 200, pass);
+      if (!r.ok) {
+        _showSnack(r.isNetworkError ? 'ما فيه اتصال بالسيرفر.' : r.error, isError: true);
+        return;
+      }
+      _addLog(
+        category: 'general',
+        monthKey: _currentMonthLabel,
+        title: 'بيانات تجريبية — المالك',
+        details: 'بدأ المالك توليد ${r.body['count']} عداد تجريبي.',
+        actor: 'المالك',
+      );
+    }
+    if (!mounted) return;
+    Timer? t;
+    var data = st.ok ? st.body : <String, dynamic>{};
+    await _pushThemedPage('بيانات تجريبية', 'التوليد يصير في السيرفر', (setLocal) {
+      t ??= Timer.periodic(const Duration(seconds: 3), (_) async {
+        final r = await sync.api.demoStatus();
+        if (r.ok) {
+          data = r.body;
+          try {
+            setLocal(() {});
+          } catch (_) {}
+          if (data['running'] != true) {
+            t?.cancel();
+            sync.pull(full: true);
+          }
+        }
+      });
+      final total = (data['total'] as num?)?.toInt() ?? 0;
+      final done = (data['done'] as num?)?.toInt() ?? 0;
+      final rep = data['report'] is Map ? Map<String, dynamic>.from(data['report'] as Map) : null;
+      final problems = (rep?['problems'] as List?) ?? const [];
+      Widget row(String k, Object? v) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(children: [
+              Expanded(child: Text(k, style: TextStyle(color: DawadiyaColors.text))),
+              Text('$v', style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+            ]),
+          );
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('${data['stage'] ?? '...'}',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: DawadiyaColors.text)),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(value: total == 0 ? null : done / total, minHeight: 8),
+                const SizedBox(height: 6),
+                Text(total == 0 ? '' : '$done من $total فاتورة • ${data['requests'] ?? 0} عملية',
+                    style: const TextStyle(fontSize: 12.5)),
+                if (data['error'] != null)
+                  Text('توقف: ${data['error']}', style: const TextStyle(color: DawadiyaColors.danger)),
+              ],
+            ),
+          ),
+          if (rep != null)
+            GlassCard(
+              accent: problems.isEmpty ? DawadiyaColors.success : DawadiyaColors.danger,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(problems.isEmpty ? 'كل الحسابات مضبوطة بالهللة ✅' : 'فيه ملاحظات ⚠️',
+                      style: TextStyle(fontWeight: FontWeight.w900, color: DawadiyaColors.text)),
+                  const Divider(),
+                  row('العدادات', rep['meters']),
+                  row('الفواتير', rep['invoices']),
+                  row('أرقام الفواتير', '${rep['invoiceFrom']} ← ${rep['invoiceTo']}'),
+                  row('متأخرين 3 شهور وأكثر', rep['late3']),
+                  row('شحنوا محافظهم', rep['walletClients']),
+                  row('المسدد', '${rep['collected']} ر.ي'),
+                  row('في المحافظ', '${rep['wallets']} ر.ي'),
+                  row('المتبقي على العملاء', '${rep['unpaid']} ر.ي'),
+                  row('الصيانة', '${rep['expenses']} ر.ي'),
+                  row('المدة', '${rep['seconds']} ثانية'),
+                  for (final p in problems)
+                    Text('• $p', style: const TextStyle(color: DawadiyaColors.danger, fontSize: 12.5)),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+    t?.cancel();
   }
 
   Future<void> _wipeTestData() async {

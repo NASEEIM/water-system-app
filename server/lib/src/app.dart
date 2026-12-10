@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:io' show HttpConnectionInfo;
 
 import 'package:crypto/crypto.dart';
@@ -17,6 +18,8 @@ import 'package:shelf_router/shelf_router.dart';
 import 'assistant.dart';
 import 'auth.dart';
 import 'db.dart';
+
+part 'demo.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -74,6 +77,9 @@ class DawadiyaApi {
     this.deviceFailLimit = 10,
     this.ipFailLimit = 20,
   });
+
+  /// تقدّم توليد البيانات التجريبية
+  final DemoProgress demo = DemoProgress();
 
   /// محاولات فاشلة من نفس الجوال (بأي اسم مستخدم) قبل القفل المؤقت
   final int deviceFailLimit;
@@ -172,6 +178,8 @@ class DawadiyaApi {
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
       ..get('/api/sessions', _guard(_listSessions))
+      ..post('/api/demo/seed', _guard(_demoSeed))
+      ..get('/api/demo/status', _guard(_demoStatus))
       ..post('/api/sessions/revoke', _guard(_revokeSession))
       ..post('/api/sessions/revoke-others', _guard(_revokeOtherSessions))
       ..get('/api/changes', _guard(_changes))
@@ -575,6 +583,25 @@ class DawadiyaApi {
       parameters: {'id': c.sessionId},
     );
     return _json({'ok': true});
+  }
+
+  // ---------------------------------------------------------- demo data
+
+  Future<Response> _demoSeed(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    final b = await _body(req);
+    await pool.runTx((tx) => _checkOwnerPassword(tx, b));
+    if (demo.running) throw ApiError(409, 'التوليد شغّال الحين.');
+    final count = (b['count'] is num ? (b['count'] as num).toInt() : 200).clamp(1, 500);
+    await pool.runTx((tx) => appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'seed_demo', payload: {'count': count}));
+    unawaited(seedDemo(count: count, parallel: 4, progress: demo).then((_) {}, onError: (_) {}));
+    return _json({'ok': true, 'count': count});
+  }
+
+  Future<Response> _demoStatus(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    return _json({'ok': true, ...demo.toJson()});
   }
 
   // --------------------------------------------------------------- sessions

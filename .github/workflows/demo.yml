@@ -1,0 +1,47 @@
+name: Big demo test
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'عدد العدادات'
+        default: '2000'
+
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dawadiya
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: dawadiya_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dawadiya"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USER: dawadiya
+      DB_PASSWORD: testpass
+      DB_NAME: dawadiya_test
+      DEMO_COUNT: ${{ inputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.5.4'
+      - name: Core package tests compile
+        working-directory: packages/dawadiya_core
+        run: dart pub get && dart analyze --no-fatal-warnings
+      - name: Server tests
+        working-directory: server
+        run: |
+          dart pub get
+          dart test --reporter expanded -j 1 test/demo_test.dart

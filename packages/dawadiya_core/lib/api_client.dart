@@ -112,6 +112,12 @@ class DawadiyaApiClient {
     return r;
   }
 
+  /// بيانات تجريبية (للمالك): يبدأ التوليد في السيرفر
+  Future<ApiResponse> demoSeed(int count, String password) =>
+      _send('POST', '/api/demo/seed', body: {'count': count, 'password': password});
+
+  Future<ApiResponse> demoStatus() => _send('GET', '/api/demo/status');
+
   /// الجلسات المفتوحة (ومحاولات الدخول الفاشلة للإدارة)
   Future<ApiResponse> sessions() => _send('GET', '/api/sessions');
 
