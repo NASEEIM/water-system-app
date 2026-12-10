@@ -66,6 +66,10 @@ class ServerSync {
   List<Announcement> announcements = [];
   // طلبات الموافقة اللي عرفناها (عشان ننبه المالك بالجديد بس)
   Set<String>? _knownApprovals;
+  // البلاغات (للإدارة: كل البلاغات، للعميل: بلاغاته)
+  List<Map<String, dynamic>> reports = [];
+  Set<String>? _knownReports;
+  int get newReportsCount => reports.where((r) => r['status'] == 'new').length;
   Set<String> seenAnnouncements = {};
 
   Timer? _timer;
@@ -430,6 +434,11 @@ class ServerSync {
 
       final staffNow = {for (final s in store.staffAccounts) s.username: s.toJson()};
       for (final e in staffNow.entries) {
+        // المُقال ما يتعدّل (الإقالة والإرجاع بأوامرها)
+        if ('${e.value['dismissedAt'] ?? ''}'.isNotEmpty ||
+            '${_staffSnap[e.key]?['dismissedAt'] ?? ''}'.isNotEmpty) {
+          continue;
+        }
         if (jsonEncode(_staffSnap[e.key]) != jsonEncode(e.value)) {
           outbox.add('save_staff', {'staff': _accountBody(e.value, _staffSnap[e.key])});
           queued = true;
@@ -445,6 +454,10 @@ class ServerSync {
 
       final adminsNow = {for (final a in store.adminAccounts) a.id: a.toJson()};
       for (final e in adminsNow.entries) {
+        if ('${e.value['dismissedAt'] ?? ''}'.isNotEmpty ||
+            '${_adminSnap[e.key]?['dismissedAt'] ?? ''}'.isNotEmpty) {
+          continue;
+        }
         if (jsonEncode(_adminSnap[e.key]) != jsonEncode(e.value)) {
           if (role == 'owner' || e.value['username'] == username) {
             outbox.add('save_admin', {'admin': _accountBody(e.value, _adminSnap[e.key])});
@@ -574,7 +587,10 @@ class ServerSync {
   /// وتغيير الشخص لكلمته يروح بعملية change_password.
   Map<String, dynamic> _accountBody(
       Map<String, dynamic> now, Map<String, dynamic>? snap) {
-    final out = Map<String, dynamic>.from(now)..remove('passwordChanged');
+    final out = Map<String, dynamic>.from(now)
+      ..remove('passwordChanged')
+      ..remove('dismissedAt')
+      ..remove('dismissedBy');
     final self = (now['username'] ?? '').toString().toLowerCase() == username.toLowerCase();
     if (self || (snap != null && snap['password'] == now['password'])) {
       out['password'] = '';
@@ -690,6 +706,28 @@ class ServerSync {
             _knownApprovals = {...?known, ...pending};
           }
           store.approvalRequests = list;
+          changed = true;
+        }
+      }
+
+      if (role != 'staff') {
+        final rp = await api.reports();
+        if (rp.ok) {
+          reports = [
+            for (final e in (rp.body['reports'] as List?) ?? const [])
+              Map<String, dynamic>.from(e as Map)
+          ];
+          if (isAdminRole) {
+            final known = _knownReports;
+            if (known != null) {
+              for (final r in reports) {
+                if (r['status'] == 'new' && !known.contains(r['id'])) {
+                  notify('بلاغ جديد: ${r['kindLabel']} — ${r['clientName']}');
+                }
+              }
+            }
+            _knownReports = {for (final r in reports) r['id'] as String};
+          }
           changed = true;
         }
       }

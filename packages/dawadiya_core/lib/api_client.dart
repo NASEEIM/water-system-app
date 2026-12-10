@@ -124,6 +124,25 @@ class DawadiyaApiClient {
 
   Future<ApiResponse> announcements() => _send('GET', '/api/announcements');
   Future<ApiResponse> approvals() => _send('GET', '/api/approvals');
+  Future<ApiResponse> reports() => _send('GET', '/api/reports');
+  Future<List<int>?> reportImage(String id) async {
+    try {
+      final res = await _http
+          .get(_uri('/api/reports/${Uri.encodeComponent(id)}/image'), headers: _headers)
+          .timeout(timeout);
+      return res.statusCode == 200 ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// نسيت كلمة المرور: الاستعادة برمز الاستعادة (بدون دخول)
+  Future<ApiResponse> recover(Map<String, dynamic> body) =>
+      _send('POST', '/api/auth/recover', body: body);
+
+  /// نسيت كلمة المرور بدون رمز: طلب للمسؤول
+  Future<ApiResponse> forgot(Map<String, dynamic> body) =>
+      _send('POST', '/api/auth/forgot', body: body);
   Future<ApiResponse> assistantStatus() => _send('GET', '/api/assistant');
   Future<ApiResponse> askAssistant(List<Map<String, String>> messages) =>
       _send('POST', '/api/assistant', body: {'messages': messages});

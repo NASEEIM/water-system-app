@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'billing_ledger.dart';
 import 'permissions_and_meters.dart';
@@ -21,6 +22,8 @@ import 'secure_store.dart';
 import 'server_sync.dart';
 import 'app_update.dart';
 import 'assistant_screen.dart';
+import 'biometric_login.dart';
+import 'excel_export.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
@@ -404,7 +407,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'الرقم : ${meter.currentDeviceSerial}  |  تاريخ الإصدار: $monthLabel',
+                  'رقم الفاتورة : ${meter.monthInvoiceNumbers[monthLabel] ?? ''}  |  تاريخ الإصدار: $monthLabel',
                   style: TextStyle(
                     fontSize: singlePageCompact ? 7.8 : 9.2,
                     fontWeight: FontWeight.bold,
@@ -908,6 +911,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   bool _announcementOpen = false;
   // التنبيهات اللي طلعت في هذي الفتحة، لكل حساب لحاله
   final Set<String> _announcementsShown = {};
+  // آخر كلمة مرور دخل فيها (للبصمة ورمز الاستعادة) — في الذاكرة بس
+  String? _lastLoginPassword;
+  bool _bioOffered = false;
+  bool _recoveryOffered = false;
+  List<BiometricAccount> _bioAccounts = [];
   DateTime? _pausedAt;
 
   Future<void> _initServerSync() async {
@@ -972,6 +980,857 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  // ======================================================== الأمان بعد الدخول
+
+  String _bioKey(SessionInfo s) {
+    switch (s.role) {
+      case UserRoleType.client:
+        return 'c:${s.clientMeter?.meterNumber ?? s.username}';
+      case UserRoleType.staff:
+        return 's:${s.username.trim().toLowerCase()}';
+      default:
+        return 'a:${s.username.trim().toLowerCase()}';
+    }
+  }
+
+  Future<void> _refreshBioAccounts() async {
+    final list = await BiometricLogin.accounts();
+    if (mounted) setState(() => _bioAccounts = list);
+  }
+
+  /// بعد الدخول: رمز الاستعادة (لو ما عنده) ثم عرض البصمة (لو الجوال يدعمها)
+  Future<void> _afterLoginSecurity() async {
+    final s = _session;
+    final pass = _lastLoginPassword;
+    if (s == null || pass == null || !mounted) return;
+    await BiometricLogin.passwordUsed(_bioKey(s), pass);
+    final sync = _sync;
+    final linked = sync != null && sync.loggedIn;
+    if (linked && !_recoveryOffered) {
+      final needs = s.role == UserRoleType.client
+          ? (s.clientMeter?.recoveryCode ?? '').isEmpty
+          : s.isOwner && _store.ownerRecoveryCode.isEmpty;
+      if (needs) {
+        _recoveryOffered = true;
+        await _promptRecoveryCode(password: pass, fromLogin: true);
+      }
+    }
+    if (!_bioOffered && mounted && _session == s) {
+      _bioOffered = true;
+      final key = _bioKey(s);
+      if (await BiometricLogin.find(key) == null && await BiometricLogin.available()) {
+        if (!mounted) return;
+        final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.fingerprint, size: 44, color: DawadiyaColors.blue),
+            title: const Text('تبي تدخل بالبصمة المرة الجاية؟'),
+            content: const Text(
+                'دخول سريع بدون ما تكتب كلمة المرور. فعّلها بس إذا محد غيرك يعرف رمز قفل جوالك.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تفعيل')),
+            ],
+          ),
+        );
+        if (yes == true && await BiometricLogin.authenticate('أكّد بصمتك لتفعيل الدخول السريع')) {
+          await BiometricLogin.upsert(BiometricAccount(
+            key: key,
+            type: s.role == UserRoleType.client
+                ? 'client'
+                : s.role == UserRoleType.staff
+                    ? 'staff'
+                    : 'admin',
+            label: s.role == UserRoleType.client
+                ? '${s.displayName} (عداد ${s.clientMeter?.meterNumber ?? ''})'
+                : s.isOwner
+                    ? 'المالك'
+                    : s.displayName,
+            username: s.username,
+            meterNumber: s.clientMeter?.meterNumber ?? '',
+            clientName: s.clientMeter?.clientName ?? '',
+            password: pass,
+            lastPasswordAt: DateTime.now().toIso8601String(),
+            isOwner: s.isOwner,
+          ));
+          await _refreshBioAccounts();
+          _showSnack('تم تفعيل الدخول بالبصمة ✅');
+        }
+      }
+    }
+  }
+
+  Future<void> _loginWithBiometric() async {
+    await _refreshBioAccounts();
+    if (_bioAccounts.isEmpty || !mounted) return;
+    BiometricAccount? acc = _bioAccounts.length == 1 ? _bioAccounts.first : null;
+    acc ??= await showModalBottomSheet<BiometricAccount>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('اختر الحساب', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            for (final a in _bioAccounts)
+              ListTile(
+                leading: const Icon(Icons.fingerprint),
+                title: Text(a.label),
+                onTap: () => Navigator.pop(ctx, a),
+                trailing: IconButton(
+                  tooltip: 'إيقاف البصمة لهذا الحساب',
+                  icon: const Icon(Icons.close),
+                  onPressed: () async {
+                    await BiometricLogin.remove(a.key);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await _refreshBioAccounts();
+                    _showSnack('تم إيقاف البصمة لـ ${a.label}.');
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (acc == null || !mounted) return;
+    if (acc.needsPassword) {
+      _showSnack('المالك يدخل بكلمة المرور مرة كل 7 أيام.');
+      await _openAdminLoginSheet(prefillUser: acc.username);
+      return;
+    }
+    if (!await BiometricLogin.authenticate('الدخول إلى مياه الداودية')) return;
+    if (!mounted) return;
+    switch (acc.type) {
+      case 'client':
+        _clientNameCtrl.text = acc.clientName;
+        _meterNumCtrl.text = acc.meterNumber;
+        _passCtrl.text = acc.password;
+        await _handleCustomerLogin();
+      case 'staff':
+        await _openEmployeeSwipeLogin(prefillUser: acc.username, prefillPass: acc.password);
+      default:
+        await _openAdminLoginSheet(prefillUser: acc.username, prefillPass: acc.password);
+    }
+  }
+
+  /// رمز الاستعادة (6 أرقام) للعميل والمالك
+  Future<void> _promptRecoveryCode({String? password, bool fromLogin = false}) async {
+    final s = _session;
+    final sync = _sync;
+    if (s == null || sync == null || !sync.loggedIn) {
+      _showSnack('رمز الاستعادة يحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    final passCtrl = TextEditingController(text: password ?? '');
+    final codeCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? err;
+    final saved = await showDialog<String>(
+      context: context,
+      barrierDismissible: !fromLogin,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          icon: const Icon(Icons.key, size: 38, color: DawadiyaColors.blue),
+          title: const Text('رمز الاستعادة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'اختر 6 أرقام تحفظها عندك (اكتبها في ورقة). لو نسيت كلمة المرور، '
+                  'تقدر تسوي كلمة جديدة بنفسك بهذا الرمز.',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                const SizedBox(height: 12),
+                if (password == null) ...[
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                        labelText: 'كلمة المرور الحالية', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                TextField(
+                  controller: codeCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رمز الاستعادة (6 أرقام)', border: OutlineInputBorder()),
+                ),
+                TextField(
+                  controller: confirmCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'أعد كتابة الرمز', border: OutlineInputBorder()),
+                ),
+                if (err != null) Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(fromLogin ? 'لاحقاً' : 'إلغاء')),
+            FilledButton(
+              onPressed: () {
+                final code = codeCtrl.text.trim();
+                final problem = recoveryCodeProblem(code);
+                if (problem != null) {
+                  setD(() => err = problem);
+                  return;
+                }
+                if (code != confirmCtrl.text.trim()) {
+                  setD(() => err = 'الرمزين مو متطابقين.');
+                  return;
+                }
+                if (passCtrl.text.isEmpty) {
+                  setD(() => err = 'اكتب كلمة المرور الحالية.');
+                  return;
+                }
+                Navigator.pop(ctx, code);
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == null) return;
+    final err2 = await sync.sendNow('set_recovery_code', {'code': saved, 'password': passCtrl.text});
+    if (err2 != null) {
+      _showSnack(err2, isError: true);
+      return;
+    }
+    if (s.role == UserRoleType.client) {
+      s.clientMeter?.recoveryCode = 'SET';
+    } else {
+      _store.ownerRecoveryCode = 'SET';
+    }
+    await _saveStore(persistOnly: true);
+    if (mounted) setState(() {});
+    _showSnack('تم حفظ رمز الاستعادة ✅ احفظه في مكان آمن.');
+  }
+
+  /// نسيت كلمة المرور (مع السيرفر): رمز الاستعادة، أو طلب للمسؤول
+  Future<void> _openForgotPasswordServer() async {
+    final sync = _sync;
+    if (sync == null) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('نسيت كلمة المرور',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.key),
+              title: const Text('عندي رمز استعادة'),
+              subtitle: const Text('تسوي كلمة جديدة على طول'),
+              onTap: () => Navigator.pop(ctx, 'code'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.support_agent),
+              title: const Text('ما عندي رمز'),
+              subtitle: const Text('يوصل طلب للمسؤول، يتأكد منك ويعطيك كلمة مؤقتة'),
+              onTap: () => Navigator.pop(ctx, 'request'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings),
+              title: const Text('أنا المالك وعندي رمز استعادة'),
+              onTap: () => Navigator.pop(ctx, 'owner'),
+            ),
+            const ListTile(
+              leading: Icon(Icons.badge_outlined),
+              title: Text('موظف أو مسؤول؟'),
+              subtitle: Text('كلّم المالك أو المسؤول يعطيك كلمة مؤقتة.'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final nameCtrl = TextEditingController(text: _clientNameCtrl.text.trim());
+    final numCtrl = TextEditingController(text: _meterNumCtrl.text.trim());
+    final userCtrl = TextEditingController(text: choice == 'owner' ? _store.adminUsername : '');
+    final codeCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    String? err;
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          void fail(String m) => setD(() {
+                busy = false;
+                err = m;
+              });
+
+          Future<void> submit() async {
+            setD(() {
+              busy = true;
+              err = null;
+            });
+            ApiResponse r;
+            if (choice == 'request') {
+              if (nameCtrl.text.trim().isEmpty || numCtrl.text.trim().isEmpty) {
+                fail('اكتب الاسم ورقم العداد.');
+                return;
+              }
+              r = await sync.api.forgot({
+                'meterNumber': numCtrl.text.trim(),
+                'clientName': nameCtrl.text.trim(),
+                'phone': phoneCtrl.text.trim(),
+                'note': noteCtrl.text.trim(),
+              });
+            } else {
+              final np = newCtrl.text.trim();
+              if (np != confirmCtrl.text.trim()) {
+                fail('كلمتا المرور غير متطابقتين.');
+                return;
+              }
+              final rule = choice == 'owner'
+                  ? staffPasswordProblem(np)
+                  : clientPasswordProblem(np, meterNumber: numCtrl.text.trim());
+              if (rule != null) {
+                fail(rule);
+                return;
+              }
+              r = await sync.api.recover({
+                'type': choice == 'owner' ? 'owner' : 'client',
+                'meterNumber': numCtrl.text.trim(),
+                'clientName': nameCtrl.text.trim(),
+                'username': userCtrl.text.trim(),
+                'code': codeCtrl.text.trim(),
+                'newPassword': np,
+              });
+            }
+            if (!ctx.mounted) return;
+            if (!r.ok) {
+              fail(r.isNetworkError ? 'ما فيه اتصال بالسيرفر.' : r.error);
+              return;
+            }
+            Navigator.pop(ctx);
+            if (choice == 'request') {
+              _showSnack('وصل طلبك للمسؤول ✅ بيتواصل معك ويعطيك كلمة مؤقتة.');
+            } else {
+              _showSnack('تم تغيير كلمة المرور ✅ ادخل بالكلمة الجديدة، وسوِّ رمز استعادة جديد.');
+            }
+          }
+
+          return AlertDialog(
+            title: Text(choice == 'request' ? 'طلب للمسؤول' : 'الاستعادة بالرمز'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (choice == 'owner')
+                    TextField(
+                        controller: userCtrl,
+                        decoration: const InputDecoration(
+                            labelText: 'اسم مستخدم المالك', border: OutlineInputBorder()))
+                  else ...[
+                    TextField(
+                        controller: nameCtrl,
+                        decoration: const InputDecoration(
+                            labelText: 'اسم العميل', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: numCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                            labelText: 'رقم العداد', border: OutlineInputBorder())),
+                  ],
+                  const SizedBox(height: 8),
+                  if (choice == 'request') ...[
+                    TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                            labelText: 'رقم جوال نتواصل معك عليه', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: noteCtrl,
+                        decoration: const InputDecoration(
+                            labelText: 'ملاحظة (اختياري)', border: OutlineInputBorder())),
+                  ] else ...[
+                    TextField(
+                        controller: codeCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                            labelText: 'رمز الاستعادة', border: OutlineInputBorder())),
+                    TextField(
+                        controller: newCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                            labelText: 'كلمة المرور الجديدة', border: OutlineInputBorder())),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: confirmCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                            labelText: 'أعد كتابة الكلمة', border: OutlineInputBorder())),
+                  ],
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: Text(choice == 'request' ? 'إرسال الطلب' : 'تغيير كلمة المرور'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ======================================================== البلاغات
+
+  static const _reportKindLabels = {
+    'outage': 'انقطاع الموية',
+    'leak': 'تسريب',
+    'meter': 'عطل في العداد',
+    'bill': 'اعتراض على فاتورة',
+    'other': 'أخرى',
+  };
+
+  static String _reportStatusLabel(Object? s) => switch (s) {
+        'in_progress' => 'قيد العمل 🟠',
+        'resolved' => 'تم الحل ✅',
+        _ => 'جديد 🔴',
+      };
+
+  Future<void> _newReportDialog(MeterRecord meter) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('البلاغ يحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    var kind = 'outage';
+    final textCtrl = TextEditingController();
+    String imagePath = '';
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('بلاغ عن مشكلة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: kind,
+                  decoration: const InputDecoration(
+                      labelText: 'نوع المشكلة', border: OutlineInputBorder()),
+                  items: [
+                    for (final e in _reportKindLabels.entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value))
+                  ],
+                  onChanged: (v) => setD(() => kind = v ?? kind),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: textCtrl,
+                  maxLines: 4,
+                  maxLength: 1500,
+                  decoration: const InputDecoration(
+                      labelText: 'التفاصيل (وين، من متى، وش صار)', border: OutlineInputBorder()),
+                ),
+                Wrap(
+                  spacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final p = await _pickImagePath(fromCamera: true);
+                        if (p != null) setD(() => imagePath = p);
+                      },
+                      icon: const Icon(Icons.photo_camera),
+                      label: const Text('صورة'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final p = await _pickImagePath();
+                        if (p != null) setD(() => imagePath = p);
+                      },
+                      icon: const Icon(Icons.photo_library),
+                      label: const Text('من المعرض'),
+                    ),
+                    if (imagePath.isNotEmpty) const Icon(Icons.check_circle, color: Colors.green),
+                  ],
+                ),
+                if (err != null) Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                if (textCtrl.text.trim().isEmpty) {
+                  setD(() => err = 'اكتب تفاصيل المشكلة.');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('إرسال البلاغ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    var image = '';
+    if (imagePath.isNotEmpty) {
+      try {
+        final bytes = await File(imagePath).readAsBytes();
+        if (bytes.length <= 850 * 1024) {
+          image = base64Encode(bytes);
+        } else {
+          _showSnack('الصورة كبيرة، انرسل البلاغ بدونها.');
+        }
+      } catch (_) {}
+    }
+    final id = 'RPT${DateTime.now().microsecondsSinceEpoch}';
+    sync.send('create_report', {
+      'id': id,
+      'kind': kind,
+      'text': textCtrl.text.trim(),
+      if (image.isNotEmpty) 'imageBase64': image,
+    });
+    sync.reports.insert(0, {
+      'id': id,
+      'kind': kind,
+      'kindLabel': _reportKindLabels[kind],
+      'text': textCtrl.text.trim(),
+      'status': 'new',
+      'reply': '',
+      'date': formatFullTimestamp(DateTime.now()),
+    });
+    _showSnack('وصل بلاغك للإدارة ✅ تقدر تتابعه من «بلاغاتي».');
+  }
+
+  Future<void> _openMyReports() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('البلاغات تحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    await sync.pull();
+    if (!mounted) return;
+    await _pushThemedPage('بلاغاتي', 'حالة بلاغاتك', (setLocal) {
+      if (sync.reports.isEmpty) {
+        return const Center(
+            child: Text('ما عندك بلاغات', style: TextStyle(color: Colors.white, fontSize: 15)));
+      }
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          for (final r in sync.reports)
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('${r['kindLabel']} — ${_reportStatusLabel(r['status'])}',
+                      style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                  Text('${r['date'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Text('${r['text']}', style: TextStyle(color: DawadiyaColors.text)),
+                  if ('${r['reply'] ?? ''}'.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text('رد الإدارة: ${r['reply']}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, color: DawadiyaColors.blue)),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  Future<void> _openReportsPage() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('البلاغات تحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    await sync.pull();
+    if (!mounted) return;
+    var showResolved = false;
+    await _pushThemedPage('البلاغات', 'بلاغات العملاء وطلبات نسيان كلمة المرور', (setLocal) {
+      final open = [for (final r in sync.reports) if (r['status'] != 'resolved') r];
+      final done = [for (final r in sync.reports) if (r['status'] == 'resolved') r];
+      // بلاغات انقطاع كثيرة من نفس المنطقة خلال 24 ساعة
+      final since = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+      final outages = <String, int>{};
+      for (final r in open) {
+        final at = DateTime.tryParse('${r['createdAt'] ?? ''}');
+        if (r['kind'] == 'outage' && at != null && at.isAfter(since)) {
+          final z = '${r['zone'] ?? ''}'.isEmpty ? 'بدون منطقة' : '${r['zone']}';
+          outages[z] = (outages[z] ?? 0) + 1;
+        }
+      }
+
+      Future<void> update(Map<String, dynamic> r, String status) async {
+        final replyCtrl = TextEditingController(text: '${r['reply'] ?? ''}');
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(status == 'resolved' ? 'تم الحل' : 'قيد العمل'),
+            content: TextField(
+              controller: replyCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                  labelText: 'رد للعميل (اختياري)', border: OutlineInputBorder()),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        final err = await sync.sendNow('update_report',
+            {'id': r['id'], 'status': status, 'reply': replyCtrl.text.trim()});
+        if (err != null) {
+          _showSnack(err, isError: true);
+          return;
+        }
+        await sync.pull();
+        setLocal(() {});
+      }
+
+      Future<void> tempPassword(Map<String, dynamic> r) async {
+        final ctrl = TextEditingController();
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('كلمة مرور مؤقتة'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('تأكد إنك تكلم ${r['clientName']} صاحب عداد ${r['meterNumber']} '
+                    '(اتصل عليه) قبل ما تعطيه كلمة مؤقتة.'),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  decoration: const InputDecoration(
+                      labelText: 'الكلمة المؤقتة (4 أو أكثر)', border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        final err = await sync.sendNow('reset_client_password',
+            {'meterId': r['meterId'], 'tempPassword': ctrl.text.trim()});
+        if (err != null) {
+          _showSnack(err, isError: true);
+          return;
+        }
+        await sync.pull();
+        setLocal(() {});
+        _showSnack('تم. أعطِ العميل الكلمة المؤقتة، وبيغيّرها أول ما يدخل.');
+      }
+
+      Widget card(Map<String, dynamic> r) => GlassCard(
+            accent: r['status'] == 'new'
+                ? DawadiyaColors.danger
+                : r['status'] == 'in_progress'
+                    ? DawadiyaColors.warning
+                    : DawadiyaColors.success,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('${r['kindLabel']} — ${_reportStatusLabel(r['status'])}',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                Text(
+                    '${r['clientName']} • عداد ${r['meterNumber']} • ${r['zone'] ?? ''} ${r['square'] ?? ''}',
+                    style: const TextStyle(fontSize: 12.5)),
+                Text(
+                    '${r['date'] ?? ''}${'${r['phone'] ?? ''}'.isEmpty ? '' : ' • ${r['phone']}'}',
+                    style: const TextStyle(fontSize: 12)),
+                const SizedBox(height: 6),
+                Text('${r['text']}', style: TextStyle(color: DawadiyaColors.text)),
+                if ('${r['reply'] ?? ''}'.isNotEmpty)
+                  Text('الرد: ${r['reply']}', style: const TextStyle(color: DawadiyaColors.blue)),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    if (r['hasImage'] == true)
+                      TextButton.icon(
+                        onPressed: () async {
+                          final bytes = await sync.api.reportImage('${r['id']}');
+                          if (!mounted) return;
+                          if (bytes == null) {
+                            _showSnack('ما قدرنا نجيب الصورة.', isError: true);
+                            return;
+                          }
+                          await showDialog<void>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              content: Image.memory(Uint8List.fromList(bytes)),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(c), child: const Text('إغلاق'))
+                              ],
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.image),
+                        label: const Text('الصورة'),
+                      ),
+                    if (r['kind'] == 'password' && r['status'] != 'resolved')
+                      TextButton.icon(
+                        onPressed: () => tempPassword(r),
+                        icon: const Icon(Icons.key),
+                        label: const Text('إعطاء كلمة مؤقتة'),
+                      ),
+                    if (r['status'] == 'new' && r['kind'] != 'password')
+                      TextButton(
+                          onPressed: () => update(r, 'in_progress'), child: const Text('قيد العمل')),
+                    if (r['status'] != 'resolved')
+                      TextButton(
+                          onPressed: () => update(r, 'resolved'), child: const Text('تم الحل')),
+                  ],
+                ),
+              ],
+            ),
+          );
+
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          for (final e in outages.entries)
+            if (e.value >= 3)
+              GlassCard(
+                accent: DawadiyaColors.danger,
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber, color: DawadiyaColors.danger),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text('${e.value} بلاغات انقطاع من ${e.key} خلال 24 ساعة',
+                          style: TextStyle(fontWeight: FontWeight.bold, color: DawadiyaColors.text)),
+                    ),
+                    TextButton(
+                        onPressed: _openAnnouncementsPage, child: const Text('تنبيه العملاء')),
+                  ],
+                ),
+              ),
+          if (open.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('ما فيه بلاغات مفتوحة 🎉',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
+            ),
+          for (final r in open) card(r),
+          if (done.isNotEmpty)
+            TextButton(
+              onPressed: () => setLocal(() => showResolved = !showResolved),
+              child: Text(showResolved ? 'إخفاء المحلولة' : 'المحلولة (${done.length})'),
+            ),
+          if (showResolved)
+            for (final r in done) card(r),
+        ],
+      );
+    });
+  }
+
+  // ======================================================== ترقيم وتصدير
+
+  Future<void> _editInvoiceStart() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('ترقيم الفواتير يحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    final ctrl = TextEditingController(text: '${_store.nextInvoiceNumber}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('ترقيم الفواتير'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('كل فاتورة تنصدر تاخذ الرقم اللي بعد آخر فاتورة، لكل المشروع. '
+                'حط الرقم اللي تبي تبدأ منه (مثلاً يكمّل دفتركم الحالي).'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                  labelText: 'رقم الفاتورة الجاية', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final err = await sync.sendNow(
+        'set_invoice_start', {'start': int.tryParse(ctrl.text.trim()) ?? 0});
+    if (err != null) {
+      _showSnack(err, isError: true);
+      return;
+    }
+    await sync.pull();
+    if (mounted) setState(() {});
+    _showSnack('تم ✅ الفاتورة الجاية رقمها ${ctrl.text.trim()}.');
+  }
+
+  Future<void> _exportExcel() async {
+    try {
+      final bytes = ProjectExcelExport.build(_store);
+      if (bytes.isEmpty) throw StateError('empty');
+      final dir = await getTemporaryDirectory();
+      final now = DateTime.now();
+      final name = 'حسابات-الداودية-${now.year}-${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}.xlsx';
+      final f = File('${dir.path}/$name');
+      await f.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles([
+        XFile(f.path,
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            name: name)
+      ]);
+    } catch (e) {
+      _showSnack('تعذّر التصدير: $e', isError: true);
+    }
+  }
+
   // ======================================================== المساعد الذكي
 
   Future<void> _openAssistant() async {
@@ -1902,11 +2761,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 const SizedBox(height: 6),
                 Text(note!),
               ],
-              const SizedBox(height: 10),
-              Text(
-                'تشغيل وإيقاف المزامنة وتغيير السيرفر من صلاحيات المالك فقط.',
-                style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
-              ),
             ],
           ),
           actions: [
@@ -2046,6 +2900,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadStore().then((_) => _initServerSync());
+    _refreshBioAccounts();
     _loadRememberedLogin();
     _lockTicker = Timer.periodic(const Duration(seconds: 1), (t) {
       if (mounted && _store.securityLock.isLocked) {
@@ -2287,6 +3142,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         type: 'client', password: p, meterNumber: mNum, clientName: cName)) {
       return;
     }
+    _lastLoginPassword = p;
 
     MeterRecord? matchedMeter;
     for (final m in _store.meters) {
@@ -2323,9 +3179,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     if (_changePassAfterAuth) {
       final newPass = await _promptNewPassword(session.displayName);
       if (newPass != null &&
-          newPass.length >= 4 &&
           newPass != p &&
-          !DawadiyaStore.knownDefaultPasswords.contains(newPass)) {
+          clientPasswordProblem(newPass,
+                  meterNumber: matchedMeter.meterNumber, phone: matchedMeter.phone) ==
+              null) {
         matchedMeter.password = PasswordSecurityUtil.hashPassword(newPass);
         matchedMeter.passwordChanged = true;
         _sync?.send('change_password', {'oldPassword': p, 'newPassword': newPass});
@@ -2468,7 +3325,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     return ok == true;
   }
 
-  Future<void> _openEmployeeSwipeLogin() async {
+  Future<void> _openEmployeeSwipeLogin({String prefillUser = '', String prefillPass = ''}) async {
     await _loadStore();
     if (!mounted) return;
 
@@ -2480,8 +3337,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       return;
     }
 
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
+    final userCtrl = TextEditingController(text: prefillUser);
+    final passCtrl = TextEditingController(text: prefillPass);
     String? errorMsg;
     bool submitting = false;
 
@@ -2586,6 +3443,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                           await _loadStore();
                           final u = userCtrl.text.trim();
                           final p = passCtrl.text;
+                          _lastLoginPassword = p;
                           final sLock = _lockFor('s:$u');
                           if (sLock.isLocked) {
                             setLocal(() {
@@ -2690,7 +3548,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     );
   }
 
-  Future<void> _openAdminLoginSheet() async {
+  Future<void> _openAdminLoginSheet({String prefillUser = '', String prefillPass = ''}) async {
     await _loadStore();
     if (!mounted) return;
 
@@ -2702,8 +3560,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       return;
     }
 
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
+    final userCtrl = TextEditingController(text: prefillUser);
+    final passCtrl = TextEditingController(text: prefillPass);
     final twoFactorCtrl = TextEditingController();
     String? errMsg;
 
@@ -2794,6 +3652,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     : () async {
                         final u = userCtrl.text.trim();
                         final p = passCtrl.text;
+                        _lastLoginPassword = p;
                         final aLock = _lockFor('a:$u');
                         if (aLock.isLocked) {
                           setLocal(() => errMsg = _lockedMsg(aLock));
@@ -2932,8 +3791,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
 
   Future<void> _openForgotPasswordEmailDialog() async {
     if (_serverMode) {
-      _showSnack(
-          'مع ربط السيرفر: تواصل مع إدارة المشروع ليعيّن لك المالك كلمة مرور جديدة.');
+      await _openForgotPasswordServer();
       return;
     }
     if (_store.securityLock.isLocked) {
@@ -3038,8 +3896,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 );
                 return;
               }
-              if (np.length < 4) {
-                _showSnack('كلمة المرور 4 أرقام أو أحرف على الأقل.', isError: true);
+              final rule = clientPasswordProblem(np,
+                  meterNumber: target.meterNumber, phone: target.phone);
+              if (rule != null) {
+                _showSnack(rule, isError: true);
                 return;
               }
               target.password = PasswordSecurityUtil.hashPassword(np);
@@ -3709,6 +4569,20 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                             icon: Icons.login,
                             onPressed: isLocked ? null : _handleCustomerLogin,
                           ),
+                          if (_bioAccounts.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white70),
+                                shape: const StadiumBorder(),
+                                minimumSize: const Size.fromHeight(46),
+                              ),
+                              onPressed: isLocked ? null : _loginWithBiometric,
+                              icon: const Icon(Icons.fingerprint),
+                              label: const Text('الدخول بالبصمة'),
+                            ),
+                          ],
                           const SizedBox(height: 6),
                           TextButton(
                             onPressed:
@@ -5113,6 +5987,42 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
           ),
         ],
         SettingsTile(
+          icon: Icons.report_problem_outlined,
+          title: 'البلاغات',
+          subtitle: 'انقطاع، تسريب، أعطال، اعتراضات، ونسيت كلمة المرور',
+          trailing: (_sync?.newReportsCount ?? 0) > 0
+              ? CircleAvatar(
+                  radius: 13,
+                  backgroundColor: DawadiyaColors.danger,
+                  child: Text('${_sync!.newReportsCount}',
+                      style: const TextStyle(color: Colors.white, fontSize: 12)),
+                )
+              : null,
+          onTap: _openReportsPage,
+        ),
+        SettingsTile(
+          icon: Icons.table_view_outlined,
+          title: 'تصدير Excel',
+          subtitle: 'العملاء، الفواتير، الصيانة، الدخل الشهري',
+          onTap: _exportExcel,
+        ),
+        if (_isOwnerSession)
+          SettingsTile(
+            icon: Icons.confirmation_number_outlined,
+            title: 'ترقيم الفواتير',
+            subtitle: 'رقم الفاتورة الجاية: ${_store.nextInvoiceNumber}',
+            onTap: _editInvoiceStart,
+          ),
+        if (_isOwnerSession)
+          SettingsTile(
+            icon: Icons.key_outlined,
+            title: 'رمز الاستعادة',
+            subtitle: _store.ownerRecoveryCode.isNotEmpty
+                ? 'مفعّل ✅ — تقدر تغيّره'
+                : 'غير مفعّل — يحميك لو نسيت كلمة المرور',
+            onTap: () => _promptRecoveryCode(),
+          ),
+        SettingsTile(
           icon: Icons.smart_toy_outlined,
           title: 'المساعد الذكي',
           subtitle: 'اسأل عن الدخل والمتأخرين والمناطق والصيانة',
@@ -5853,7 +6763,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
           SettingsTile(
             icon: Icons.manage_accounts,
             title: 'تعديل بيانات الموظفين',
-            subtitle: '${_store.staffAccounts.length} موظف',
+            subtitle: '${_store.staffAccounts.where((x) => !x.isDismissed).length} موظف'
+                '${_store.staffAccounts.any((x) => x.isDismissed) ? ' • المُقالون: ${_store.staffAccounts.where((x) => x.isDismissed).length}' : ''}',
             onTap: () async {
               await _openStaffEditList();
               setLocal(() {});
@@ -5903,7 +6814,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
         children: [
-          for (final st in _store.staffAccounts)
+          for (final st in _store.staffAccounts.where((x) => !x.isDismissed))
             GlassCard(
               accent: st.isActive ? DawadiyaColors.success : DawadiyaColors.danger,
               onTap: () async {
@@ -5940,6 +6851,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 ],
               ),
             ),
+          _dismissedSection(
+            'الموظفون المُقالون',
+            [
+              for (final st in _store.staffAccounts.where((x) => x.isDismissed))
+                (kind: 'staff', username: st.username, name: st.name,
+                 at: st.dismissedAt, by: st.dismissedBy)
+            ],
+            canRestore: _session?.role == UserRoleType.admin,
+            onChanged: () => setLocal(() {}),
+          ),
         ],
       );
     });
@@ -6007,8 +6928,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                         side: const BorderSide(color: DawadiyaColors.danger),
                       ),
                       onPressed: () => Navigator.pop(ctx, 'delete'),
-                      icon: const Icon(Icons.delete_forever),
-                      label: const Text('حذف نهائي'),
+                      icon: const Icon(Icons.person_remove),
+                      label: const Text('إقالة'),
                     ),
                   ),
                 ],
@@ -6042,70 +6963,25 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     }
     if (action == 'delete') {
       if (!mounted) return;
-      final first = await showDialog<bool>(
+      final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('حذف نهائي'),
-          content: Text('هل تريد حذف الموظف ${st.name} نهائياً؟ لا يمكن التراجع.\n'
-              'اسمه يبقى في فواتير الأشهر التي قرأها وفي السجل.'),
+          title: const Text('إقالة الموظف'),
+          content: Text('ينتقل ${st.name} لأرشيف «المُقالون» ويطلع من التطبيق فوراً. '
+              'اسمه يبقى في فواتير الأشهر اللي قرأها وفي السجل، وتقدر ترجّعه.'),
           actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('إلغاء')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
             FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('متابعة')),
+                child: const Text('إقالة')),
           ],
         ),
       );
-      if (first != true || !mounted) return;
-      final confirmCtrl = TextEditingController();
-      final second = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('تأكيد الحذف'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('اكتب اسم المستخدم "${st.username}" للتأكيد:'),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: confirmCtrl,
-                  decoration: const InputDecoration(border: OutlineInputBorder())),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('إلغاء')),
-            FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
-                onPressed: () => Navigator.pop(
-                    ctx, confirmCtrl.text.trim() == st.username.trim()),
-                child: const Text('حذف نهائي')),
-          ],
-        ),
-      );
-      if (second != true) {
-        _showSnack('لم يتم الحذف.', isError: true);
-        return;
+      if (ok != true) return;
+      if (await _setDismissed('staff', st.username, st.name, true)) {
+        _showSnack('تمت إقالة ${st.name}.');
       }
-      if (!await _ownerGate('delete_staff', 'حذف الموظف ${st.name} نهائياً',
-          {'username': st.username})) {
-        return;
-      }
-      _store.staffAccounts.remove(st);
-      _addLog(
-        category: 'admin_ops',
-        monthKey: _selectedMonthFilter,
-        title: 'حذف موظف نهائياً — ${st.name}',
-        details: 'تم حذف حساب الموظف ${st.name} (${st.username}، رقم ${st.employeeNumber}) نهائياً.',
-        actor: 'المسؤول',
-      );
-      await _saveStore();
-      if (mounted) setState(() {});
-      _showSnack('تم حذف الموظف نهائياً.');
       return;
     }
     // حفظ
@@ -6551,7 +7427,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                           keyboardType:
                               const TextInputType.numberWithOptions(decimal: true),
                           textInputAction: TextInputAction.next,
-                          decoration: deco('الرصيد السابق')),
+                          decoration: deco('المتأخرات')),
                     ),
                   ],
                 ),
@@ -6786,7 +7662,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
               ],
             ),
           ),
-          for (final a in _store.adminAccounts)
+          for (final a in _store.adminAccounts.where((x) => !x.isDismissed))
             GlassCard(
               accent: a.isActive ? DawadiyaColors.success : DawadiyaColors.danger,
               onTap: () async {
@@ -6823,9 +7699,105 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 ],
               ),
             ),
+          _dismissedSection(
+            'المسؤولون المُقالون',
+            [
+              for (final a in _store.adminAccounts.where((x) => x.isDismissed))
+                (kind: 'admin', username: a.username, name: a.name,
+                 at: a.dismissedAt, by: a.dismissedBy)
+            ],
+            canRestore: _session?.isOwner ?? false,
+            onChanged: () => setLocal(() {}),
+          ),
         ],
       );
     });
+  }
+
+  /// أرشيف «المُقالون»: مقفول، ينفتح بضغطة، وفيه زر إرجاع لمن له الصلاحية
+  Widget _dismissedSection(
+    String title,
+    List<({String kind, String username, String name, String at, String by})> items, {
+    required bool canRestore,
+    required VoidCallback onChanged,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return GlassCard(
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(Icons.inventory_2_outlined),
+          title: Text('$title (${items.length})',
+              style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+          children: [
+            for (final it in items)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(it.name, style: TextStyle(color: DawadiyaColors.text)),
+                subtitle: Text('${it.username} • أُقيل ${it.at}${it.by.isEmpty ? '' : ' — ${it.by}'}',
+                    style: const TextStyle(fontSize: 12)),
+                trailing: canRestore
+                    ? TextButton.icon(
+                        onPressed: () async {
+                          if (await _setDismissed(it.kind, it.username, it.name, false)) {
+                            _showSnack('رجع ${it.name} للعمل.');
+                            onChanged();
+                          }
+                        },
+                        icon: const Icon(Icons.undo),
+                        label: const Text('إرجاع'),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// إقالة أو إرجاع موظف/مسؤول (عبر السيرفر حتى ينطبق على كل الجوالات)
+  Future<bool> _setDismissed(String kind, String username, String name, bool dismiss) async {
+    final sync = _sync;
+    if (sync != null && sync.loggedIn) {
+      final err = await sync.sendNow(dismiss ? 'dismiss_account' : 'restore_account',
+          {'kind': kind, 'username': username});
+      if (err != null) {
+        _showSnack(err, isError: true);
+        return false;
+      }
+      await sync.pull(full: true);
+    } else {
+      final now = formatFullTimestamp(DateTime.now());
+      final by = _session == null ? '' : _actorLabel(_session!);
+      if (kind == 'admin') {
+        for (final a in _store.adminAccounts) {
+          if (a.username == username) {
+            a.dismissedAt = dismiss ? now : '';
+            a.dismissedBy = dismiss ? by : '';
+            a.isActive = !dismiss;
+          }
+        }
+      } else {
+        for (final st in _store.staffAccounts) {
+          if (st.username == username) {
+            st.dismissedAt = dismiss ? now : '';
+            st.dismissedBy = dismiss ? by : '';
+            st.isActive = !dismiss;
+          }
+        }
+      }
+    }
+    _addLog(
+      category: 'admin_ops',
+      monthKey: _selectedMonthFilter,
+      title: '${dismiss ? 'إقالة' : 'إرجاع'} ${kind == 'admin' ? 'مسؤول' : 'موظف'} — $name',
+      details: '${dismiss ? 'أُقيل' : 'رجع للعمل'}: $name ($username).',
+      actor: _session == null ? '' : _actorLabel(_session!),
+    );
+    await _saveStore(persistOnly: true);
+    if (mounted) setState(() {});
+    return true;
   }
 
   String? _validateAdminInput(String name, String user, String pass,
@@ -6940,7 +7912,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('إقالة المسؤول'),
-          content: Text('حذف حساب ${a.name} نهائياً؟ عملياته تبقى في السجل.'),
+          content: Text('ينتقل ${a.name} لأرشيف «المُقالون» ويطلع من التطبيق فوراً. '
+              'عملياته تبقى في السجل، وتقدر ترجّعه.'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -6954,14 +7927,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       );
       if (ok != true) return;
       endSessions();
-      _store.adminAccounts.remove(a);
-      _addLog(
-        category: 'admin_ops',
-        monthKey: _selectedMonthFilter,
-        title: 'إقالة مسؤول — ${a.name}',
-        details: 'أقال المالك المسؤول ${a.name} (${a.username}) وحذف حسابه.',
-        actor: 'المالك',
-      );
+      if (await _setDismissed('admin', a.username, a.name, true)) {
+        _showSnack('تمت إقالة ${a.name}.');
+      }
+      return;
     } else {
       final err = _validateAdminInput(
           nameCtrl.text, userCtrl.text, passCtrl.text, a, true);
@@ -8080,7 +9049,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                   decoration: InputDecoration(
                       labelText: 'كلمة المرور الجديدة',
                       helperText: s.role == UserRoleType.client
-                          ? '4 أرقام على الأقل'
+                          ? '6 أرقام أو أحرف على الأقل، وما تكون سهلة'
                           : '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
                       border: const OutlineInputBorder()),
                 ),
@@ -8120,14 +9089,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                   setLocal(() => error = 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.');
                   return;
                 }
-                if (s.role == UserRoleType.client) {
-                  if (newP.length < 4) {
-                    setLocal(() => error = 'كلمة المرور 4 أرقام أو أحرف على الأقل.');
-                    return;
-                  }
-                } else if (!isStrongPassword(newP)) {
-                  setLocal(() => error =
-                      'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.');
+                final rule = s.role == UserRoleType.client
+                    ? clientPasswordProblem(newP,
+                        meterNumber: s.clientMeter?.meterNumber ?? '',
+                        phone: s.clientMeter?.phone ?? '')
+                    : staffPasswordProblem(newP);
+                if (rule != null) {
+                  setLocal(() => error = rule);
                   return;
                 }
                 if (s.role == UserRoleType.admin && s.adminAccount != null) {
@@ -8181,6 +9149,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 );
                 await _saveStore();
                 changed = true;
+                _lastLoginPassword = newP;
+                await BiometricLogin.passwordUsed(_bioKey(s), newP);
                 if (ctx.mounted) Navigator.pop(ctx);
                 _showSnack('تم تغيير كلمة المرور بنجاح.');
               },
@@ -8219,6 +9189,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     await _enforcePasswordChangeOnly();
     // بعد الدخول: التنبيهات الشغّالة تطلع من جديد، والتحديث لو فيه
     if (_session != null) {
+      await _afterLoginSecurity();
       _announcementsShown.clear();
       _maybeShowAnnouncements();
       _checkForUpdate();
@@ -8392,6 +9363,30 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     icon: const Icon(Icons.smart_toy_outlined),
                     label: const Text('اسأل المساعد الذكي 🤖'),
                   ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: DawadiyaColors.danger,
+                            shape: const StadiumBorder()),
+                        onPressed: () => _newReportDialog(meter),
+                        icon: const Icon(Icons.report_problem_outlined),
+                        label: const Text('بلاغ عن مشكلة'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                        onPressed: _openMyReports,
+                        icon: const Icon(Icons.list_alt),
+                        label: const Text('بلاغاتي'),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 // زر التسديد ظاهر دايماً: لو ما فيه رصيد تطلع رسالة وخيار الشحن
@@ -10130,7 +11125,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText:
-                                  'رصيد سابق: الديون المتبقية من قبل التطبيق (يُدخل مرة واحدة)',
+                                  'المتأخرات',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
                               border: OutlineInputBorder(),
