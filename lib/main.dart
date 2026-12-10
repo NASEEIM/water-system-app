@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:dawadiya_core/dawadiya_core.dart';
+import 'package:dawadiya_core/api_client.dart' show ApiResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
