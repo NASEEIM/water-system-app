@@ -2,6 +2,15 @@ name: Build APK
 
 on:
   workflow_dispatch:
+  # كل دمج في main يبني نسخة ويرفعها للسيرفر «جاهزة»، والمالك يقرر ينشرها
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'packages/**'
+      - 'pubspec.yaml'
+      - 'branding/**'
+      - '.github/workflows/build_apk.yml'
 
 jobs:
   build:
@@ -38,7 +47,9 @@ jobs:
           # منع النسخ الاحتياطي التلقائي لبيانات التطبيق خارج الجوال
           grep -q 'android:allowBackup' android/app/src/main/AndroidManifest.xml || sed -i 's/<application/<application android:allowBackup="false" android:fullBackupContent="false"/' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
-          grep -n 'INTERNET' android/app/src/main/AndroidManifest.xml
+          # التحديث من داخل التطبيق يحتاج إذن فتح شاشة التثبيت
+          grep -q 'REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml || sed -i 's#<application#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          grep -n 'INTERNET\|REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml
           grep -n 'android:label' android/app/src/main/AndroidManifest.xml
 
       - name: Configure Gradle memory and settings
@@ -91,7 +102,8 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release --no-pub
+        # رقم النسخة يزيد مع كل بناء (عشان التحديث يعرف الأحدث)
+        run: flutter build apk --release --no-pub --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
         env:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx2048m"
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -102,3 +114,26 @@ jobs:
         with:
           name: release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Send to server for in-app update
+        env:
+          UPLOAD_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
+          SERVER_URL: ${{ vars.DAWADIYA_SERVER_URL || 'https://dawadiya-api.onrender.com' }}
+        run: |
+          if [ -z "$UPLOAD_TOKEN" ]; then
+            echo "RELEASE_UPLOAD_TOKEN غير مضبوط: النسخة ما ترتفع للسيرفر (التحميل من GitHub فقط)"
+            exit 0
+          fi
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          for i in 1 2 3; do
+            code=$(curl -sS -o /tmp/up.json -w '%{http_code}' --max-time 300 \
+              -H "x-upload-token: $UPLOAD_TOKEN" \
+              -H "x-version-code: ${{ github.run_number }}" \
+              -H "x-version-name: 1.0.${{ github.run_number }}" \
+              -H "content-type: application/vnd.android.package-archive" \
+              --data-binary @"$APK" "$SERVER_URL/api/releases") || code=000
+            echo "attempt $i → $code $(cat /tmp/up.json 2>/dev/null)"
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          echo "::warning::ما قدرنا نرفع النسخة للسيرفر"

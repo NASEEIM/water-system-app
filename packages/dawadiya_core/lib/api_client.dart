@@ -122,6 +122,13 @@ class DawadiyaApiClient {
       _send('GET', '/api/meters/${Uri.encodeComponent(id)}');
   Future<ApiResponse> deposits() => _send('GET', '/api/deposits');
 
+  Future<ApiResponse> announcements() => _send('GET', '/api/announcements');
+  Future<ApiResponse> appLatest() => _send('GET', '/api/app/latest');
+  Future<ApiResponse> releases() => _send('GET', '/api/releases');
+
+  /// رابط تنزيل ملف التطبيق مباشرة (بدون ضغط)
+  Uri apkUri(int versionCode) => _uri('/api/app/apk/$versionCode');
+
   /// ينتظر لين يصير تغيير في السيرفر (أو 25 ثانية)
   Future<ApiResponse> changes({required String since, int wait = 25}) =>
       _send('GET', '/api/changes', query: {'since': since, 'wait': '$wait'});

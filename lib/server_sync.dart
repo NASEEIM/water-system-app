@@ -62,6 +62,9 @@ class ServerSync {
   Map<String, Map<String, dynamic>> _expenseSnap = {};
   // صور الصيانة: مسار الصورة على هذا الجوال ← رقمها في السيرفر
   Map<String, String> imageIds = {};
+  // تنبيهات العملاء، واللي شافها هذا الجوال
+  List<Announcement> announcements = [];
+  Set<String> seenAnnouncements = {};
 
   Timer? _timer;
   bool _flushing = false;
@@ -86,6 +89,11 @@ class ServerSync {
         meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
         lastSyncAt = (j['lastSyncAt'] ?? '').toString();
         outbox = SyncOutbox.fromJson(j['outbox']);
+        if (j['seenAnnouncements'] is List) {
+          seenAnnouncements = {
+            for (final e in j['seenAnnouncements'] as List) e.toString()
+          };
+        }
         if (j['imageIds'] is Map) {
           imageIds = (j['imageIds'] as Map)
               .map((k, v) => MapEntry(k.toString(), v.toString()));
@@ -126,6 +134,7 @@ class ServerSync {
         'lastSyncAt': lastSyncAt,
         'outbox': outbox.toJson(),
         'imageIds': imageIds,
+        'seenAnnouncements': seenAnnouncements.toList(),
       }),
     );
   }
@@ -256,6 +265,24 @@ class ServerSync {
       }
     }
     _watching = false;
+  }
+
+  /// تنبيهات شغّالة تخص هذا المستخدم ولسا ما شافها
+  List<Announcement> unseenAnnouncements() {
+    final now = DateTime.now().toUtc();
+    return [
+      for (final a in announcements)
+        if (a.isActiveAt(now) && !seenAnnouncements.contains(a.id)) a
+    ];
+  }
+
+  Future<void> markAnnouncementSeen(String id) async {
+    seenAnnouncements.add(id);
+    // نخلي القائمة صغيرة
+    if (seenAnnouncements.length > 300) {
+      seenAnnouncements = seenAnnouncements.skip(seenAnnouncements.length - 300).toSet();
+    }
+    await _saveConfig();
   }
 
   /// لما يرجع المستخدم للتطبيق: تحديث فوري
@@ -602,6 +629,15 @@ class ServerSync {
           await _applyDeposits(store, (d.body['deposits'] as List?) ?? const []);
           changed = true;
         }
+      }
+
+      final an = await api.announcements();
+      if (an.ok) {
+        announcements = [
+          for (final e in (an.body['announcements'] as List?) ?? const [])
+            Announcement.fromJson(Map<String, dynamic>.from(e as Map))
+        ];
+        changed = true;
       }
 
       lastSyncAt = formatFullTimestamp(DateTime.now());
