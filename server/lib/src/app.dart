@@ -71,11 +71,26 @@ class DawadiyaApi {
     await migrate(db);
     final r = await db.execute('SELECT 1 FROM store_settings WHERE id = 1');
     if (r.isNotEmpty) return;
-    final s = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
-    if (ownerPassword != null && ownerPassword.isNotEmpty) {
-      s.adminPassword = PasswordSecurityUtil.hashPassword(ownerPassword);
+    // ما فيه كلمة مرور جاهزة: كلمة المالك المؤقتة لازم تجي من الإعدادات،
+    // والمالك يغيّرها أول دخول.
+    if (ownerPassword == null || ownerPassword.trim().length < 4) {
+      throw StateError('OWNER_PASSWORD مطلوب (كلمة مؤقتة للمالك، 4 أحرف على الأقل).');
     }
-    if (!seedTestAccounts) s.adminAccounts.clear();
+    final s = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
+    s.adminPassword = PasswordSecurityUtil.hashPassword(ownerPassword.trim());
+    s.ownerPasswordChanged = false;
+    s.adminAccounts.clear();
+    if (seedTestAccounts) {
+      // للاختبارات الآلية فقط
+      s.ownerPasswordChanged = true;
+      s.adminAccounts.add(AdminAccount(
+        id: 'ADM-TEST',
+        name: 'المسؤول',
+        username: 'admin',
+        password: PasswordSecurityUtil.default1234,
+        passwordChanged: true,
+      ));
+    }
     await db.execute(
       Sql.named('INSERT INTO store_settings (id, doc) VALUES (1, @doc::jsonb)'),
       parameters: {'doc': jsonEncode(_storeDoc(s))},
@@ -227,6 +242,7 @@ class DawadiyaApi {
       String username = '';
       String? meterId;
       MeterRecord? meter;
+      var mustChange = false;
 
       if (type == 'admin') {
         username = (b['username'] ?? '').toString().trim();
@@ -242,6 +258,7 @@ class DawadiyaApi {
                   (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin);
           if (pinOk) {
             role = 'owner';
+            mustChange = !store.ownerPasswordChanged;
             displayName = store.adminDisplayName;
             if (PasswordSecurityUtil.needsUpgrade(store.adminPassword)) {
               store.adminPassword = PasswordSecurityUtil.hashPassword(password);
@@ -253,6 +270,7 @@ class DawadiyaApi {
                 a.username.trim().toLowerCase() == username.toLowerCase() &&
                 PasswordSecurityUtil.verifyPassword(password, a.password)) {
               role = 'admin';
+              mustChange = !a.passwordChanged;
               displayName = a.name;
               username = a.username;
               if (PasswordSecurityUtil.needsUpgrade(a.password)) {
@@ -274,6 +292,7 @@ class DawadiyaApi {
               st.username.trim().toLowerCase() == username.toLowerCase() &&
               PasswordSecurityUtil.verifyPassword(password, st.password)) {
             role = 'staff';
+            mustChange = !st.passwordChanged;
             displayName = st.name;
             username = st.username;
             if (PasswordSecurityUtil.needsUpgrade(st.password)) {
@@ -358,7 +377,7 @@ class DawadiyaApi {
         'role': role,
         'displayName': displayName,
         if (meterId != null) 'meterId': meterId,
-        if (meter != null) 'mustChangePassword': !meter.passwordChanged,
+        'mustChangePassword': meter != null ? !meter.passwordChanged : mustChange,
       };
     });
 
@@ -498,6 +517,9 @@ class DawadiyaApi {
           'replayed': true,
         };
       }
+      if (type != 'change_password' && await _mustChange(tx, c)) {
+        throw ApiError(403, 'غيّر كلمة المرور المؤقتة أولاً.');
+      }
       final result = await _run(tx, c, type, b);
       await tx.execute(
         Sql.named('UPDATE processed_ops SET result = @r::jsonb WHERE op_id = @op'),
@@ -525,6 +547,27 @@ class DawadiyaApi {
     final m = _str(b, k);
     if (monthSortRank(m) == null) throw ApiError(400, 'الشهر غير صالح: $m');
     return m;
+  }
+
+  /// هل صاحب الجلسة لسا على كلمة مؤقتة؟
+  Future<bool> _mustChange(TxSession tx, TokenClaims c) async {
+    if (c.isClient) {
+      final m = await _loadMeter(tx, c.meterId!);
+      return !m.passwordChanged;
+    }
+    final store = await _loadStore(tx);
+    if (c.isOwner) return !store.ownerPasswordChanged;
+    final u = c.username.trim().toLowerCase();
+    if (c.isStaff) {
+      for (final st in store.staffAccounts) {
+        if (st.username.trim().toLowerCase() == u) return !st.passwordChanged;
+      }
+      return false;
+    }
+    for (final a in store.adminAccounts) {
+      if (a.username.trim().toLowerCase() == u) return !a.passwordChanged;
+    }
+    return false;
   }
 
   void _need(bool ok) {
@@ -615,6 +658,9 @@ class DawadiyaApi {
     final opening = b.containsKey('openingBalance') ? _num(b, 'openingBalance') : 0.0;
     if (opening < 0) throw ApiError(400, 'الرصيد السابق لا يكون سالباً.');
     final pass = _str(b, 'password', required: false);
+    if (!PasswordSecurityUtil.isHashed(pass) && pass.length < 4) {
+      throw ApiError(400, 'كلمة مرور مؤقتة للعميل مطلوبة (4 أحرف على الأقل).');
+    }
     final wantedId = _str(b, 'id', required: false);
     if (wantedId.isNotEmpty) {
       if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(wantedId)) {
@@ -632,9 +678,7 @@ class DawadiyaApi {
       phone: _str(b, 'phone', required: false),
       password: PasswordSecurityUtil.isHashed(pass)
           ? pass
-          : (pass.length >= 4
-              ? PasswordSecurityUtil.hashPassword(pass)
-              : PasswordSecurityUtil.default1111),
+          : PasswordSecurityUtil.hashPassword(pass),
       tariffPerUnit: store.defaultUnitPrice,
       billedMonths: [],
     )
@@ -798,6 +842,12 @@ class DawadiyaApi {
     final oldP = (b['oldPassword'] ?? '').toString();
     final newP = (b['newPassword'] ?? '').toString();
     if (newP.length < 4) throw ApiError(400, 'كلمة المرور 4 أحرف على الأقل.');
+    if (DawadiyaStore.knownDefaultPasswords.contains(newP)) {
+      throw ApiError(400, 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.');
+    }
+    if (oldP.isNotEmpty && oldP == newP) {
+      throw ApiError(400, 'اختر كلمة مرور جديدة غير الحالية.');
+    }
     if (c.isClient) {
       final m = await _loadMeter(tx, c.meterId!, lock: true);
       // الجلسة مثبتة؛ وإذا أُرسلت الكلمة الحالية يجب أن تطابق
@@ -819,12 +869,14 @@ class DawadiyaApi {
     if (c.isOwner) {
       if (match(store.adminPassword)) {
         store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
+        store.ownerPasswordChanged = true;
         ok = true;
       }
     } else if (c.role == 'admin') {
       for (final a in store.adminAccounts) {
         if (a.username == c.username && match(a.password)) {
           a.password = PasswordSecurityUtil.hashPassword(newP);
+          a.passwordChanged = true;
           ok = true;
         }
       }
@@ -832,6 +884,7 @@ class DawadiyaApi {
       for (final s in store.staffAccounts) {
         if (s.username == c.username && match(s.password)) {
           s.password = PasswordSecurityUtil.hashPassword(newP);
+          s.passwordChanged = true;
           ok = true;
         }
       }
@@ -1022,6 +1075,10 @@ class DawadiyaApi {
     final current = i >= 0 ? store.staffAccounts[i].password : '';
     incoming.password = _acceptPassword(incoming.password, current);
     if (incoming.password.isEmpty) throw ApiError(400, 'كلمة مرور الموظف مطلوبة.');
+    // كلمة جديدة من المالك/المسؤول = مؤقتة، يغيّرها الموظف أول دخول
+    incoming.passwordChanged = i >= 0 &&
+        incoming.password == current &&
+        store.staffAccounts[i].passwordChanged;
     if (i >= 0) {
       store.staffAccounts[i] = incoming;
     } else {
@@ -1132,6 +1189,10 @@ class DawadiyaApi {
       final current = i >= 0 ? store.adminAccounts[i].password : '';
       incoming.password = _acceptPassword(incoming.password, current);
       if (incoming.password.isEmpty) throw ApiError(400, 'كلمة المرور مطلوبة.');
+      // كلمة جديدة من المالك = مؤقتة، يغيّرها المسؤول أول دخول
+      incoming.passwordChanged = i >= 0 &&
+          incoming.password == current &&
+          store.adminAccounts[i].passwordChanged;
       if (i >= 0) {
         store.adminAccounts[i] = incoming;
       } else {

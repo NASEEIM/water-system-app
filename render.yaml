@@ -24,6 +24,6 @@ services:
       # مفتاح توقيع الجلسات: يولّده Render تلقائياً
       - key: JWT_SECRET
         generateValue: true
-      # حساب المسؤول التجريبي admin/1234 (للتجربة فقط)
+      # لا حسابات تجريبية: المالك يدخل بكلمته المؤقتة ويغيّرها أول دخول
       - key: SEED_TEST_ACCOUNTS
-        value: "true"
+        value: "false"

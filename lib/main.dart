@@ -1321,9 +1321,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     if (_changePassAfterAuth) {
       final newPass = await _promptNewPassword(session.displayName);
-      if (newPass != null && newPass.isNotEmpty) {
+      if (newPass != null &&
+          newPass.length >= 4 &&
+          newPass != p &&
+          !DawadiyaStore.knownDefaultPasswords.contains(newPass)) {
         matchedMeter.password = PasswordSecurityUtil.hashPassword(newPass);
         matchedMeter.passwordChanged = true;
+        _sync?.send('change_password', {'oldPassword': p, 'newPassword': newPass});
         _addLog(
           category: 'password',
           monthKey: _selectedMonthFilter,
@@ -1346,31 +1350,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
     _showSnack('مرحبا ${session.displayName} ${utcGreeting()}');
 
-    // توصية بتغيير كلمة المرور تظهر في كل دخول حتى يغيّرها العميل
-    if (!matchedMeter.passwordChanged && mounted) {
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      if (!mounted) return;
-      final change = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          icon: const Icon(Icons.lock_reset, size: 36, color: DawadiyaColors.blue),
-          title: const Text('ننصحك بتغيير كلمة المرور'),
-          content: const Text(
-              'لحماية حسابك وفواتيرك، غيّر كلمة المرور الافتراضية إلى رقم تتذكره (4 أرقام أو أكثر).'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('لاحقاً')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('تغيير الآن')),
-          ],
-        ),
-      );
-      if (change == true && mounted) {
-        await _openChangeOwnPasswordDialog(session);
-      }
-    }
+    await _enforcePasswordChange();
   }
 
   void _addSecurityEvent({
@@ -1696,6 +1676,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           _showSnack(
                             'مرحبا ${_session!.displayName} (محصّل) ${utcGreeting()}',
                           );
+                          await _enforcePasswordChange();
                         },
                   icon: const Icon(Icons.login),
                   label: const Text('دخول إلى واجهة الموظف'),
@@ -1909,6 +1890,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             _navIndex = 0;
                           });
                           _showSnack('مرحبا $displayName ${utcGreeting()}');
+                          await _enforcePasswordChange();
                           if (matchedAdmin == null && _store.backupOverdue) {
                             Future.delayed(const Duration(seconds: 3), () {
                               if (mounted) {
@@ -5133,7 +5115,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     double lastReading = 0,
     double openingBalance = 0,
     String password = '',
-    String? defaultPasswordHash,
+    required String defaultPasswordHash,
   }) {
     final custom = password.trim().length >= 4;
     return MeterRecord(
@@ -5145,10 +5127,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       zoneName: zone,
       squareName: square,
       phone: phone,
-      // كلمة المرور الافتراضية تُشفَّر مرة واحدة لكل عملية استيراد (أسرع مع آلاف العدادات)
+      // الكلمة المؤقتة تُشفَّر مرة واحدة لكل عملية (أسرع مع آلاف العدادات)،
+      // والعميل يغيّرها أول دخول
       password: custom
           ? PasswordSecurityUtil.hashPassword(password.trim())
-          : (defaultPasswordHash ?? PasswordSecurityUtil.default1111),
+          : defaultPasswordHash,
       previousReading: lastReading,
       currentReading: lastReading,
       tariffPerUnit: _store.defaultUnitPrice,
@@ -5261,7 +5244,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       ),
     );
     if (ok != true) return;
-    const defaultHash = PasswordSecurityUtil.default1111;
+    var defaultHash = '';
+    if (result.ready.any((r) => r.password.trim().length < 4)) {
+      final temp = await _askTempPassword(
+          'بعض العملاء ما لهم كلمة مرور في الملف. اكتب كلمة مرور مؤقتة لهم، وكل عميل يغيّرها أول دخول.');
+      if (temp == null) return;
+      defaultHash = PasswordSecurityUtil.hashPassword(temp);
+    }
     for (final r in result.ready) {
       final imported = _newImportedMeter(
         defaultPasswordHash: defaultHash,
@@ -5291,6 +5280,57 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('تم استيراد ${result.ready.length} عداد.');
   }
 
+  /// كلمة المرور المؤقتة: 4 أحرف على الأقل، وما تكون من الكلمات المعروفة
+  String? _tempPasswordError(String p) {
+    if (p.length < 4) return 'اكتب كلمة مرور مؤقتة للعميل (4 أحرف أو أرقام على الأقل).';
+    if (DawadiyaStore.knownDefaultPasswords.contains(p)) {
+      return 'كلمة المرور $p سهلة ومعروفة، اختر غيرها.';
+    }
+    return null;
+  }
+
+  Future<String?> _askTempPassword(String message) async {
+    final ctrl = TextEditingController();
+    String? err;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('كلمة مرور مؤقتة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(message, style: const TextStyle(fontSize: 13.5)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                    labelText: 'كلمة المرور المؤقتة',
+                    errorText: err,
+                    border: const OutlineInputBorder()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                final e = _tempPasswordError(ctrl.text.trim());
+                if (e != null) {
+                  setLocal(() => err = e);
+                  return;
+                }
+                Navigator.pop(ctx, ctrl.text.trim());
+              },
+              child: const Text('متابعة'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ---------------- الإضافة السريعة ----------------
   Future<void> _openQuickAddPage(SessionInfo session) {
     final zoneCtrl = TextEditingController();
@@ -5300,8 +5340,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final readingCtrl = TextEditingController();
     final balanceCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
+    final tempPassCtrl = TextEditingController();
     final nameFocus = FocusNode();
     int added = 0;
+    String tempHash = '';
+    String tempHashFor = '';
     return _pushThemedPage('إضافة سريعة', 'إدخال متتابع للعدادات', (setLocal) {
       Future<void> save() async {
         final name = nameCtrl.text.trim();
@@ -5324,7 +5367,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           _showSnack('القراءة والرصيد يجب أن تكون أرقاماً صحيحة.', isError: true);
           return;
         }
+        final temp = tempPassCtrl.text.trim();
+        final tempErr = _tempPasswordError(temp);
+        if (tempErr != null) {
+          _showSnack(tempErr, isError: true);
+          return;
+        }
+        if (tempHashFor != temp) {
+          tempHash = PasswordSecurityUtil.hashPassword(temp);
+          tempHashFor = temp;
+        }
         final quick = _newImportedMeter(
+          defaultPasswordHash: tempHash,
           name: name,
           meterNumber: num,
           accountNumber: num,
@@ -5391,6 +5445,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tempPassCtrl,
+                  decoration: deco('كلمة مرور مؤقتة للعملاء').copyWith(
+                      helperText: 'كل عميل يغيّرها أول دخول'),
                 ),
               ],
             ),
@@ -6892,26 +6952,39 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     _showSnack('تم حفظ رقم جوالك.');
   }
 
-  Future<void> _openChangeOwnPasswordDialog(SessionInfo s) async {
+  Future<bool> _openChangeOwnPasswordDialog(SessionInfo s,
+      {bool forced = false}) async {
     final oldCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     String? error;
+    var changed = false;
     await showDialog(
       context: context,
+      barrierDismissible: !forced,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('تغيير كلمة المرور'),
+          icon: forced
+              ? const Icon(Icons.lock_reset, size: 36, color: DawadiyaColors.blue)
+              : null,
+          title: Text(forced ? 'غيّر كلمة المرور المؤقتة' : 'تغيير كلمة المرور'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (forced) ...[
+                  const Text(
+                    'هذي أول مرة تدخل، أو أُعطيت كلمة مرور مؤقتة. لحماية حسابك لازم تختار كلمة مرور جديدة تعرفها انت بس قبل ما تكمل.',
+                    style: TextStyle(fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: oldCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(
-                      labelText: 'كلمة المرور الحالية',
-                      border: OutlineInputBorder()),
+                  decoration: InputDecoration(
+                      labelText: forced ? 'كلمة المرور المؤقتة' : 'كلمة المرور الحالية',
+                      border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -6943,13 +7016,21 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('إلغاء')),
+                child: Text(forced ? 'خروج' : 'إلغاء')),
             FilledButton(
               onPressed: () async {
                 final oldP = oldCtrl.text;
                 final newP = newCtrl.text.trim();
                 if (newP != confirmCtrl.text.trim()) {
                   setLocal(() => error = 'كلمتا المرور غير متطابقتين.');
+                  return;
+                }
+                if (newP == oldP.trim()) {
+                  setLocal(() => error = 'اختر كلمة مرور جديدة غير الحالية.');
+                  return;
+                }
+                if (DawadiyaStore.knownDefaultPasswords.contains(newP)) {
+                  setLocal(() => error = 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.');
                   return;
                 }
                 if (s.role == UserRoleType.client) {
@@ -6969,6 +7050,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
                   acc.password = PasswordSecurityUtil.hashPassword(newP);
+                  acc.passwordChanged = true;
                 } else if (s.role == UserRoleType.admin) {
                   if (!PasswordSecurityUtil.verifyPassword(
                       oldP, _store.adminPassword)) {
@@ -6976,6 +7058,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
                   _store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
+                  _store.ownerPasswordChanged = true;
                 } else if (s.role == UserRoleType.client) {
                   final m = s.clientMeter;
                   if (m == null ||
@@ -6996,6 +7079,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
                   st.password = PasswordSecurityUtil.hashPassword(newP);
+                  st.passwordChanged = true;
                 }
                 _sync?.send('change_password',
                     {'oldPassword': oldP, 'newPassword': newP});
@@ -7009,6 +7093,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       : _actorLabel(s),
                 );
                 await _saveStore();
+                changed = true;
                 if (ctx.mounted) Navigator.pop(ctx);
                 _showSnack('تم تغيير كلمة المرور بنجاح.');
               },
@@ -7018,6 +7103,41 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         ),
       ),
     );
+    return changed;
+  }
+
+  /// هل الحساب الحالي لسا على كلمة مؤقتة؟
+  bool _mustChangePassword(SessionInfo s) {
+    switch (s.role) {
+      case UserRoleType.client:
+        return !(s.clientMeter?.passwordChanged ?? true);
+      case UserRoleType.staff:
+        for (final st in _store.staffAccounts) {
+          if (st.username.trim().toLowerCase() == s.username.trim().toLowerCase()) {
+            return !st.passwordChanged;
+          }
+        }
+        return false;
+      case UserRoleType.none:
+        return false;
+      case UserRoleType.admin:
+        final acc = s.adminAccount;
+        if (acc != null) return !acc.passwordChanged;
+        return !_store.ownerPasswordChanged;
+    }
+  }
+
+  /// بعد الدخول: لو الكلمة مؤقتة لازم يغيّرها، ولو رفض يطلع
+  Future<void> _enforcePasswordChange() async {
+    final s = _session;
+    if (s == null || !_mustChangePassword(s)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted || _session != s) return;
+    final ok = await _openChangeOwnPasswordDialog(s, forced: true);
+    if (!ok && mounted) {
+      _showSnack('لازم تغيّر كلمة المرور المؤقتة قبل استخدام التطبيق.', isError: true);
+      await _logout();
+    }
   }
 
   Widget _buildClientMainBody(MeterRecord? meter) {
@@ -8499,7 +8619,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final meterUserCtrl = TextEditingController();
     final meterNumCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
-    final passCtrl = TextEditingController(text: '1111');
+    final passCtrl = TextEditingController();
 
     final accountNumCtrl = TextEditingController();
     final zoneCtrl = TextEditingController();
@@ -8554,8 +8674,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
             meterNumber: meterNumCtrl.text.trim(),
             phone: phoneCtrl.text.trim(),
             email: '',
-            password:
-                passCtrl.text.trim().isEmpty ? '1111' : passCtrl.text.trim(),
+            password: passCtrl.text.trim(),
             previousReading: prevVal,
             currentReading: currVal,
             tariffPerUnit: priceVal,
@@ -8686,7 +8805,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             style: fieldTextStyle,
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
-                              labelText: 'كلمة مرور العميل',
+                              labelText: 'كلمة مرور مؤقتة للعميل',
+                              helperText: 'يغيّرها أول دخول',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
                               border: OutlineInputBorder(),
@@ -9035,6 +9155,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
 
+                  final tempPass = passCtrl.text.trim();
+                  final tempErr = _tempPasswordError(tempPass);
+                  if (tempErr != null) {
+                    _showSnack(tempErr, isError: true);
+                    return;
+                  }
                   final prev = double.tryParse(prevCtrl.text.trim()) ?? 0;
                   final curr = double.tryParse(currCtrl.text.trim()) ?? 0;
                   if (curr < prev) {
@@ -9062,10 +9188,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     meterNumber: mNum,
                     phone: phoneCtrl.text.trim(),
                     email: '',
-                    password: PasswordSecurityUtil.hashPassword(
-                        passCtrl.text.trim().isEmpty
-                            ? '1111'
-                            : passCtrl.text.trim()),
+                    password: PasswordSecurityUtil.hashPassword(tempPass),
                     previousReading: prev,
                     currentReading: curr,
                     tariffPerUnit: effectivePrice,

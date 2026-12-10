@@ -343,6 +343,8 @@ class StaffAccount {
   bool canManageMeters;
   bool canRecordPayments;
   bool canViewArchive;
+  // false = كلمة مؤقتة من المالك/المسؤول، ولازم يغيّرها أول دخول
+  bool passwordChanged;
 
   StaffAccount({
     required this.name,
@@ -354,6 +356,7 @@ class StaffAccount {
     this.canManageMeters = false,
     this.canRecordPayments = true,
     this.canViewArchive = true,
+    this.passwordChanged = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -366,6 +369,7 @@ class StaffAccount {
         'canManageMeters': canManageMeters,
         'canRecordPayments': canRecordPayments,
         'canViewArchive': canViewArchive,
+        'passwordChanged': passwordChanged,
       };
 
   factory StaffAccount.fromJson(Map<String, dynamic> json) {
@@ -383,6 +387,7 @@ class StaffAccount {
           : true,
       canViewArchive:
           json['canViewArchive'] is bool ? json['canViewArchive'] as bool : true,
+      passwordChanged: json['passwordChanged'] == true,
     );
   }
 }
@@ -396,6 +401,8 @@ class AdminAccount {
   String phone;
   String email;
   bool isActive;
+  // false = كلمة مؤقتة من المالك، ولازم يغيّرها أول دخول
+  bool passwordChanged;
 
   AdminAccount({
     required this.id,
@@ -405,6 +412,7 @@ class AdminAccount {
     this.phone = '',
     this.email = '',
     this.isActive = true,
+    this.passwordChanged = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -415,6 +423,7 @@ class AdminAccount {
         'phone': phone,
         'email': email,
         'isActive': isActive,
+        'passwordChanged': passwordChanged,
       };
 
   factory AdminAccount.fromJson(Map<String, dynamic> j) => AdminAccount(
@@ -425,6 +434,7 @@ class AdminAccount {
         phone: (j['phone'] ?? '').toString(),
         email: (j['email'] ?? '').toString(),
         isActive: j['isActive'] != false,
+        passwordChanged: j['passwordChanged'] == true,
       );
 }
 
@@ -733,7 +743,7 @@ class MeterRecord {
     required this.meterNumber,
     this.phone = '',
     this.email = '',
-    this.password = '1111',
+    this.password = '',
     this.previousReading = 0,
     this.currentReading = 0,
     this.tariffPerUnit = 3.5,
@@ -1571,7 +1581,7 @@ class MeterRecord {
       meterNumber: (json['meterNumber'] ?? '').toString(),
       phone: (json['phone'] ?? '').toString(),
       email: (json['email'] ?? '').toString(),
-      password: (json['password'] ?? '1111').toString(),
+      password: (json['password'] ?? '').toString(),
       previousReading: (json['previousReading'] ?? 0).toDouble(),
       currentReading: (json['currentReading'] ?? 0).toDouble(),
       tariffPerUnit: (json['tariffPerUnit'] ?? 3.5).toDouble(),
@@ -1742,8 +1752,10 @@ class SecurityLockState {
 }
 
 class DawadiyaStore {
-  // حساب المالك (أعلى رتبة). الافتراضي للتجربة: owner / 1234
+  // حساب المالك (أعلى رتبة). ما فيه كلمة مرور جاهزة: تجي من السيرفر
+  // (كلمة مؤقتة) ويغيّرها المالك أول دخول.
   String adminUsername = 'owner';
+  bool ownerPasswordChanged = false;
   String adminDisplayName = 'المالك';
   String adminPassword;
   String adminEmail;
@@ -1768,22 +1780,21 @@ class DawadiyaStore {
   // طلبات موافقة المالك على العمليات الحساسة
   List<Map<String, dynamic>> approvalRequests = [];
 
-  /// يضمن وجود حسابين منفصلين: المالك (owner) ومسؤول افتراضي (admin).
-  /// يُطبَّق على التثبيت الجديد، وعلى البيانات القديمة التي كان فيها
-  /// حساب المسؤول الوحيد باسم admin (يصبح owner ويُضاف مسؤول admin).
+  /// البيانات القديمة اللي كان فيها حساب المسؤول الوحيد باسم admin
+  /// يصير اسمه owner (المالك). ما يُضاف أي حساب بكلمة مرور جاهزة.
   void ensureOwnerAndDefaultAdmin() {
     if (adminAccounts.isNotEmpty) return;
     if (adminUsername.trim().toLowerCase() == 'admin') {
       adminUsername = 'owner';
       if (adminDisplayName.trim() == 'المسؤول العام') adminDisplayName = 'المالك';
     }
-    adminAccounts.add(AdminAccount(
-      id: 'ADM-DEFAULT',
-      name: 'المسؤول',
-      username: 'admin',
-      password: PasswordSecurityUtil.default1234,
-    ));
   }
+
+  /// كلمات المرور الجاهزة القديمة: أي حساب لسا عليها لازم يغيّرها
+  static const knownDefaultPasswords = ['1234', '2026', '1111', '0000', '12345'];
+  static bool isKnownDefault(String hash) =>
+      hash.isEmpty ||
+      knownDefaultPasswords.any((p) => PasswordSecurityUtil.verifyPassword(p, hash));
 
   /// أرقام الهواتف التي تظهر في فاتورة [month]
   List<String> invoicePhonesFor(String month) {
@@ -1808,7 +1819,7 @@ class DawadiyaStore {
           ? const []
           : invoicePhonesFor('${kArabicMonthNames[11]} 9999');
   bool adminTwoFactorEnabled = false;
-  String adminTwoFactorPin = PasswordSecurityUtil.default2026;
+  String adminTwoFactorPin = '';
   double defaultUnitPrice = 3.5;
   String kuraimiAccount = '';
   String jaibWalletAccount = '';
@@ -1826,13 +1837,14 @@ class DawadiyaStore {
   DawadiyaStore({
     String? adminPassword,
     String? adminEmail,
-  })  : adminPassword = adminPassword ?? PasswordSecurityUtil.default1234,
+  })  : adminPassword = adminPassword ?? '',
         adminEmail = adminEmail ?? '';
 
   Map<String, dynamic> toJson() => {
         'adminUsername': adminUsername,
         'adminDisplayName': adminDisplayName,
         'adminPassword': adminPassword,
+        'ownerPasswordChanged': ownerPasswordChanged,
         'adminEmail': adminEmail,
         'adminPhone': adminPhone,
         'adminAvatarPath': adminAvatarPath,
@@ -1864,8 +1876,8 @@ class DawadiyaStore {
 
   factory DawadiyaStore.fromJson(Map<String, dynamic> json) {
     final rawPass =
-        (json['adminPassword'] ?? json['ownerPassword'] ?? '1234').toString();
-    final hashedPass = PasswordSecurityUtil.isHashed(rawPass)
+        (json['adminPassword'] ?? json['ownerPassword'] ?? '').toString();
+    final hashedPass = rawPass.isEmpty || PasswordSecurityUtil.isHashed(rawPass)
         ? rawPass
         : PasswordSecurityUtil.hashPassword(rawPass);
 
@@ -1878,6 +1890,7 @@ class DawadiyaStore {
     s.adminDisplayName =
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
     s.adminPhone = (json['adminPhone'] ?? '').toString();
+    s.ownerPasswordChanged = json['ownerPasswordChanged'] == true;
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
     s.lastBackupAt = DateTime.tryParse((json['lastBackupAt'] ?? '').toString());
     s.debtAlertEnabled = json['debtAlertEnabled'] == true;
@@ -1912,8 +1925,9 @@ class DawadiyaStore {
     s.adminTwoFactorEnabled = json['adminTwoFactorEnabled'] is bool
         ? json['adminTwoFactorEnabled'] as bool
         : false;
-    s.adminTwoFactorPin = (json['adminTwoFactorPin'] ?? '2026').toString();
-    if (!PasswordSecurityUtil.isHashed(s.adminTwoFactorPin)) {
+    s.adminTwoFactorPin = (json['adminTwoFactorPin'] ?? '').toString();
+    if (s.adminTwoFactorPin.isNotEmpty &&
+        !PasswordSecurityUtil.isHashed(s.adminTwoFactorPin)) {
       s.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(s.adminTwoFactorPin);
     }
     s.defaultUnitPrice = (json['defaultUnitPrice'] ?? 3.5).toDouble();

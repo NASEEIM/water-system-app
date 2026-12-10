@@ -329,7 +329,7 @@ class ServerSync {
       final staffNow = {for (final s in store.staffAccounts) s.username: s.toJson()};
       for (final e in staffNow.entries) {
         if (jsonEncode(_staffSnap[e.key]) != jsonEncode(e.value)) {
-          outbox.add('save_staff', {'staff': e.value});
+          outbox.add('save_staff', {'staff': _accountBody(e.value, _staffSnap[e.key])});
           queued = true;
         }
       }
@@ -345,7 +345,7 @@ class ServerSync {
       for (final e in adminsNow.entries) {
         if (jsonEncode(_adminSnap[e.key]) != jsonEncode(e.value)) {
           if (role == 'owner' || e.value['username'] == username) {
-            outbox.add('save_admin', {'admin': e.value});
+            outbox.add('save_admin', {'admin': _accountBody(e.value, _adminSnap[e.key])});
             queued = true;
           }
         }
@@ -372,6 +372,19 @@ class ServerSync {
       _saveSnapshots();
       scheduleMicrotask(flush);
     }
+  }
+
+  /// كلمة المرور تُرسل فقط لو المالك/المسؤول حط كلمة جديدة (مؤقتة).
+  /// غير كذا تُرسل فاضية حتى ما ترجع كلمة قديمة فوق كلمة غيّرها صاحبها،
+  /// وتغيير الشخص لكلمته يروح بعملية change_password.
+  Map<String, dynamic> _accountBody(
+      Map<String, dynamic> now, Map<String, dynamic>? snap) {
+    final out = Map<String, dynamic>.from(now)..remove('passwordChanged');
+    final self = (now['username'] ?? '').toString().toLowerCase() == username.toLowerCase();
+    if (self || (snap != null && snap['password'] == now['password'])) {
+      out['password'] = '';
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- pull

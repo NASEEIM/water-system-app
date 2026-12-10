@@ -65,7 +65,7 @@ void main() {
         employeeNumber: '1',
         username: 'ali',
         password: PasswordSecurityUtil.hashPassword('5555'),
-        phone: '777000111'));
+        phone: '777000111', passwordChanged: true));
     final j = store.toJson()..['meters'] = [];
     await pool.execute(Sql.named('UPDATE store_settings SET doc = @d::jsonb WHERE id = 1'),
         parameters: {'d': jsonEncode(j)});
@@ -119,9 +119,12 @@ void main() {
 
   test('إضافة عداد: أرقام فقط، ولا تكرار، والموظف ممنوع', () async {
     final j = await cmd(owner, 'create_meter',
-        {'meterNumber': '1001', 'clientName': 'محمد', 'openingBalance': 300});
+        {'meterNumber': '1001', 'clientName': 'محمد', 'openingBalance': 300, 'password': '1111'});
     meterId = j['meter']['id'] as String;
-    final j2 = await cmd(admin, 'create_meter', {'meterNumber': '1002', 'clientName': 'سالم'});
+    final j2 = await cmd(admin, 'create_meter',
+        {'meterNumber': '1002', 'clientName': 'سالم', 'password': '7531'});
+    // بدون كلمة مرور مؤقتة: مرفوض (ما فيه كلمة جاهزة)
+    await cmd(admin, 'create_meter', {'meterNumber': '1009', 'clientName': 'y'}, expectStatus: 400);
     meter2Id = j2['meter']['id'] as String;
     await cmd(owner, 'create_meter', {'meterNumber': '1001', 'clientName': 'x'}, expectStatus: 409);
     await cmd(owner, 'create_meter', {'meterNumber': '10a', 'clientName': 'x'}, expectStatus: 400);
@@ -336,5 +339,64 @@ void main() {
     final (_, v2) = await call('GET', '/api/events/verify', token: owner);
     expect(v2['ok'], isFalse);
     expect(v2['brokenAt'], isNotNull);
+  });
+
+  test('أول دخول: كل حساب جديد لازم يغيّر كلمته المؤقتة قبل أي عملية', () async {
+    // موظف جديد بكلمة مؤقتة من المسؤول
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد', 'username': 'saeed', 'password': '8642', 'passwordChanged': true},
+    });
+    var (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': '8642'});
+    expect(s, 200, reason: '$j');
+    expect(j['mustChangePassword'], isTrue, reason: 'العلامة من التطبيق ما تتجاوز الإجبار');
+    final st = j['token'] as String;
+    await cmd(st, 'record_reading', {'meterId': meter2Id, 'month': 'أبريل 2026', 'reading': 200},
+        expectStatus: 403);
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': '1234'},
+        expectStatus: 400); // كلمة معروفة
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': '8642'},
+        expectStatus: 400); // نفس المؤقتة
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': 'saeed-77'});
+    final ok = await cmd(st, 'record_reading', {'meterId': meter2Id, 'month': 'أبريل 2026', 'reading': 200});
+    expect(ok['ok'], isTrue);
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': 'saeed-77'});
+    expect(j['mustChangePassword'], isFalse);
+
+    // تعديل اسم الموظف من جوال المسؤول (بدون كلمة) ما يرجّع الكلمة ولا الإجبار
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد علي', 'username': 'saeed', 'password': ''},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': 'saeed-77'});
+    expect(s, 200);
+    expect(j['mustChangePassword'], isFalse);
+
+    // المسؤول يعيد تعيين كلمته: ترجع مؤقتة
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد علي', 'username': 'saeed', 'password': '9753'},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': '9753'});
+    expect(j['mustChangePassword'], isTrue);
+
+    // مسؤول جديد من المالك
+    await cmd(owner, 'save_admin', {
+      'admin': {'id': 'ADM-2', 'name': 'خالد', 'username': 'khaled', 'password': 'temp-55'},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'admin', 'username': 'khaled', 'password': 'temp-55'});
+    expect(j['mustChangePassword'], isTrue);
+    await cmd(j['token'] as String, 'set_unit_price', {'price': 150}, expectStatus: 403);
+  });
+
+  test('ما فيه أي كلمة مرور جاهزة في البيانات الجديدة', () async {
+    expect(DawadiyaStore().adminPassword, isEmpty);
+    expect(DawadiyaStore().adminAccounts, isEmpty);
+    expect((DawadiyaStore()..ensureOwnerAndDefaultAdmin()).adminAccounts, isEmpty);
+    expect(DawadiyaStore().adminTwoFactorPin, isEmpty);
+    expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.default1234), isTrue);
+    expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.hashPassword('x-9-q')), isFalse);
   });
 }

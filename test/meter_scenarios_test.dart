@@ -774,23 +774,36 @@ void main() {
   });
 
   group('حسابا المالك والمسؤول', () {
-    test('التثبيت الجديد: owner للمالك و admin مسؤول منفصل', () {
+    test('التثبيت الجديد: owner للمالك بدون أي كلمة مرور جاهزة', () {
       final store = DawadiyaStore()..ensureOwnerAndDefaultAdmin();
       expect(store.adminUsername, 'owner');
-      expect(PasswordSecurityUtil.verifyPassword('1234', store.adminPassword), isTrue);
-      expect(store.adminAccounts.single.username, 'admin');
-      expect(PasswordSecurityUtil.verifyPassword('1234', store.adminAccounts.single.password), isTrue);
-      store.ensureOwnerAndDefaultAdmin();
-      expect(store.adminAccounts.length, 1, reason: 'لا يتكرر');
+      expect(store.adminPassword, isEmpty);
+      expect(PasswordSecurityUtil.verifyPassword('1234', store.adminPassword), isFalse);
+      expect(PasswordSecurityUtil.verifyPassword('', store.adminPassword), isFalse);
+      expect(store.adminAccounts, isEmpty);
+      expect(store.ownerPasswordChanged, isFalse);
     });
 
-    test('بيانات قديمة باسم admin: تتحول للمالك owner ويُضاف المسؤول admin', () {
+    test('بيانات قديمة باسم admin: تتحول للمالك owner بدون حساب جاهز', () {
       final old = DawadiyaStore().toJson()
         ..['adminUsername'] = 'admin'
         ..remove('adminAccounts');
       final store = DawadiyaStore.fromJson(old)..ensureOwnerAndDefaultAdmin();
       expect(store.adminUsername, 'owner');
-      expect(store.adminAccounts.single.username, 'admin');
+      expect(store.adminAccounts, isEmpty);
+    });
+
+    test('علامة تغيير كلمة المرور تنحفظ لكل الحسابات', () {
+      final store = DawadiyaStore()
+        ..ownerPasswordChanged = true
+        ..adminAccounts.add(AdminAccount(
+            id: 'A1', name: 'م', username: 'm', password: 'x', passwordChanged: true))
+        ..staffAccounts.add(StaffAccount(
+            name: 'ع', employeeNumber: '1', username: 'a', password: 'x'));
+      final back = DawadiyaStore.fromJson(store.toJson());
+      expect(back.ownerPasswordChanged, isTrue);
+      expect(back.adminAccounts.single.passwordChanged, isTrue);
+      expect(back.staffAccounts.single.passwordChanged, isFalse);
     });
   });
 
