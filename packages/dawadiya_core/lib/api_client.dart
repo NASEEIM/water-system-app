@@ -117,7 +117,7 @@ class DawadiyaApiClient {
   Future<ApiResponse> me() => _send('GET', '/api/me');
   Future<ApiResponse> settings() => _send('GET', '/api/settings');
   Future<ApiResponse> meters({int since = 0}) =>
-      _send('GET', '/api/meters', query: {'since': '$since'});
+      _send('GET', '/api/meters', query: {'since': '$since', 'v': '2'});
   Future<ApiResponse> meter(String id) =>
       _send('GET', '/api/meters/${Uri.encodeComponent(id)}');
   Future<ApiResponse> deposits() => _send('GET', '/api/deposits');

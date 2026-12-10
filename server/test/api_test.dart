@@ -581,4 +581,65 @@ void main() {
     (s, j) = await call('GET', '/api/app/latest');
     expect(j['versionCode'], 50);
   });
+
+  test('الأرشيف للمالك بس، والحذف النهائي بتأكيد، ومسح بيانات التجربة', () async {
+    final j = await cmd(admin, 'create_meter',
+        {'id': 'M-del-1', 'meterNumber': '8001', 'clientName': 'للحذف', 'password': '5813'});
+    expect(j['meter']['id'], 'M-del-1');
+    var (_, list) = await call('GET', '/api/meters?since=0&v=2', token: admin);
+    final rev0 = list['rev'] as int;
+
+    // حذف عداد غير مؤرشف: مرفوض
+    await cmd(owner, 'delete_meter',
+        {'meterId': 'M-del-1', 'meterNumber': '8001', 'password': 'owner-pass'}, expectStatus: 409);
+    await cmd(owner, 'archive_meter', {'meterId': 'M-del-1'});
+
+    // المسؤول ما يشوف المؤرشف: يوصله «انشال»، والتفاصيل ممنوعة
+    (_, list) = await call('GET', '/api/meters?since=$rev0&v=2', token: admin);
+    final row = (list['meters'] as List).cast<Map>().firstWhere((m) => m['id'] == 'M-del-1');
+    expect(row['removed'], isTrue);
+    expect(row.containsKey('doc'), isFalse);
+    expect((await call('GET', '/api/meters/M-del-1', token: admin)).$1, 404);
+    expect((await call('GET', '/api/meters/M-del-1', token: owner)).$1, 200);
+    // النسخ القديمة من التطبيق تستلم مثل قبل
+    (_, list) = await call('GET', '/api/meters?since=$rev0', token: admin);
+    expect((list['meters'] as List).cast<Map>().firstWhere((m) => m['id'] == 'M-del-1')['doc'],
+        isNotNull);
+
+    // المسؤول ما يحذف، والمالك لازم الرقم وكلمة المرور صح
+    await cmd(admin, 'delete_meter',
+        {'meterId': 'M-del-1', 'meterNumber': '8001', 'password': '1234'}, expectStatus: 403);
+    await cmd(owner, 'delete_meter',
+        {'meterId': 'M-del-1', 'meterNumber': '8001', 'password': 'x'}, expectStatus: 403);
+    await cmd(owner, 'delete_meter',
+        {'meterId': 'M-del-1', 'meterNumber': '8002', 'password': 'owner-pass'}, expectStatus: 400);
+    await cmd(owner, 'delete_meter',
+        {'meterId': 'M-del-1', 'meterNumber': '8001', 'password': 'owner-pass'});
+    expect((await call('GET', '/api/meters/M-del-1', token: owner)).$1, 404);
+    (_, list) = await call('GET', '/api/meters?since=$rev0&v=2', token: owner);
+    expect((list['meters'] as List).cast<Map>().any((m) => m['id'] == 'M-del-1' && m['removed'] == true),
+        isTrue);
+    // نسخة كاملة منه في السجل
+    final (_, ev) = await call('GET', '/api/events?limit=20', token: owner);
+    final del = (ev['events'] as List).cast<Map>().firstWhere((e) => e['type'] == 'delete_meter');
+    expect((del['payload'] as Map)['snapshot']['meterNumber'], '8001');
+    // نفس الرقم يقدر ينضاف من جديد
+    await cmd(admin, 'create_meter', {'meterNumber': '8001', 'clientName': 'جديد', 'password': '5813'});
+
+    // مسح بيانات التجربة
+    await cmd(admin, 'wipe_test_data', {'confirm': 'مسح', 'password': '1234'}, expectStatus: 403);
+    await cmd(owner, 'wipe_test_data', {'confirm': 'نعم', 'password': 'owner-pass'}, expectStatus: 400);
+    final w = await cmd(owner, 'wipe_test_data', {'confirm': 'مسح', 'password': 'owner-pass'});
+    expect(w['meters'], greaterThan(0));
+    (_, list) = await call('GET', '/api/meters?since=0&v=2', token: owner);
+    expect((list['meters'] as List).cast<Map>().every((m) => m['removed'] == true), isTrue);
+    final (_, st) = await call('GET', '/api/settings', token: owner);
+    expect((st['settings'] as Map)['maintenanceExpenses'], isEmpty);
+    expect((st['settings'] as Map)['adminAccounts'], isNotEmpty, reason: 'الحسابات تبقى');
+    final (_, an) = await call('GET', '/api/announcements', token: owner);
+    expect(an['announcements'], isEmpty);
+    // الحسابات شغّالة بعد المسح
+    await login({'type': 'admin', 'username': 'admin', 'password': '1234'});
+    // (سلامة السجل بعد الحذف والمسح مفحوصة في المحاكاة؛ هنا اختبار سابق يتلاعب بالسجل قصداً)
+  });
 }

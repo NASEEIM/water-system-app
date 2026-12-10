@@ -267,6 +267,17 @@ class ServerSync {
     _watching = false;
   }
 
+  /// عملية حساسة تحتاج نت الحين (ما تنحفظ في الطابور)، ترجع رسالة الخطأ أو null
+  Future<String?> sendNow(String type, Map<String, dynamic> body) async {
+    if (!loggedIn) return 'سجّل الدخول للسيرفر أول.';
+    await flush();
+    final r = await api.command(type, body,
+        opId: 'now-${DateTime.now().microsecondsSinceEpoch}');
+    if (r.isNetworkError) return 'ما فيه اتصال بالسيرفر. جرّب لما يرجع النت.';
+    if (!r.ok) return r.error;
+    return null;
+  }
+
   /// تنبيهات شغّالة تخص هذا المستخدم ولسا ما شافها
   List<Announcement> unseenAnnouncements() {
     final now = DateTime.now().toUtc();
@@ -608,13 +619,23 @@ class ServerSync {
           final list = (r.body['meters'] as List?) ?? const [];
           if (full) {
             // السيرفر هو المرجع: نحذف ما ليس عليه (إلا عدادات تنتظر الإرسال)
-            final serverIds = {for (final e in list) (e as Map)['id']};
+            final serverIds = {
+              for (final e in list)
+                if ((e as Map)['removed'] != true) e['id']
+            };
             final pendingIds = {for (final o in outbox.ops) o.meterId};
             store.meters.removeWhere(
                 (m) => !serverIds.contains(m.id) && !pendingIds.contains(m.id));
           }
           for (final e in list) {
-            _applyMeter(store, Map<String, dynamic>.from((e as Map)['doc'] as Map));
+            final row = e as Map;
+            if (row['removed'] == true) {
+              // انحذف نهائياً، أو مؤرشف وهذا الحساب ما يشوف الأرشيف
+              store.meters.removeWhere((m) => m.id == row['id']);
+              _meterSnap.remove(row['id']);
+              continue;
+            }
+            _applyMeter(store, Map<String, dynamic>.from(row['doc'] as Map));
           }
           meterRev = (r.body['rev'] as num?)?.toInt() ?? meterRev;
           changed = changed || list.isNotEmpty;

@@ -846,9 +846,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _pausedAt = DateTime.now();
     if (state == AppLifecycleState.resumed) {
+      // رجع للتطبيق بعد فترة = فتحة جديدة: التنبيهات الشغّالة تطلع مرة ثانية
+      final p = _pausedAt;
+      if (p != null && DateTime.now().difference(p) > const Duration(minutes: 10)) {
+        _announcementsShown.clear();
+      }
+      _pausedAt = null;
       _sync?.resume();
       _checkForUpdate();
+      _maybeShowAnnouncements();
     }
   }
 
@@ -897,6 +905,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   bool _updatePromptShown = false;
   bool _forcedUpdateOpen = false;
   bool _announcementOpen = false;
+  // التنبيهات اللي طلعت في هذي الفتحة، لكل حساب لحاله
+  final Set<String> _announcementsShown = {};
+  DateTime? _pausedAt;
 
   Future<void> _initServerSync() async {
     final sync = ServerSync(
@@ -960,6 +971,146 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  // ======================================================== حذف (المالك)
+
+  /// تأكيد بكلمة مرور المالك وكلمة/رقم يكتبه بيده
+  Future<String?> _ownerConfirm({
+    required String title,
+    required String message,
+    required String typeLabel,
+    required String mustType,
+    required String button,
+  }) async {
+    final typeCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    String? err;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          icon: const Icon(Icons.warning_amber, color: DawadiyaColors.danger, size: 38),
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(message, style: const TextStyle(fontSize: 13.5)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: typeCtrl,
+                  decoration: InputDecoration(
+                      labelText: typeLabel, border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'كلمة مرور المالك', border: OutlineInputBorder()),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+              onPressed: () {
+                if (typeCtrl.text.trim() != mustType) {
+                  setD(() => err = 'اكتب «$mustType» بالضبط.');
+                  return;
+                }
+                if (!PasswordSecurityUtil.verifyPassword(passCtrl.text, _store.adminPassword)) {
+                  setD(() => err = 'كلمة مرور المالك غير صحيحة.');
+                  return;
+                }
+                Navigator.pop(ctx, passCtrl.text);
+              },
+              child: Text(button),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteMeterForever(MeterRecord m) async {
+    if (!(_session?.isOwner ?? false)) return;
+    final pass = await _ownerConfirm(
+      title: 'حذف العداد نهائياً',
+      message:
+          'بيُحذف عداد ${m.meterNumber} (${m.clientName}) بكل فواتيره ومدفوعاته، وتنشال فلوسه من حسابات المشروع. '
+          'تنحفظ نسخة منه في سجل العمليات.',
+      typeLabel: 'اكتب رقم العداد للتأكيد',
+      mustType: m.meterNumber.trim(),
+      button: 'حذف نهائي',
+    );
+    if (pass == null) return;
+    final sync = _sync;
+    if (sync != null && sync.loggedIn) {
+      final err = await sync.sendNow('delete_meter',
+          {'meterId': m.id, 'meterNumber': m.meterNumber.trim(), 'password': pass});
+      if (err != null) {
+        _showSnack(err, isError: true);
+        return;
+      }
+      await sync.pull(full: true);
+    } else {
+      _store.meters.removeWhere((x) => x.id == m.id);
+    }
+    _addLog(
+      category: 'meter_archive',
+      monthKey: _currentMonthLabel,
+      title: 'حذف عداد نهائياً — المالك',
+      details: 'حذف المالك عداد ${m.meterNumber} (${m.clientName}) نهائياً.',
+      actor: 'المالك',
+    );
+    await _saveStore(persistOnly: true);
+    if (mounted) setState(() {});
+    _showSnack('انحذف العداد ${m.meterNumber} نهائياً.');
+  }
+
+  Future<void> _wipeTestData() async {
+    if (!_isOwnerSession) return;
+    final pass = await _ownerConfirm(
+      title: 'مسح بيانات التجربة',
+      message:
+          'بتنحذف كل العدادات وفواتيرها ومدفوعاتها، ومصروفات الصيانة، والتنبيهات، وطلبات الشحن. '
+          'تبقى الحسابات (المالك والمسؤولين والموظفين) وإعدادات المشروع. ما يتراجع.',
+      typeLabel: 'اكتب كلمة «مسح» للتأكيد',
+      mustType: 'مسح',
+      button: 'مسح الكل',
+    );
+    if (pass == null) return;
+    final sync = _sync;
+    if (sync != null && sync.loggedIn) {
+      final err = await sync.sendNow('wipe_test_data', {'confirm': 'مسح', 'password': pass});
+      if (err != null) {
+        _showSnack(err, isError: true);
+        return;
+      }
+      await sync.pull(full: true);
+    } else {
+      _store.meters.clear();
+      _store.maintenanceExpenses.clear();
+      _store.depositSubmissions.clear();
+    }
+    _addLog(
+      category: 'general',
+      monthKey: _currentMonthLabel,
+      title: 'مسح بيانات التجربة — المالك',
+      details: 'مسح المالك العدادات والمصروفات والتنبيهات.',
+      actor: 'المالك',
+    );
+    await _saveStore(persistOnly: true);
+    if (mounted) setState(() {});
+    _showSnack('تم مسح بيانات التجربة ✅');
+  }
+
   // ======================================================== تنبيه العملاء
 
   /// التنبيهات الشغّالة اللي تخص المستخدم الحالي
@@ -1085,21 +1236,27 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     );
   }
 
-  /// أول ما يدخل العميل أو الموظف: يشوف كل تنبيه جديد مرة وحدة
+  /// التنبيه الشغّال يطلع لكل حساب كل مرة يفتح التطبيق أو يدخل،
+  /// لين المالك أو المسؤول ينهيه
   Future<void> _maybeShowAnnouncements() async {
     final sync = _sync;
     final s = _session;
     if (sync == null || s == null || s.role == UserRoleType.admin) return;
     if (_announcementOpen || _forcedUpdateOpen || !mounted) return;
-    final mine = _myActiveAnnouncements().map((a) => a.id).toSet();
-    final unseen = sync.unseenAnnouncements().where((a) => mine.contains(a.id)).toList();
-    if (unseen.isEmpty) return;
+    final account = s.role == UserRoleType.client
+        ? 'c:${s.clientMeter?.id ?? s.username}'
+        : 's:${s.username.toLowerCase()}';
+    final toShow = [
+      for (final a in _myActiveAnnouncements())
+        if (!_announcementsShown.contains('$account|${a.id}')) a
+    ];
+    if (toShow.isEmpty) return;
     _announcementOpen = true;
     try {
-      for (final a in unseen) {
+      for (final a in toShow) {
         if (!mounted || _session != s) break;
+        _announcementsShown.add('$account|${a.id}');
         await _showAnnouncementDialog(a);
-        await sync.markAnnouncementSeen(a.id);
       }
     } finally {
       _announcementOpen = false;
@@ -1244,7 +1401,6 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     String? zone;
     String? square;
     var toStaff = false;
-    DateTime? until;
     String? err;
     final zones = _knownZones();
     return showDialog<Announcement>(
@@ -1330,29 +1486,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     onChanged: (v) => setD(() => toStaff = v ?? false),
                     title: const Text('يظهر للموظفين بعد'),
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.event),
-                    title: Text(until == null
-                        ? 'يبقى لين أنهيه بنفسي'
-                        : 'ينتهي تلقائياً: ${until!.year}-${until!.month}-${until!.day}'),
-                    trailing: until == null
-                        ? const Text('تحديد يوم')
-                        : IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setD(() => until = null)),
-                    onTap: () async {
-                      final now = DateTime.now();
-                      final d = await showDatePicker(
-                        context: ctx,
-                        initialDate: now,
-                        firstDate: now,
-                        lastDate: now.add(const Duration(days: 365)),
-                      );
-                      if (d != null) {
-                        setD(() => until = DateTime(d.year, d.month, d.day, 23, 59));
-                      }
-                    },
+                  Text(
+                    'التنبيه يطلع لكل عميل كل مرة يفتح التطبيق، لين تضغط «إنهاء».',
+                    style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
                   ),
                   if (err != null)
                     Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
@@ -1388,7 +1524,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                       zone: audience == 'all' ? '' : zone!,
                       square: audience == 'square' ? square! : '',
                       toStaff: toStaff,
-                      until: until?.toUtc().toIso8601String() ?? '',
+                      until: '',
                       createdAt: DateTime.now().toUtc().toIso8601String(),
                       createdBy: _actorLabel(_session!),
                     ),
@@ -4887,6 +5023,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         ),
         if (_isOwnerSession)
           SettingsTile(
+            icon: Icons.delete_sweep,
+            title: 'مسح بيانات التجربة',
+            subtitle: 'يحذف العدادات والمصروفات والتنبيهات، والحسابات تبقى',
+            onTap: _wipeTestData,
+          ),
+        if (_isOwnerSession)
+          SettingsTile(
             icon: Icons.system_update,
             title: 'تحديثات التطبيق',
             subtitle: 'نشر نسخة جديدة للعملاء والموظفين',
@@ -7945,8 +8088,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   /// بعد الدخول: لو الكلمة مؤقتة لازم يغيّرها، ولو رفض يطلع
   Future<void> _enforcePasswordChange() async {
     await _enforcePasswordChangeOnly();
-    // بعد الدخول: التنبيهات الجديدة، والتحديث لو فيه
+    // بعد الدخول: التنبيهات الشغّالة تطلع من جديد، والتحديث لو فيه
     if (_session != null) {
+      _announcementsShown.clear();
       _maybeShowAnnouncements();
       _checkForUpdate();
     }
@@ -9409,7 +9553,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     SessionInfo session,
     MeterRecord meter,
   ) async {
-    if (session.role != UserRoleType.admin) return;
+    if (!session.isOwner) return;
     meter.isArchived = false;
     meter.archivedAt = '';
     meter.archivedBy = '';
@@ -11212,7 +11356,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
             label: const Text('قائمة مصروفات الصيانة'),
           ),
         ],
-        if (isAdmin && archivedMeters.isNotEmpty) ...[
+        // الأرشيف للمالك بس
+        if (session.isOwner && archivedMeters.isNotEmpty) ...[
           const SizedBox(height: 12),
           Card(
             shape:
@@ -11243,11 +11388,35 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                         subtitle: Text(
                           'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
                         ),
-                        trailing: TextButton.icon(
-                          onPressed: () =>
-                              _restoreArchivedMeter(session, am),
-                          icon: const Icon(Icons.unarchive),
-                          label: const Text('استعادة'),
+                        trailing: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () => _restoreArchivedMeter(session, am),
+                              child: const Padding(
+                                padding: EdgeInsets.all(2),
+                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.unarchive, size: 18),
+                                  SizedBox(width: 4),
+                                  Text('استعادة'),
+                                ]),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            InkWell(
+                              onTap: () => _deleteMeterForever(am),
+                              child: const Padding(
+                                padding: EdgeInsets.all(2),
+                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.delete_forever,
+                                      size: 18, color: DawadiyaColors.danger),
+                                  SizedBox(width: 4),
+                                  Text('حذف نهائي',
+                                      style: TextStyle(color: DawadiyaColors.danger)),
+                                ]),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
