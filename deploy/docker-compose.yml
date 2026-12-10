@@ -1,0 +1,98 @@
+# مشروع مياه الداودية على سيرفر عبدالرحمن (/opt/dawadiya)
+# - التطبيق على 127.0.0.1:8090 بس، وما نفتح أي منفذ للخارج.
+# - الوصول من برّا عن طريق Cloudflare Tunnel (dawadiya.runbots.online → http://dawadiya-api:8090).
+# - موارد المشروع كله: معالجين و2 جيجا ذاكرة (بث الميوزك حساس لضغط المعالج).
+# - ما نلمس nginx ولا music-factory ولا أي حاوية ثانية.
+#
+# الأوامر كلها من داخل /opt/dawadiya:
+#   docker compose pull && docker compose up -d
+name: dawadiya
+
+services:
+  dawadiya-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dawadiya
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?اكتب DB_PASSWORD في .env}
+      POSTGRES_DB: dawadiya
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dawadiya"]
+      interval: 10s
+      retries: 10
+    cpus: "0.8"
+    mem_limit: 900m
+    logging: &logs
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  dawadiya-api:
+    image: ghcr.io/naseeim/dawadiya-api:latest
+    restart: unless-stopped
+    depends_on:
+      dawadiya-db:
+        condition: service_healthy
+    environment:
+      DB_HOST: dawadiya-db
+      DB_PORT: "5432"
+      DB_USER: dawadiya
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: dawadiya
+      JWT_SECRET: ${JWT_SECRET:?اكتب JWT_SECRET في .env}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:-}
+      RELEASE_UPLOAD_TOKEN: ${RELEASE_UPLOAD_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SEED_TEST_ACCOUNTS: "false"
+      PORT: "8090"
+    ports:
+      - "127.0.0.1:8090:8090"
+    cpus: "0.8"
+    mem_limit: 600m
+    logging: *logs
+
+  dawadiya-tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [dawadiya-api]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?التوكن ناقص في .env}
+    cpus: "0.2"
+    mem_limit: 200m
+    logging: *logs
+
+  # نسخة احتياطية كل يوم الساعة 3 الفجر (بتوقيت السيرفر)، ونحتفظ بآخر 30 نسخة
+  dawadiya-backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      dawadiya-db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Riyadh
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        backup() {
+          f=/backups/dawadiya-$$(date +%Y%m%d-%H%M).dump
+          if pg_dump -h dawadiya-db -U dawadiya -Fc dawadiya > "$$f.part"; then
+            mv "$$f.part" "$$f" && echo "backup ok: $$f ($$(du -h "$$f" | cut -f1))"
+          else
+            rm -f "$$f.part"; echo "backup FAILED"
+          fi
+          ls -1t /backups/dawadiya-*.dump 2>/dev/null | tail -n +31 | xargs -r rm -f
+        }
+        backup
+        while true; do
+          now=$$(date +%s); next=$$(date -d 'tomorrow 03:00' +%s 2>/dev/null || echo $$((now + 86400)))
+          sleep $$((next - now))
+          backup
+        done
+    cpus: "0.2"
+    mem_limit: 256m
+    logging: *logs
