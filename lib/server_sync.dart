@@ -18,6 +18,7 @@ import 'package:dawadiya_core/api_client.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'device_identity.dart';
 import 'secure_store.dart';
 
 const String kDefaultServerUrl = 'https://dawadiya-api.onrender.com';
@@ -35,6 +36,16 @@ class ServerSync {
   final void Function(DawadiyaStore) setStore;
   final Future<void> Function() persistStore;
   final void Function() onChanged;
+
+  /// الجلسة انتهت من السيرفر (انقفلت من جوال ثاني أو انتهت مدتها)
+  void Function()? onSessionEnded;
+  bool _endedReported = false;
+
+  void _reportEnded() {
+    if (_endedReported || !loggedIn) return;
+    _endedReported = true;
+    onSessionEnded?.call();
+  }
   final void Function(String message, {bool isError}) notify;
 
   static const _configKey = 'dawadiya_server_sync_v1';
@@ -66,6 +77,10 @@ class ServerSync {
   List<Announcement> announcements = [];
   // طلبات الموافقة اللي عرفناها (عشان ننبه المالك بالجديد بس)
   Set<String>? _knownApprovals;
+  // البلاغات (للإدارة: كل البلاغات، للعميل: بلاغاته)
+  List<Map<String, dynamic>> reports = [];
+  Set<String>? _knownReports;
+  int get newReportsCount => reports.where((r) => r['status'] == 'new').length;
   Set<String> seenAnnouncements = {};
 
   Timer? _timer;
@@ -193,6 +208,8 @@ class ServerSync {
       pin: pin,
       meterNumber: meterNumber,
       clientName: clientName,
+      deviceId: await DeviceIdentity.id(),
+      deviceLabel: await DeviceIdentity.label(),
     );
     if (r.isNetworkError) return (error: r.error, offline: true);
     if (!r.ok) return (error: r.error, offline: false);
@@ -203,6 +220,7 @@ class ServerSync {
     this.username = type == 'client' ? meterNumber : username;
     clientMeterId = newMeter;
     online = true;
+    _endedReported = false;
     if (switched) {
       meterRev = 0;
       _meterSnap = {};
@@ -261,6 +279,7 @@ class ServerSync {
         _changeToken = (r.body['token'] ?? '').toString();
         if (r.body['changed'] == true && !first) await pull();
       } else if (r.isAuthError) {
+        _reportEnded();
         break;
       } else {
         await Future<void>.delayed(const Duration(seconds: 5));
@@ -430,6 +449,11 @@ class ServerSync {
 
       final staffNow = {for (final s in store.staffAccounts) s.username: s.toJson()};
       for (final e in staffNow.entries) {
+        // المُقال ما يتعدّل (الإقالة والإرجاع بأوامرها)
+        if ('${e.value['dismissedAt'] ?? ''}'.isNotEmpty ||
+            '${_staffSnap[e.key]?['dismissedAt'] ?? ''}'.isNotEmpty) {
+          continue;
+        }
         if (jsonEncode(_staffSnap[e.key]) != jsonEncode(e.value)) {
           outbox.add('save_staff', {'staff': _accountBody(e.value, _staffSnap[e.key])});
           queued = true;
@@ -445,6 +469,10 @@ class ServerSync {
 
       final adminsNow = {for (final a in store.adminAccounts) a.id: a.toJson()};
       for (final e in adminsNow.entries) {
+        if ('${e.value['dismissedAt'] ?? ''}'.isNotEmpty ||
+            '${_adminSnap[e.key]?['dismissedAt'] ?? ''}'.isNotEmpty) {
+          continue;
+        }
         if (jsonEncode(_adminSnap[e.key]) != jsonEncode(e.value)) {
           if (role == 'owner' || e.value['username'] == username) {
             outbox.add('save_admin', {'admin': _accountBody(e.value, _adminSnap[e.key])});
@@ -574,7 +602,10 @@ class ServerSync {
   /// وتغيير الشخص لكلمته يروح بعملية change_password.
   Map<String, dynamic> _accountBody(
       Map<String, dynamic> now, Map<String, dynamic>? snap) {
-    final out = Map<String, dynamic>.from(now)..remove('passwordChanged');
+    final out = Map<String, dynamic>.from(now)
+      ..remove('passwordChanged')
+      ..remove('dismissedAt')
+      ..remove('dismissedBy');
     final self = (now['username'] ?? '').toString().toLowerCase() == username.toLowerCase();
     if (self || (snap != null && snap['password'] == now['password'])) {
       out['password'] = '';
@@ -648,6 +679,7 @@ class ServerSync {
           changed = changed || list.isNotEmpty;
         } else if (r.isAuthError) {
           lastError = 'انتهت الجلسة';
+          _reportEnded();
         }
       }
 
@@ -690,6 +722,28 @@ class ServerSync {
             _knownApprovals = {...?known, ...pending};
           }
           store.approvalRequests = list;
+          changed = true;
+        }
+      }
+
+      if (role != 'staff') {
+        final rp = await api.reports();
+        if (rp.ok) {
+          reports = [
+            for (final e in (rp.body['reports'] as List?) ?? const [])
+              Map<String, dynamic>.from(e as Map)
+          ];
+          if (isAdminRole) {
+            final known = _knownReports;
+            if (known != null) {
+              for (final r in reports) {
+                if (r['status'] == 'new' && !known.contains(r['id'])) {
+                  notify('بلاغ جديد: ${r['kindLabel']} — ${r['clientName']}');
+                }
+              }
+            }
+            _knownReports = {for (final r in reports) r['id'] as String};
+          }
           changed = true;
         }
       }

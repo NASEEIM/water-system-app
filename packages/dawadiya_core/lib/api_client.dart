@@ -95,6 +95,8 @@ class DawadiyaApiClient {
     String pin = '',
     String meterNumber = '',
     String clientName = '',
+    String deviceId = '',
+    String deviceLabel = '',
   }) async {
     final r = await _send('POST', '/api/auth/login', body: {
       'type': type,
@@ -103,10 +105,21 @@ class DawadiyaApiClient {
       'pin': pin,
       'meterNumber': meterNumber,
       'clientName': clientName,
+      if (deviceId.isNotEmpty) 'deviceId': deviceId,
+      if (deviceLabel.isNotEmpty) 'deviceLabel': deviceLabel,
     });
     if (r.ok) token = r.body['token'] as String?;
     return r;
   }
+
+  /// الجلسات المفتوحة (ومحاولات الدخول الفاشلة للإدارة)
+  Future<ApiResponse> sessions() => _send('GET', '/api/sessions');
+
+  Future<ApiResponse> revokeSession(String id) =>
+      _send('POST', '/api/sessions/revoke', body: {'id': id});
+
+  Future<ApiResponse> revokeOtherSessions() =>
+      _send('POST', '/api/sessions/revoke-others', body: {});
 
   Future<ApiResponse> logout() async {
     final r = await _send('POST', '/api/auth/logout');
@@ -124,6 +137,28 @@ class DawadiyaApiClient {
 
   Future<ApiResponse> announcements() => _send('GET', '/api/announcements');
   Future<ApiResponse> approvals() => _send('GET', '/api/approvals');
+  Future<ApiResponse> reports() => _send('GET', '/api/reports');
+  Future<List<int>?> reportImage(String id) async {
+    try {
+      final res = await _http
+          .get(_uri('/api/reports/${Uri.encodeComponent(id)}/image'), headers: _headers)
+          .timeout(timeout);
+      return res.statusCode == 200 ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// نسيت كلمة المرور: الاستعادة برمز الاستعادة (بدون دخول)
+  Future<ApiResponse> recover(Map<String, dynamic> body) =>
+      _send('POST', '/api/auth/recover', body: body);
+
+  /// نسيت كلمة المرور بدون رمز: طلب للمسؤول
+  Future<ApiResponse> forgot(Map<String, dynamic> body) =>
+      _send('POST', '/api/auth/forgot', body: body);
+  Future<ApiResponse> assistantStatus() => _send('GET', '/api/assistant');
+  Future<ApiResponse> askAssistant(List<Map<String, String>> messages) =>
+      _send('POST', '/api/assistant', body: {'messages': messages});
   Future<ApiResponse> appLatest() => _send('GET', '/api/app/latest');
   Future<ApiResponse> releases() => _send('GET', '/api/releases');
 

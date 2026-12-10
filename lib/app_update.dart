@@ -22,14 +22,28 @@ class AppUpdater {
 
   Uri _uri(String path) {
     final b = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
-    return Uri.parse('$b$path');
+    final abi = deviceAbi;
+    final q = abi.isEmpty ? '' : '${path.contains('?') ? '&' : '?'}abi=$abi';
+    return Uri.parse('$b$path$q');
+  }
+
+  /// نوع معالج الجوال، عشان ينزل نسخته بس (أصغر بكثير)
+  static String get deviceAbi {
+    final v = Platform.version;
+    if (v.contains('android_arm64')) return 'arm64-v8a';
+    if (v.contains('android_arm')) return 'armeabi-v7a';
+    if (v.contains('android_x64')) return 'x86_64';
+    return '';
   }
 
   Future<void> loadCurrent() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      currentVersionCode = int.tryParse(info.buildNumber) ?? 0;
       currentVersionName = info.version;
+      // رقم النسخة من اسمها (1.0.N): نسخ كل معالج يزيد أندرويد رقمها الداخلي
+      final fromName = int.tryParse(info.version.split('.').last) ?? 0;
+      final build = int.tryParse(info.buildNumber) ?? 0;
+      currentVersionCode = fromName > 0 ? fromName : build % 1000;
     } catch (_) {}
   }
 

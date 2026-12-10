@@ -1,0 +1,541 @@
+// ignore_for_file: invalid_use_of_protected_member, unused_element
+part of '../main.dart';
+
+extension _MetersTabPart on _DawadiyaControllerScreenState {
+  Widget _buildAdminStaffBody(SessionInfo session) {
+    if (session.role != UserRoleType.admin) {
+      return _buildStaffWorkspace(session);
+    }
+    if (_navIndex == 0) {
+      return _buildMetersAndPaymentsTab(session);
+    } else if (_navIndex == 1) {
+      return _buildRevenueArchiveTab(session);
+    } else {
+      return _buildAuditTab();
+    }
+  }
+
+  Widget _buildMetersAndPaymentsTab(SessionInfo session) {
+    final bool isAdmin = session.role == UserRoleType.admin;
+    final bool isStaff = session.role == UserRoleType.staff;
+    final bool canAddMeter = isAdmin;
+
+    final monthsList = _collectKnownMonths();
+    if (_selectedMonthFilter != 'جميع الشهور' &&
+        !monthsList.contains(_selectedMonthFilter)) {
+      _selectedMonthFilter =
+          monthsList.isNotEmpty ? monthsList.last : 'ديسمبر 2026';
+    }
+
+    final filteredMeters = _store.meters.where((m) {
+      if (m.isArchived) return false;
+      if (_focusedMeter != null && m.id != _focusedMeter!.id) return false;
+      final matchesMonth = _selectedMonthFilter == 'جميع الشهور' ||
+          m.billedMonths.contains(_selectedMonthFilter) ||
+          m.createdMonth == _selectedMonthFilter;
+      final q = _searchQuery.trim().toLowerCase();
+      final matchesQuery = q.isEmpty ||
+          m.clientName.toLowerCase().contains(q) ||
+          m.meterNumber.toLowerCase().contains(q) ||
+          m.meterUsername.toLowerCase().contains(q);
+      if (_adminZone != null && m.zoneName.trim() != _adminZone) return false;
+      if (_adminSquare != null && m.squareName.trim() != _adminSquare) {
+        return false;
+      }
+      return matchesMonth && matchesQuery;
+    }).toList()
+      ..sort((a, b) {
+        final na = int.tryParse(a.meterNumber);
+        final nb = int.tryParse(b.meterNumber);
+        if (na != null && nb != null) return na.compareTo(nb);
+        return a.meterNumber.compareTo(b.meterNumber);
+      });
+
+    // قوائم المناطق والمربعات تُبنى تلقائياً من العدادات الموجودة
+    final activeForFilters = _store.meters.where((m) => !m.isArchived);
+    final adminZones = activeForFilters
+        .map((m) => m.zoneName.trim())
+        .where((z) => z.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_adminZone != null && !adminZones.contains(_adminZone)) _adminZone = null;
+    final adminSquares = activeForFilters
+        .where((m) => _adminZone == null || m.zoneName.trim() == _adminZone)
+        .map((m) => m.squareName.trim())
+        .where((q) => q.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (_adminSquare != null && !adminSquares.contains(_adminSquare)) {
+      _adminSquare = null;
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+          child: Card(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  if (isStaff && session.staffAccount != null) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _focusedMeter != null
+                                ? 'الموظف: ${session.displayName} • عداد محدد: ${_focusedMeter!.meterNumber} (اضغط رجوع للعودة للقائمة)'
+                                : 'الموظف: ${session.displayName} • الوظيفة: محصّل (إضافة قراءة جديدة فقط)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: DawadiyaColors.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                  ],
+                  // الترتيب: إضافة عداد ← الشهور ← المنطقة ← المربع (بنفس الشكل)
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 3.6,
+                    children: [
+                      if (canAddMeter)
+                        _filterPill(
+                          icon: Icons.add,
+                          label: 'إضافة عداد',
+                          onTap: () async {
+                            final choice = await _pickAddMode();
+                            if (choice == null) return;
+                            if (choice.startsWith('إضافة سريعة')) {
+                              await _openQuickAddPage(session);
+                            } else {
+                              await _openAddMeterDialog(
+                                session,
+                                defaultMonth: _selectedMonthFilter == 'جميع الشهور'
+                                    ? 'ديسمبر 2026'
+                                    : _selectedMonthFilter,
+                              );
+                            }
+                          },
+                        ),
+                      _filterPill(
+                        icon: Icons.calendar_month,
+                        label: _selectedMonthFilter,
+                        onTap: () async {
+                          final v = await _pickFromList('فلترة الشهور والسنوات',
+                              ['جميع الشهور', ...monthsList], _selectedMonthFilter);
+                          if (v != null) setState(() => _selectedMonthFilter = v);
+                        },
+                      ),
+                      if (isAdmin)
+                        _filterPill(
+                          icon: Icons.map_outlined,
+                          label: _adminZone ?? 'كل المناطق',
+                          onTap: () async {
+                            final v = await _pickFromList('المنطقة',
+                                ['كل المناطق', ...adminZones], _adminZone ?? 'كل المناطق');
+                            if (v != null) {
+                              setState(() {
+                                _adminZone = v == 'كل المناطق' ? null : v;
+                                _adminSquare = null;
+                              });
+                            }
+                          },
+                        ),
+                      if (isAdmin)
+                        _filterPill(
+                          icon: Icons.grid_view,
+                          label: _adminSquare ?? 'كل المربعات',
+                          onTap: () async {
+                            final v = await _pickFromList('المربع',
+                                ['كل المربعات', ...adminSquares], _adminSquare ?? 'كل المربعات');
+                            if (v != null) {
+                              setState(() => _adminSquare = v == 'كل المربعات' ? null : v);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText:
+                          'بحث باسم العميل أو رقم العداد أو اسم المستخدم',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: filteredMeters.isEmpty
+              ? const Center(
+                  child:
+                      Text('لا توجد عدادات نشطة مطابقة للفلترة أو البحث الحالي.'),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 20),
+                  itemCount: filteredMeters.length,
+                  itemBuilder: (ctx, i) {
+                    final m = filteredMeters[i];
+                    final sortedMonths =
+                        MeterRecord.sortMonthsChronologically(m.billedMonths);
+                    final activeMonth = _selectedMonthFilter == 'جميع الشهور'
+                        ? (sortedMonths.isNotEmpty
+                            ? sortedMonths.last
+                            : 'ديسمبر 2026')
+                        : _selectedMonthFilter;
+                    // شكل مختصر: اسم العميل ورقم العداد فقط، والتفاصيل في الفاتورة
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      elevation: 0.6,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 2),
+                        title: Text(
+                          m.clientName,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                            color: DawadiyaColors.text,
+                          ),
+                        ),
+                        subtitle: Text(
+                          m.meterNumber,
+                          style: TextStyle(
+                              fontSize: 14, color: DawadiyaColors.muted),
+                        ),
+                        trailing: const Icon(Icons.chevron_left,
+                            color: DawadiyaColors.blue),
+                        onTap: isStaff
+                            ? () => setState(() => _focusedMeter = m)
+                            : () => _openAdminMeterActions(session, m, activeMonth),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// زر فلترة بشكل كبسولة (نفس شكل زر إضافة عداد)
+  Widget _filterPill({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: DawadiyaColors.blue,
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+      ),
+      onPressed: onTap,
+      icon: Icon(icon, size: 18),
+      label: FittedBox(
+        child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ),
+    );
+  }
+
+  /// اختيار طريقة إضافة العداد بأزرار بنفس تنسيق أزرار الفلترة (واضحة في الوضعين)
+  Future<String?> _pickAddMode() {
+    Widget pill(BuildContext ctx, IconData icon, String label) => SizedBox(
+          height: 52,
+          width: double.infinity,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: DawadiyaColors.blue,
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: () => Navigator.pop(ctx, label),
+            icon: Icon(icon, size: 20),
+            label: Text(label,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+        );
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('إضافة عداد',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: DawadiyaColors.text)),
+              const SizedBox(height: 14),
+              pill(ctx, Icons.add_circle_outline, 'إضافة عداد (كامل)'),
+              const SizedBox(height: 10),
+              pill(ctx, Icons.flash_on, 'إضافة سريعة (متتابعة)'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<String?> _pickFromList(
+      String title, List<String> options, String current) {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            children: [
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: DawadiyaColors.text)),
+              const SizedBox(height: 6),
+              for (final o in options)
+                ListTile(
+                  dense: true,
+                  title: Text(o,
+                      style: TextStyle(fontSize: 14.5, color: DawadiyaColors.text)),
+                  trailing: o == current
+                      ? const Icon(Icons.check, color: DawadiyaColors.blue)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, o),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<String> _knownZones() => _store.meters
+      .map((m) => m.zoneName.trim())
+      .where((z) => z.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+
+  List<String> _knownSquares(String zone) => _store.meters
+      .where((m) => zone.trim().isEmpty || m.zoneName.trim() == zone.trim())
+      .map((m) => m.squareName.trim())
+      .where((q) => q.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+
+  /// زر يعرض القيم الموجودة لاختيارها (يمنع كتابة نفس المربع بطريقتين)
+  Widget? _suggestionsButton(
+      TextEditingController ctrl, List<String> values, VoidCallback onPicked) {
+    if (values.isEmpty) return null;
+    return PopupMenuButton<String>(
+      tooltip: 'اختر من الموجود',
+      icon: const Icon(Icons.arrow_drop_down_circle_outlined),
+      onSelected: (v) {
+        ctrl.text = v;
+        onPicked();
+      },
+      itemBuilder: (_) => [
+        for (final v in values) PopupMenuItem(value: v, child: Text(v)),
+      ],
+    );
+  }
+
+  /// المالك فقط: تعيين كلمة مرور جديدة للعميل (تظهر له توصية التغيير بعدها)
+  Future<void> _ownerResetCustomerPassword(MeterRecord m) async {
+    if (!(_session?.isOwner ?? false)) return;
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('كلمة مرور ${m.clientName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'كلمة المرور الجديدة (4 أرقام على الأقل)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text('أعطها للعميل، وسيُطلب منه تغييرها بعد الدخول.',
+                style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final np = ctrl.text.trim();
+    if (np.length < 4) {
+      _showSnack('كلمة المرور 4 أرقام أو أحرف على الأقل.', isError: true);
+      return;
+    }
+    m.password = PasswordSecurityUtil.hashPassword(np);
+    m.passwordChanged = false;
+    _sync?.send('patch_meter', {
+      'meterId': m.id,
+      'fields': {'password': m.password}
+    }, meterId: m.id);
+    _addLog(
+      category: 'password',
+      monthKey: _selectedMonthFilter,
+      title: 'تعيين كلمة مرور عميل — المالك',
+      details: 'عيّن المالك كلمة مرور جديدة للعميل ${m.clientName} (عداد ${m.meterNumber}).',
+      actor: 'المالك',
+    );
+    await _saveStore();
+    _showSnack('تم تعيين كلمة المرور الجديدة.');
+  }
+
+  /// صفحة العداد عند المسؤول: الاسم والرقم والمستحق + أزرار مربعة للإجراءات
+  Future<void> _openAdminMeterActions(
+      SessionInfo session, MeterRecord m, String activeMonth) async {
+    final monthPaid = m.isMonthPaid(activeMonth);
+    Widget tile(IconData icon, String label, Color color, VoidCallback onTap) {
+      return Material(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: color, size: 28),
+                const SizedBox(height: 6),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: color)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        void go(VoidCallback action) {
+          Navigator.pop(ctx);
+          action();
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(m.clientName,
+                    style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        color: DawadiyaColors.text)),
+                Text('رقم العداد: ${m.meterNumber}',
+                    style: TextStyle(fontSize: 14, color: DawadiyaColors.muted)),
+                const SizedBox(height: 6),
+                Text(
+                  'المستحق: ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي • الشهر: $activeMonth',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: m.totalUnpaidAmount > 0
+                        ? DawadiyaColors.danger
+                        : DawadiyaColors.success,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.15,
+                  children: [
+                    tile(Icons.add_chart, 'إضافة قراءة', DawadiyaColors.blue,
+                        () => go(() => _openAddNewReadingDialog(session, m))),
+                    tile(Icons.receipt_long, 'الفاتورة', DawadiyaColors.blue,
+                        () => go(() => _openOfficialInvoiceDialog(m, activeMonth,
+                            canEdit: true))),
+                    tile(monthPaid ? Icons.undo : Icons.payments,
+                        monthPaid ? 'إلغاء السداد' : 'تسديد',
+                        DawadiyaColors.blue,
+                        () => go(() => _handlePaymentAction(session, m, activeMonth))),
+                    tile(Icons.calendar_month, 'مراجعة الشهور', DawadiyaColors.blue,
+                        () => go(() => _openMeterMonthsHistoryDialog(m))),
+                    tile(Icons.swap_horizontal_circle_outlined, 'استبدال العداد',
+                        DawadiyaColors.blue,
+                        () => go(() => _openMeterReplaceDialog(session, m))),
+                    tile(Icons.archive_outlined, 'أرشفة', DawadiyaColors.danger,
+                        () => go(() => _archiveMeter(session, m, activeMonth))),
+                    if (session.isOwner)
+                      tile(Icons.key, 'كلمة مرور العميل', DawadiyaColors.blue,
+                          () => go(() => _ownerResetCustomerPassword(m))),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

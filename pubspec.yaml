@@ -19,7 +19,9 @@ dependencies:
   crypto: ^3.0.3
   http: ^1.2.2
   package_info_plus: ^8.0.2
+  device_info_plus: ^10.1.2
   open_filex: ^4.5.0
+  local_auth: ^2.3.0
   dawadiya_core:
     path: packages/dawadiya_core
   flutter_secure_storage: ^9.2.2

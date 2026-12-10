@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpConnectionInfo;
 
 import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
@@ -13,6 +14,7 @@ import 'package:postgres/postgres.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
+import 'assistant.dart';
 import 'auth.dart';
 import 'db.dart';
 
@@ -33,6 +35,7 @@ Response _json(Object body, {int status = 200}) => Response(
 const _secretStoreKeys = {
   'adminPassword',
   'adminTwoFactorPin',
+  'ownerRecoveryCode',
   'accountLocks',
   'securityLock',
 };
@@ -58,13 +61,38 @@ class DawadiyaApi {
   /// مفتاح رفع نسخ التطبيق من GitHub (فاضي = الرفع مقفل)
   final String releaseUploadToken;
 
+  /// المساعد الذكي (null أو بدون مفتاح = غير مفعّل)
+  final Assistant? assistant;
+
   DawadiyaApi(
     this.pool,
     this.signer, {
     this.staffTokenTtl = const Duration(hours: 12),
     this.clientTokenTtl = const Duration(days: 30),
     this.releaseUploadToken = '',
+    this.assistant,
+    this.deviceFailLimit = 10,
+    this.ipFailLimit = 20,
   });
+
+  /// محاولات فاشلة من نفس الجوال (بأي اسم مستخدم) قبل القفل المؤقت
+  final int deviceFailLimit;
+
+  /// محاولات فاشلة من نفس الشبكة خلال ساعة قبل القفل
+  final int ipFailLimit;
+
+  static String _clientIp(Request req) {
+    final fwd = req.headers['x-forwarded-for'] ?? '';
+    if (fwd.trim().isNotEmpty) return fwd.split(',').first.trim();
+    final info = req.context['shelf.io.connection_info'];
+    if (info is HttpConnectionInfo) return info.remoteAddress.address;
+    return '';
+  }
+
+  static String _clip(Object? v, int max) {
+    final t = (v ?? '').toString().trim();
+    return t.length > max ? t.substring(0, max) : t;
+  }
 
   // تنبيه الجوالات فوراً بأي تغيير (انتظار طويل بدل السؤال كل 30 ثانية)
   final String _bootId = newId('B');
@@ -139,11 +167,21 @@ class DawadiyaApi {
     final r = Router()
       ..get('/health', (Request _) => _json({'ok': true}))
       ..post('/api/auth/login', _login)
+      ..post('/api/auth/recover', _recover)
+      ..post('/api/auth/forgot', _forgot)
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
+      ..get('/api/sessions', _guard(_listSessions))
+      ..post('/api/sessions/revoke', _guard(_revokeSession))
+      ..post('/api/sessions/revoke-others', _guard(_revokeOtherSessions))
       ..get('/api/changes', _guard(_changes))
       ..get('/api/announcements', _guard(_announcements))
       ..get('/api/approvals', _guard(_approvals))
+      ..get('/api/reports', _guard(_listReports))
+      ..get('/api/reports/<id>/image',
+          (Request req, String id) => _guard((rq, c) => _reportImage(rq, c, id))(req))
+      ..get('/api/assistant', _guard(_assistantStatus))
+      ..post('/api/assistant', _guard(_assistantAsk))
       ..get('/api/app/latest', _appLatest)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
@@ -179,11 +217,19 @@ class DawadiyaApi {
       final claims = signer.verify(auth.substring(7).trim());
       if (claims == null) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
       final s = await pool.execute(
-        Sql.named(
-            'SELECT 1 FROM sessions WHERE id = @id AND NOT revoked AND expires_at > now()'),
+        Sql.named('''
+          SELECT last_seen < now() - interval '1 minute' FROM sessions
+          WHERE id = @id AND NOT revoked AND expires_at > now()
+        '''),
         parameters: {'id': claims.sessionId},
       );
       if (s.isEmpty) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
+      if (s.first[0] == true) {
+        await pool.execute(
+          Sql.named('UPDATE sessions SET last_seen = now() WHERE id = @id'),
+          parameters: {'id': claims.sessionId},
+        );
+      }
       return h(req, claims);
     };
   }
@@ -248,6 +294,8 @@ class DawadiyaApi {
   static Map<String, dynamic> _publicMeter(Map<String, dynamic> doc) {
     final d = Map<String, dynamic>.from(doc);
     d.remove('password');
+    // رمز الاستعادة ما يطلع أبداً، بس نعرف إذا موجود
+    d['recoveryCode'] = (doc['recoveryCode'] ?? '').toString().isNotEmpty ? 'SET' : '';
     return d;
   }
 
@@ -272,8 +320,30 @@ class DawadiyaApi {
     final password = (b['password'] ?? '').toString();
     if (password.isEmpty) throw ApiError(400, 'أدخل كلمة المرور.');
 
+    final deviceId = _clip(b['deviceId'], 64);
+    final deviceLabel = _clip(b['deviceLabel'], 60);
+    final ip = _clientIp(req);
     final result = await pool.runTx((tx) async {
       final store = await _loadStore(tx, lock: true);
+      // قفل على الجهاز: يغلط كثير بأي أسماء
+      final deviceKey = deviceId.isEmpty ? '' : 'd:$deviceId';
+      if (deviceKey.isNotEmpty) {
+        final dl = store.accountLocks[deviceKey];
+        if (dl != null && dl.isLocked) {
+          return {'locked': true, 'minutes': dl.remainingLock.inMinutes + 1, 'device': true};
+        }
+      }
+      // قفل على الشبكة: محاولات كثيرة خلال ساعة
+      if (ip.isNotEmpty) {
+        final n = await tx.execute(
+          Sql.named("SELECT count(*) FROM login_failures WHERE ip = @ip AND at > now() - interval '1 hour'"),
+          parameters: {'ip': ip},
+        );
+        if ((n.first[0] as int) >= ipFailLimit) {
+          return {'locked': true, 'minutes': 60, 'network': true};
+        }
+      }
+      var known = false;
       String lockKey;
       String? role;
       String displayName = '';
@@ -289,6 +359,9 @@ class DawadiyaApi {
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
+        known = username == store.adminUsername.trim() ||
+            store.adminAccounts.any(
+                (a) => !a.isDismissed && a.username.trim().toLowerCase() == username.toLowerCase());
         if (username == store.adminUsername.trim() &&
             PasswordSecurityUtil.verifyPassword(password, store.adminPassword)) {
           final pinOk = !store.adminTwoFactorEnabled ||
@@ -325,6 +398,8 @@ class DawadiyaApi {
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
+        known = store.staffAccounts.any(
+            (st) => !st.isDismissed && st.username.trim().toLowerCase() == username.toLowerCase());
         for (final st in store.staffAccounts) {
           if (st.isActive &&
               st.username.trim().toLowerCase() == username.toLowerCase() &&
@@ -352,6 +427,7 @@ class DawadiyaApi {
           Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n FOR UPDATE'),
           parameters: {'n': number},
         );
+        known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(
               jsonDecode(r.first[0] as String) as Map<String, dynamic>);
@@ -368,24 +444,63 @@ class DawadiyaApi {
         throw ApiError(400, 'نوع الدخول غير معروف.');
       }
 
-      final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
       if (role == null) {
-        lock.failedAttempts += 1;
-        if (lock.failedAttempts >= 5) {
-          lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
-          lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
-          lock.failedAttempts = 0;
+        // الأسماء غير الموجودة ما تنحفظ في الأقفال (القفل عليها بالجهاز والشبكة)
+        int? left;
+        var lockedNow = false;
+        var deviceLocked = false;
+        if (known) {
+          final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
+          lock.failedAttempts += 1;
+          if (lock.failedAttempts >= 5) {
+            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+            lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+            lock.failedAttempts = 0;
+            lockedNow = true;
+          } else {
+            left = 5 - lock.failedAttempts;
+          }
+        }
+        if (deviceKey.isNotEmpty) {
+          final dl = store.accountLocks.putIfAbsent(deviceKey, () => SecurityLockState());
+          dl.failedAttempts += 1;
+          if (dl.failedAttempts >= deviceFailLimit) {
+            dl.escalationLevel = (dl.escalationLevel + 1).clamp(1, 4);
+            dl.lockedUntil = DateTime.now().add(_lockDuration(dl.escalationLevel));
+            dl.failedAttempts = 0;
+            lockedNow = true;
+            deviceLocked = true;
+          } else {
+            final dLeft = deviceFailLimit - dl.failedAttempts;
+            if (left == null || dLeft < left) left = dLeft;
+          }
         }
         await _saveStore(tx, store);
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO login_failures (kind, account, known, device_id, device_label, ip)
+            VALUES (@k, @a, @kn, @d, @dl, @ip)
+          '''),
+          parameters: {
+            'k': type, 'a': _clip(username, 80), 'kn': known,
+            'd': deviceId, 'dl': deviceLabel, 'ip': ip,
+          },
+        );
+        await tx.execute("DELETE FROM login_failures WHERE at < now() - interval '30 days'");
         await appendEvent(tx,
-            actor: username.isEmpty ? '-' : username,
+            actor: username.isEmpty ? '-' : _clip(username, 80),
             role: type,
             type: 'login_failed',
-            payload: {'account': lockKey});
-        return {'failed': true, 'left': 5 - lock.failedAttempts};
+            payload: {
+              'account': known ? lockKey : '(غير موجود)',
+              if (deviceLabel.isNotEmpty) 'device': deviceLabel,
+            });
+        if (lockedNow) return {'locked': true, 'minutes': 30, 'device': deviceLocked};
+        return {'failed': true, 'left': left};
       }
 
       store.accountLocks.remove(lockKey);
+      if (deviceKey.isNotEmpty) store.accountLocks.remove(deviceKey);
       await _saveStore(tx, store);
       if (meter != null && PasswordSecurityUtil.needsUpgrade(meter.password)) {
         meter.password = PasswordSecurityUtil.hashPassword(password);
@@ -397,10 +512,25 @@ class DawadiyaApi {
       final sid = newId('S');
       final ttl = role == 'client' ? clientTokenTtl : staffTokenTtl;
       final exp = DateTime.now().toUtc().add(ttl);
+      // نفس الجوال يدخل مرة ثانية: الجلسة القديمة منه تنقفل (ما تتكرر في القائمة)
+      if (deviceId.isNotEmpty) {
+        await tx.execute(
+          Sql.named('''
+            UPDATE sessions SET revoked = true
+            WHERE username = @u AND role = @r AND device_id = @d AND NOT revoked
+          '''),
+          parameters: {'u': username, 'r': role, 'd': deviceId},
+        );
+      }
       await tx.execute(
-        Sql.named(
-            'INSERT INTO sessions (id, username, role, expires_at) VALUES (@id, @u, @r, @e::timestamptz)'),
-        parameters: {'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String()},
+        Sql.named('''
+          INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip)
+          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip)
+        '''),
+        parameters: {
+          'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String(),
+          'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
+        },
       );
       final claims = TokenClaims(
         sessionId: sid,
@@ -420,11 +550,21 @@ class DawadiyaApi {
     });
 
     if (result['locked'] == true) {
+      final where = result['network'] == true
+          ? 'من هذي الشبكة'
+          : result['device'] == true
+              ? 'من هذا الجوال'
+              : 'لهذا الحساب';
       throw ApiError(429,
-          'تم إيقاف الدخول لهذا الحساب مؤقتاً. حاول بعد ${result['minutes']} دقيقة.');
+          'تم إيقاف الدخول $where مؤقتاً بسبب محاولات خاطئة كثيرة. حاول بعد ${result['minutes']} دقيقة.');
     }
     if (result['failed'] == true) {
-      throw ApiError(401, 'بيانات الدخول غير صحيحة.');
+      final left = result['left'] as int?;
+      throw ApiError(
+          401,
+          left == null
+              ? 'بيانات الدخول غير صحيحة.'
+              : 'بيانات الدخول غير صحيحة. متبقي $left ${left == 1 ? 'محاولة' : 'محاولات'} قبل الإيقاف المؤقت.');
     }
     return _json({'ok': true, ...result});
   }
@@ -435,6 +575,99 @@ class DawadiyaApi {
       parameters: {'id': c.sessionId},
     );
     return _json({'ok': true});
+  }
+
+  // --------------------------------------------------------------- sessions
+
+  /// المالك يشوف جلسات المالك والمسؤولين والموظفين، والمسؤول يشوف جلساته
+  /// وجلسات الموظفين، والموظف جلساته.
+  Future<Response> _listSessions(Request req, TokenClaims c) async {
+    if (c.isClient) throw ApiError(403, 'غير مسموح.');
+    final where = c.isOwner
+        ? "role IN ('owner','admin','staff')"
+        : c.isAdmin
+            ? "((role = 'admin' AND username = @u) OR role = 'staff')"
+            : "(role = 'staff' AND username = @u)";
+    final rows = await pool.execute(
+      Sql.named('''
+        SELECT id, username, role, display_name, device_id, device_label,
+               created_at, last_seen
+        FROM sessions WHERE NOT revoked AND expires_at > now() AND $where
+        ORDER BY last_seen DESC LIMIT 100
+      '''),
+      parameters: c.isOwner ? null : {'u': c.username},
+    );
+    final failures = <Map<String, dynamic>>[];
+    if (c.isAdmin) {
+      final fw = c.isOwner ? "kind IN ('admin','staff')" : "kind = 'staff'";
+      final f = await pool.execute('''
+        SELECT at, kind, account, known, device_label FROM login_failures
+        WHERE $fw AND at > now() - interval '7 days' ORDER BY at DESC LIMIT 30
+      ''');
+      for (final x in f) {
+        failures.add({
+          'at': (x[0] as DateTime).toUtc().toIso8601String(),
+          'kind': x[1], 'account': x[2], 'known': x[3], 'device': x[4],
+        });
+      }
+    }
+    return _json({
+      'ok': true,
+      'sessions': [
+        for (final r in rows)
+          {
+            'id': r[0], 'username': r[1], 'role': r[2], 'displayName': r[3],
+            'deviceId': r[4], 'device': r[5],
+            'createdAt': (r[6] as DateTime).toUtc().toIso8601String(),
+            'lastSeen': (r[7] as DateTime).toUtc().toIso8601String(),
+            'current': r[0] == c.sessionId,
+          }
+      ],
+      'failures': failures,
+    });
+  }
+
+  Future<Response> _revokeSession(Request req, TokenClaims c) async {
+    final b = await _body(req);
+    final id = _clip(b['id'], 80);
+    final r = await pool.execute(
+      Sql.named('SELECT username, role FROM sessions WHERE id = @id AND NOT revoked'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'الجلسة منتهية.');
+    final u = r.first[0] as String;
+    final role = r.first[1] as String;
+    final own = u == c.username && role == c.role;
+    final allowed = own ||
+        (c.isOwner && role != 'client') ||
+        (c.isAdmin && role == 'staff');
+    if (!allowed) throw ApiError(403, 'ما تقدر تنهي هذي الجلسة.');
+    await pool.runTx((tx) async {
+      await tx.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+          parameters: {'id': id});
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_session',
+          payload: {'username': u, 'role': role});
+    });
+    return _json({'ok': true});
+  }
+
+  Future<Response> _revokeOtherSessions(Request req, TokenClaims c) async {
+    final n = await pool.runTx((tx) async {
+      final r = await tx.execute(
+        Sql.named('''
+          UPDATE sessions SET revoked = true
+          WHERE username = @u AND role = @r AND id <> @id AND NOT revoked
+          RETURNING id
+        '''),
+        parameters: {'u': c.username, 'r': c.role, 'id': c.sessionId},
+      );
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_other_sessions',
+          payload: {'count': r.length});
+      return r.length;
+    });
+    return _json({'ok': true, 'revoked': n});
   }
 
   // ------------------------------------------------------------------ reads
@@ -459,6 +692,9 @@ class DawadiyaApi {
     final Map<String, dynamic> out;
     if (c.isAdmin) {
       out = Map<String, dynamic>.from(doc)..removeWhere((k, _) => _secretStoreKeys.contains(k));
+      // هل عند المالك رمز استعادة؟ (بدون كشف الرمز)
+      out['ownerRecoveryCode'] =
+          (doc['ownerRecoveryCode'] ?? '').toString().isNotEmpty ? 'SET' : '';
       for (final key in ['adminAccounts', 'staffAccounts']) {
         final list = (out[key] as List?) ?? const [];
         out[key] = [
@@ -694,6 +930,25 @@ class DawadiyaApi {
       case 'end_announcement':
         _need(c.isAdmin);
         return _endAnnouncement(tx, c, b);
+      case 'set_recovery_code':
+        _need(c.isClient || c.isOwner);
+        return _setRecoveryCode(tx, c, b);
+      case 'reset_client_password':
+        _need(c.isAdmin);
+        return _resetClientPassword(tx, c, b);
+      case 'set_invoice_start':
+        _need(c.isOwner);
+        return _setInvoiceStart(tx, c, b);
+      case 'create_report':
+        _need(c.isClient);
+        return _createReportCmd(tx, c, b);
+      case 'update_report':
+        _need(c.isAdmin);
+        return _updateReport(tx, c, b);
+      case 'dismiss_account':
+        return _dismissAccount(tx, c, b, true);
+      case 'restore_account':
+        return _dismissAccount(tx, c, b, false);
       case 'request_approval':
         _need(c.role == 'admin');
         return _requestApproval(tx, c, b);
@@ -820,7 +1075,8 @@ class DawadiyaApi {
     final id = _str(b, 'meterId');
     final month = _month(b, 'month');
     final reading = _num(b, 'reading');
-    final store = await _loadStore(tx);
+    // الإعدادات أول ثم العداد (نفس الترتيب في كل مكان حتى ما تتعارض العمليات)
+    final store = await _loadStore(tx, lock: true);
     final m = await _loadMeter(tx, id, lock: true);
     var phone = '';
     if (c.isStaff) {
@@ -843,6 +1099,7 @@ class DawadiyaApi {
           'reading': reading,
           'unitPrice': store.defaultUnitPrice,
           'amount': m.amountForMonth(month),
+          'invoiceNumber': await _assignInvoiceNumber(tx, store, m, month),
         });
     return {'meter': await _saveMeter(tx, m, ev)};
   }
@@ -888,12 +1145,14 @@ class DawadiyaApi {
     final month = _month(b, 'month');
     final sub = _num(b, 'sub');
     final other = _num(b, 'other');
+    final store = await _loadStore(tx, lock: true);
     final m = await _loadMeter(tx, id, lock: true);
     try {
       m.setMonthFees(month, sub: sub, other: other);
     } on StateError catch (e) {
       throw ApiError(409, e.message);
     }
+    await _assignInvoiceNumber(tx, store, m, month);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -938,8 +1197,12 @@ class DawadiyaApi {
   Future<Map<String, dynamic>> _changePassword(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final oldP = (b['oldPassword'] ?? '').toString();
-    final newP = (b['newPassword'] ?? '').toString();
+    final newP = (b['newPassword'] ?? '').toString().trim();
     if (newP.length < 4) throw ApiError(400, 'كلمة المرور 4 أحرف على الأقل.');
+    if (!c.isClient) {
+      final problem = staffPasswordProblem(newP);
+      if (problem != null) throw ApiError(400, problem);
+    }
     if (DawadiyaStore.knownDefaultPasswords.contains(newP)) {
       throw ApiError(400, 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.');
     }
@@ -948,6 +1211,8 @@ class DawadiyaApi {
     }
     if (c.isClient) {
       final m = await _loadMeter(tx, c.meterId!, lock: true);
+      final problem = clientPasswordProblem(newP, meterNumber: m.meterNumber, phone: m.phone);
+      if (problem != null) throw ApiError(400, problem);
       // الجلسة مثبتة؛ وإذا أُرسلت الكلمة الحالية يجب أن تطابق
       if (oldP.isNotEmpty && !PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
         throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
@@ -1179,6 +1444,12 @@ class DawadiyaApi {
     final store = await _loadStore(tx, lock: true);
     final i = store.staffAccounts
         .indexWhere((s) => s.username.trim().toLowerCase() == username.toLowerCase());
+    if (i >= 0 && store.staffAccounts[i].isDismissed) {
+      throw ApiError(409, 'هذا الموظف مُقال، رجّعه من أرشيف المُقالين أول.');
+    }
+    // الإقالة ما تتغير إلا بأمرها الخاص
+    incoming.dismissedAt = '';
+    incoming.dismissedBy = '';
     final current = i >= 0 ? store.staffAccounts[i].password : '';
     incoming.password = _acceptPassword(incoming.password, current);
     if (incoming.password.isEmpty) throw ApiError(400, 'كلمة مرور الموظف مطلوبة.');
@@ -1307,6 +1578,613 @@ class DawadiyaApi {
     );
     if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
     return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- assistant
+
+  Future<Response> _assistantStatus(Request req, TokenClaims c) async =>
+      _json({'ok': true, 'enabled': assistant?.config.enabled == true && !c.isStaff});
+
+  Future<Response> _assistantAsk(Request req, TokenClaims c) async {
+    final a = assistant;
+    if (a == null || !a.config.enabled) {
+      throw ApiError(503, 'المساعد الذكي غير مفعّل للحين.');
+    }
+    if (c.isStaff) throw ApiError(403, 'المساعد للعملاء والإدارة.');
+    final b = await _body(req);
+    final raw = b['messages'];
+    if (raw is! List || raw.isEmpty) throw ApiError(400, 'اكتب سؤالك.');
+    // آخر 12 رسالة بس، ونص كل رسالة محدود
+    final msgs = <Map<String, dynamic>>[];
+    for (final m in raw.skip(raw.length > 12 ? raw.length - 12 : 0)) {
+      if (m is! Map) continue;
+      final role = m['role'] == 'assistant' ? 'assistant' : 'user';
+      var text = (m['content'] ?? '').toString().trim();
+      if (text.isEmpty) continue;
+      if (text.length > 1000) text = text.substring(0, 1000);
+      msgs.add({'role': role, 'content': text});
+    }
+    while (msgs.isNotEmpty && msgs.first['role'] != 'user') {
+      msgs.removeAt(0);
+    }
+    if (msgs.isEmpty || msgs.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
+    if (!a.takeQuota('${c.role}:${c.username}', c.isAdmin)) {
+      throw ApiError(429, 'خلصت أسئلة اليوم، جرّب بكرة.');
+    }
+
+    final store = await _loadStore(pool);
+    final now = DateTime.now().toUtc();
+    final annRows = await pool.execute(
+        'SELECT doc::text FROM announcements ORDER BY created_at DESC LIMIT 20');
+    final anns = [
+      for (final r in annRows)
+        Announcement.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+    ].where((x) => x.isActiveAt(now)).toList();
+    final today = formatFullTimestamp(now.add(const Duration(hours: 3)));
+
+    String system;
+    List<Map<String, dynamic>> tools;
+    Future<Map<String, dynamic>> Function(String, Map<String, dynamic>) runTool;
+    var filedReport = false;
+    if (c.isClient) {
+      final m = await _loadMeter(pool, c.meterId!);
+      final mine = AssistantData([m], store);
+      system = Assistant.systemPrompt(
+        role: 'client',
+        today: today,
+        store: store,
+        clientData: mine.meterSummary(m, detailed: true),
+        announcements: [for (final x in anns) if (x.targetsMeter(m)) x],
+      );
+      tools = AssistantData.clientTools;
+      runTool = (name, input) async {
+        if (name != 'create_report') return {'error': 'أداة غير متاحة'};
+        if (filedReport) return {'error': 'تم رفع بلاغ في هذي المحادثة'};
+        try {
+          final doc = await pool.runTx((tx) async {
+            final fresh = await _loadMeter(tx, m.id);
+            return createReportFor(tx, fresh, (input['kind'] ?? 'other').toString(),
+                (input['text'] ?? '').toString(), source: 'assistant');
+          });
+          filedReport = true;
+          return {'ok': true, 'reportId': doc['id'], 'kind': doc['kindLabel']};
+        } on ApiError catch (e) {
+          return {'error': e.message};
+        }
+      };
+    } else {
+      final rows = await pool.execute('SELECT doc::text FROM meters');
+      final meters = [
+        for (final r in rows)
+          MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+      ].where((m) => !m.isArchived).toList();
+      final data = AssistantData(meters, store);
+      system = Assistant.systemPrompt(
+          role: c.role, today: today, store: store, announcements: anns);
+      tools = [...AssistantData.tools, ...AssistantData.adminExtraTools];
+      runTool = (name, input) async {
+        if (name != 'open_reports') return data.runTool(name, input);
+        final rows = await pool.execute(
+            "SELECT doc::text FROM reports WHERE status <> 'resolved' ORDER BY created_at DESC LIMIT 200");
+        final list = [for (final r in rows) jsonDecode(r[0] as String) as Map<String, dynamic>];
+        final byZone = <String, int>{};
+        final outageByZone = <String, int>{};
+        final since = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+        for (final d in list) {
+          final z = (d['zone'] ?? '').toString().isEmpty ? 'بدون منطقة' : d['zone'].toString();
+          byZone[z] = (byZone[z] ?? 0) + 1;
+          final at = DateTime.tryParse((d['createdAt'] ?? '').toString());
+          if (d['kind'] == 'outage' && at != null && at.isAfter(since)) {
+            outageByZone[z] = (outageByZone[z] ?? 0) + 1;
+          }
+        }
+        return {
+          'open': list.length,
+          'byZone': byZone,
+          'outagesLast24hByZone': outageByZone,
+          'hint': [
+            for (final e in outageByZone.entries)
+              if (e.value >= 3)
+                '${e.value} بلاغات انقطاع من ${e.key} خلال 24 ساعة: اقترح «تنبيه العملاء» لهذي المنطقة'
+          ],
+          'latest': [
+            for (final d in list.take(15))
+              {
+                'kind': d['kindLabel'], 'client': d['clientName'], 'meter': d['meterNumber'],
+                'zone': d['zone'], 'status': d['status'], 'text': d['text'], 'date': d['date'],
+              }
+          ],
+        };
+      };
+    }
+    try {
+      final answer =
+          await a.ask(system: system, messages: msgs, tools: tools, runTool: runTool);
+      if (filedReport) _bumpChanges();
+      return _json({'ok': true, 'answer': answer});
+    } on AssistantError catch (e) {
+      throw ApiError(e.status, e.message);
+    }
+  }
+
+  // ------------------------------------------------------- invoice numbers
+
+  /// يعطي فاتورة الشهر رقمها من العدّاد الواحد للمشروع (مرة وحدة بس)
+  Future<String> _assignInvoiceNumber(
+      TxSession tx, DawadiyaStore store, MeterRecord m, String month) async {
+    final existing = m.monthInvoiceNumbers[month] ?? '';
+    if (existing.isNotEmpty) return existing;
+    final n = store.nextInvoiceNumber < 1 ? 1 : store.nextInvoiceNumber;
+    m.monthInvoiceNumbers[month] = '$n';
+    store.nextInvoiceNumber = n + 1;
+    await _saveStore(tx, store);
+    return '$n';
+  }
+
+  /// المالك يحدد رقم الفاتورة الجاية (ما يرجع لرقم مستخدم)
+  Future<Map<String, dynamic>> _setInvoiceStart(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final start = _num(b, 'start').toInt();
+    if (start < 1 || start > 999999999) throw ApiError(400, 'رقم غير صالح.');
+    final r = await tx.execute('''
+      SELECT COALESCE(MAX(v.value::bigint), 0) FROM meters,
+        jsonb_each_text(COALESCE(doc->'monthInvoiceNumbers', '{}'::jsonb)) v
+      WHERE v.value ~ '^[0-9]{1,15}\$'
+    ''');
+    final maxUsed = (r.first[0] as num).toInt();
+    if (start <= maxUsed) {
+      throw ApiError(409, 'آخر رقم فاتورة مستخدم $maxUsed، اختر رقم أكبر منه.');
+    }
+    final store = await _loadStore(tx, lock: true);
+    final old = store.nextInvoiceNumber;
+    store.nextInvoiceNumber = start;
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'set_invoice_start',
+        payload: {'old': old, 'new': start});
+    return {'nextInvoiceNumber': start};
+  }
+
+  // ------------------------------------------------------- recovery
+
+  Future<Map<String, dynamic>> _setRecoveryCode(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final code = _str(b, 'code');
+    final problem = recoveryCodeProblem(code);
+    if (problem != null) throw ApiError(400, problem);
+    final password = (b['password'] ?? '').toString();
+    if (c.isClient) {
+      final m = await _loadMeter(tx, c.meterId!, lock: true);
+      if (!PasswordSecurityUtil.verifyPassword(password, m.password)) {
+        throw ApiError(403, 'كلمة المرور غير صحيحة.');
+      }
+      m.recoveryCode = PasswordSecurityUtil.hashPassword(code);
+      final ev = await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'set_recovery_code',
+          meterId: m.id, payload: {});
+      return {'meter': await _saveMeter(tx, m, ev)};
+    }
+    final store = await _loadStore(tx, lock: true);
+    if (!PasswordSecurityUtil.verifyPassword(password, store.adminPassword)) {
+      throw ApiError(403, 'كلمة المرور غير صحيحة.');
+    }
+    store.ownerRecoveryCode = PasswordSecurityUtil.hashPassword(code);
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'set_recovery_code', payload: {});
+    return {'set': true};
+  }
+
+  /// نسيت كلمة المرور: رمز الاستعادة يسمح بكلمة جديدة (بدون دخول)
+  Future<Response> _recover(Request req) async {
+    final b = await _body(req);
+    final type = (b['type'] ?? '').toString();
+    final code = (b['code'] ?? '').toString().trim();
+    final newP = (b['newPassword'] ?? '').toString().trim();
+    final result = await pool.runTx((tx) async {
+      final store = await _loadStore(tx, lock: true);
+      String lockKey;
+      MeterRecord? meter;
+      var ok = false;
+      if (type == 'client') {
+        final number = (b['meterNumber'] ?? '').toString().trim();
+        final name = (b['clientName'] ?? '').toString().trim();
+        lockKey = 'r:c:$number';
+        final lock = store.accountLocks[lockKey];
+        if (lock != null && lock.isLocked) {
+          return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
+        }
+        final r = await tx.execute(
+          Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n FOR UPDATE'),
+          parameters: {'n': number},
+        );
+        if (r.isNotEmpty) {
+          final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+          if (!m.isArchived &&
+              m.clientName.trim() == name &&
+              m.recoveryCode.isNotEmpty &&
+              PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) {
+            meter = m;
+            ok = true;
+          }
+        }
+      } else if (type == 'owner') {
+        final username = (b['username'] ?? '').toString().trim();
+        lockKey = 'r:o';
+        final lock = store.accountLocks[lockKey];
+        if (lock != null && lock.isLocked) {
+          return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
+        }
+        ok = username == store.adminUsername.trim() &&
+            store.ownerRecoveryCode.isNotEmpty &&
+            PasswordSecurityUtil.verifyPassword(code, store.ownerRecoveryCode);
+      } else {
+        throw ApiError(400, 'نوع غير معروف.');
+      }
+      final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
+      if (!ok) {
+        lock.failedAttempts += 1;
+        if (lock.failedAttempts >= 5) {
+          lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+          lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+          lock.failedAttempts = 0;
+        }
+        await _saveStore(tx, store);
+        await appendEvent(tx,
+            actor: '-', role: type, type: 'recover_failed', payload: {'account': lockKey});
+        return {'failed': true};
+      }
+      // الرمز صح: نتأكد من الكلمة الجديدة
+      final problem = meter != null
+          ? clientPasswordProblem(newP, meterNumber: meter.meterNumber, phone: meter.phone)
+          : staffPasswordProblem(newP);
+      if (problem != null) return {'bad': problem};
+      store.accountLocks.remove(lockKey);
+      if (meter != null) {
+        meter.password = PasswordSecurityUtil.hashPassword(newP);
+        meter.passwordChanged = true;
+        meter.recoveryCode = ''; // انستخدم: يسوي رمز جديد بعد الدخول
+        await _saveStore(tx, store);
+        final ev = await appendEvent(tx,
+            actor: 'عميل: ${meter.clientName}', role: 'client', type: 'recover_password',
+            meterId: meter.id, payload: {});
+        await _saveMeter(tx, meter, ev);
+        await tx.execute(
+          Sql.named("UPDATE sessions SET revoked = true WHERE role = 'client' AND username = @u"),
+          parameters: {'u': meter.meterNumber},
+        );
+      } else {
+        store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
+        store.ownerPasswordChanged = true;
+        store.ownerRecoveryCode = '';
+        await _saveStore(tx, store);
+        await appendEvent(tx,
+            actor: 'المالك', role: 'owner', type: 'recover_password', payload: {});
+        await tx.execute("UPDATE sessions SET revoked = true WHERE role = 'owner'");
+      }
+      return {'ok': true};
+    });
+    if (result['locked'] == true) {
+      throw ApiError(429, 'محاولات كثيرة. حاول بعد ${result['minutes']} دقيقة.');
+    }
+    if (result['failed'] == true) throw ApiError(401, 'البيانات أو رمز الاستعادة غير صحيح.');
+    if (result['bad'] != null) throw ApiError(400, result['bad'] as String);
+    _bumpChanges();
+    return _json({'ok': true});
+  }
+
+  /// نسيت كلمة المرور بدون رمز: يوصل طلب للمسؤول يتأكد منه ويعطيه كلمة مؤقتة.
+  /// الرد دايماً «تم» حتى ما يُعرف إذا العداد موجود أو لا.
+  Future<Response> _forgot(Request req) async {
+    final b = await _body(req);
+    final number = (b['meterNumber'] ?? '').toString().trim();
+    final name = (b['clientName'] ?? '').toString().trim();
+    final phone = (b['phone'] ?? '').toString().trim();
+    final note = (b['note'] ?? '').toString().trim();
+    if (number.isEmpty || name.isEmpty) throw ApiError(400, 'اكتب الاسم ورقم العداد.');
+    var created = false;
+    await pool.runTx((tx) async {
+      final r = await tx.execute(
+        Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n'),
+        parameters: {'n': number},
+      );
+      if (r.isEmpty) return;
+      final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+      if (m.isArchived || m.clientName.trim() != name) return;
+      final open = await tx.execute(
+        Sql.named('''
+          SELECT 1 FROM reports WHERE meter_id = @m AND status <> 'resolved'
+          AND doc->>'kind' = 'password'
+        '''),
+        parameters: {'m': m.id},
+      );
+      if (open.isNotEmpty) return;
+      await _insertReport(tx, m,
+          id: newId('RPT'),
+          kind: 'password',
+          text: [
+            'العميل يقول إنه نسي كلمة المرور.',
+            if (phone.isNotEmpty) 'رقم التواصل: $phone',
+            if (note.isNotEmpty) note,
+          ].join('\n'),
+          source: 'forgot',
+          actor: 'شاشة الدخول');
+      created = true;
+    });
+    if (created) _bumpChanges();
+    return _json({'ok': true});
+  }
+
+  /// المسؤول يعطي العميل كلمة مؤقتة (بعد ما يتأكد منه)، والعميل يغيّرها أول دخول
+  Future<Map<String, dynamic>> _resetClientPassword(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    final temp = _str(b, 'tempPassword');
+    if (temp.length < 4) throw ApiError(400, 'الكلمة المؤقتة 4 أحرف على الأقل.');
+    final m = await _loadMeter(tx, id, lock: true);
+    m.password = PasswordSecurityUtil.hashPassword(temp);
+    m.passwordChanged = false;
+    m.addNotification('تم تغيير كلمة المرور',
+        'أعطاك المسؤول كلمة مرور مؤقتة. ادخل فيها وغيّرها لكلمة تعرفها انت بس.');
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'reset_client_password',
+        meterId: id, payload: {});
+    await tx.execute(
+      Sql.named("UPDATE sessions SET revoked = true WHERE role = 'client' AND username = @u"),
+      parameters: {'u': m.meterNumber},
+    );
+    // بلاغات «نسيت كلمة المرور» المفتوحة تنقفل
+    final open = await tx.execute(
+      Sql.named('''
+        SELECT doc::text FROM reports WHERE meter_id = @m AND status <> 'resolved'
+        AND doc->>'kind' = 'password' FOR UPDATE
+      '''),
+      parameters: {'m': id},
+    );
+    for (final r in open) {
+      final d = jsonDecode(r[0] as String) as Map<String, dynamic>;
+      d['status'] = 'resolved';
+      d['reply'] = 'تم إعطاؤك كلمة مرور مؤقتة.';
+      d['updatedBy'] = c.actorLabel;
+      d['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+      await tx.execute(
+        Sql.named("UPDATE reports SET doc = @d::jsonb, status = 'resolved' WHERE id = @id"),
+        parameters: {'d': jsonEncode(d), 'id': d['id']},
+      );
+    }
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
+  // ------------------------------------------------------- reports
+
+  static const reportKinds = {
+    'outage': 'انقطاع الموية',
+    'leak': 'تسريب',
+    'meter': 'عطل في العداد',
+    'bill': 'اعتراض على فاتورة',
+    'other': 'أخرى',
+    'password': 'نسيت كلمة المرور',
+  };
+
+  Future<Map<String, dynamic>> _insertReport(
+    TxSession tx,
+    MeterRecord m, {
+    required String id,
+    required String kind,
+    required String text,
+    required String source,
+    required String actor,
+    List<int>? image,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final doc = {
+      'id': id,
+      'kind': kind,
+      'kindLabel': reportKinds[kind] ?? kind,
+      'text': text,
+      'meterId': m.id,
+      'meterNumber': m.meterNumber,
+      'clientName': m.clientName,
+      'zone': m.zoneName,
+      'square': m.squareName,
+      'phone': m.phone,
+      'status': 'new',
+      'reply': '',
+      'source': source,
+      'hasImage': image != null,
+      'createdAt': now.toIso8601String(),
+      'date': formatFullTimestamp(now.add(const Duration(hours: 3))),
+      'updatedAt': '',
+      'updatedBy': '',
+    };
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO reports (id, meter_id, doc, image) VALUES (@id, @m, @doc::jsonb, @img)
+        ON CONFLICT (id) DO NOTHING
+      '''),
+      parameters: {
+        'id': id,
+        'm': m.id,
+        'doc': jsonEncode(doc),
+        'img': image == null ? null : TypedValue(Type.byteArray, image),
+      },
+    );
+    await appendEvent(tx,
+        actor: actor, role: 'client', type: 'create_report', meterId: m.id,
+        payload: {'id': id, 'kind': kind, 'source': source});
+    return doc;
+  }
+
+  /// بلاغ من العميل (التطبيق أو المساعد)
+  Future<Map<String, dynamic>> createReportFor(
+      TxSession tx, MeterRecord m, String kind, String text,
+      {String? id, List<int>? image, String source = 'app'}) async {
+    if (!reportKinds.containsKey(kind) || kind == 'password') {
+      throw ApiError(400, 'نوع البلاغ غير صالح.');
+    }
+    final t = text.trim();
+    if (t.isEmpty) throw ApiError(400, 'اكتب تفاصيل البلاغ.');
+    if (t.length > 1500) throw ApiError(400, 'البلاغ طويل جداً.');
+    final open = await tx.execute(
+      Sql.named("SELECT count(*) FROM reports WHERE meter_id = @m AND status <> 'resolved'"),
+      parameters: {'m': m.id},
+    );
+    if ((open.first[0] as num) >= 5) {
+      throw ApiError(429, 'عندك 5 بلاغات مفتوحة، انتظر لين تنحل.');
+    }
+    return _insertReport(tx, m,
+        id: id ?? newId('RPT'),
+        kind: kind,
+        text: t,
+        source: source,
+        actor: 'عميل: ${m.clientName}',
+        image: image);
+  }
+
+  Future<Map<String, dynamic>> _createReportCmd(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(id)) {
+      throw ApiError(400, 'رقم البلاغ غير صالح.');
+    }
+    List<int>? image;
+    final img = (b['imageBase64'] ?? '').toString();
+    if (img.isNotEmpty) {
+      try {
+        image = base64Decode(img);
+      } catch (_) {
+        throw ApiError(400, 'الصورة غير صالحة.');
+      }
+      if (image.length > 900 * 1024) throw ApiError(413, 'الصورة كبيرة جداً.');
+    }
+    final m = await _loadMeter(tx, c.meterId!);
+    final doc = await createReportFor(tx, m, _str(b, 'kind'), _str(b, 'text'),
+        id: id, image: image);
+    return {'report': doc};
+  }
+
+  Future<Map<String, dynamic>> _updateReport(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    final status = _str(b, 'status');
+    if (!{'new', 'in_progress', 'resolved'}.contains(status)) {
+      throw ApiError(400, 'الحالة غير صالحة.');
+    }
+    final reply = _str(b, 'reply', required: false);
+    if (reply.length > 1000) throw ApiError(400, 'الرد طويل جداً.');
+    final r = await tx.execute(
+      Sql.named('SELECT doc::text, meter_id FROM reports WHERE id = @id FOR UPDATE'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'البلاغ غير موجود.');
+    final d = jsonDecode(r.first[0] as String) as Map<String, dynamic>;
+    d['status'] = status;
+    if (reply.isNotEmpty) d['reply'] = reply;
+    d['updatedBy'] = c.actorLabel;
+    d['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+    await tx.execute(
+      Sql.named('UPDATE reports SET doc = @d::jsonb, status = @s WHERE id = @id'),
+      parameters: {'d': jsonEncode(d), 's': status, 'id': id},
+    );
+    // العميل يوصله إشعار بحالة بلاغه
+    Map<String, dynamic>? meterOut;
+    try {
+      final m = await _loadMeter(tx, r.first[1] as String, lock: true);
+      const labels = {'new': 'جديد', 'in_progress': 'قيد العمل', 'resolved': 'تم الحل ✅'};
+      m.addNotification('بلاغك: ${labels[status]}',
+          '${d['kindLabel']}${reply.isEmpty ? '' : ' — $reply'}');
+      final ev = await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'update_report', meterId: m.id,
+          payload: {'id': id, 'status': status});
+      meterOut = await _saveMeter(tx, m, ev);
+    } on ApiError {
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'update_report',
+          payload: {'id': id, 'status': status});
+    }
+    return {'report': d, if (meterOut != null) 'meter': meterOut};
+  }
+
+  Future<Response> _listReports(Request req, TokenClaims c) async {
+    if (c.isStaff) throw ApiError(403, 'غير مسموح.');
+    final rows = c.isClient
+        ? await pool.execute(
+            Sql.named(
+                'SELECT doc::text FROM reports WHERE meter_id = @m ORDER BY created_at DESC LIMIT 50'),
+            parameters: {'m': c.meterId})
+        : await pool.execute(
+            'SELECT doc::text FROM reports ORDER BY created_at DESC LIMIT 300');
+    return _json({
+      'ok': true,
+      'reports': [for (final r in rows) jsonDecode(r[0] as String)],
+    });
+  }
+
+  Future<Response> _reportImage(Request req, TokenClaims c, String id) async {
+    final r = await pool.execute(
+      Sql.named('SELECT image, meter_id FROM reports WHERE id = @id'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty || r.first[0] == null) throw ApiError(404, 'لا توجد صورة.');
+    if (c.isStaff || (c.isClient && c.meterId != r.first[1])) {
+      throw ApiError(403, 'غير مسموح.');
+    }
+    return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- dismissals
+
+  /// إقالة أو إرجاع حساب: المالك للمسؤولين والموظفين، والمسؤول للموظفين بس
+  Future<Map<String, dynamic>> _dismissAccount(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, bool dismiss) async {
+    final kind = _str(b, 'kind');
+    final username = _str(b, 'username');
+    if (kind == 'admin') {
+      _need(c.isOwner);
+    } else if (kind == 'staff') {
+      _need(c.isAdmin);
+    } else {
+      throw ApiError(400, 'نوع الحساب غير صالح.');
+    }
+    final store = await _loadStore(tx, lock: true);
+    final now = formatFullTimestamp(DateTime.now().toUtc().add(const Duration(hours: 3)));
+    var found = false;
+    var name = '';
+    if (kind == 'admin') {
+      for (final a in store.adminAccounts) {
+        if (a.username == username) {
+          found = true;
+          name = a.name;
+          a.dismissedAt = dismiss ? now : '';
+          a.dismissedBy = dismiss ? c.actorLabel : '';
+          a.isActive = !dismiss;
+        }
+      }
+    } else {
+      for (final st in store.staffAccounts) {
+        if (st.username == username) {
+          found = true;
+          name = st.name;
+          st.dismissedAt = dismiss ? now : '';
+          st.dismissedBy = dismiss ? c.actorLabel : '';
+          st.isActive = !dismiss;
+        }
+      }
+    }
+    if (!found) throw ApiError(404, 'الحساب غير موجود.');
+    await _saveStore(tx, store);
+    if (dismiss) {
+      // يطلع من كل الجوالات فوراً
+      await tx.execute(
+        Sql.named('UPDATE sessions SET revoked = true WHERE role = @r AND username = @u'),
+        parameters: {'r': kind, 'u': username},
+      );
+    }
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role,
+        type: dismiss ? 'dismiss_account' : 'restore_account',
+        payload: {'kind': kind, 'username': username, 'name': name});
+    return {'username': username, 'dismissed': dismiss};
   }
 
   // ------------------------------------------------------- approvals
@@ -1621,18 +2499,51 @@ class DawadiyaApi {
       return _json({'ok': false, 'error': 'ملف التطبيق غير صالح.'}, status: 400);
     }
     final hash = sha256.convert(bytes).toString();
+    final abi = (req.headers['x-abi'] ?? '').trim();
+    if (abi.isNotEmpty && !_knownAbis.contains(abi)) {
+      return _json({'ok': false, 'error': 'نوع المعالج غير معروف.'}, status: 400);
+    }
     await pool.runTx((tx) async {
-      await tx.execute(
-        Sql.named('''
-          INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
-          VALUES (@c, @n, @apk, @h, @s)
-          ON CONFLICT (version_code) DO NOTHING
-        '''),
-        parameters: {
-          'c': code, 'n': name, 'apk': TypedValue(Type.byteArray, bytes),
-          'h': hash, 's': bytes.length,
-        },
-      );
+      if (abi.isEmpty) {
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
+            VALUES (@c, @n, @apk, @h, @s)
+            ON CONFLICT (version_code) DO NOTHING
+          '''),
+          parameters: {
+            'c': code, 'n': name, 'apk': TypedValue(Type.byteArray, bytes),
+            'h': hash, 's': bytes.length,
+          },
+        );
+      } else {
+        // نسخة لنوع معالج: الحجم والبصمة الظاهرة للمالك من نسخة 64 بت
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
+            VALUES (@c, @n, NULL, '', 0)
+            ON CONFLICT (version_code) DO NOTHING
+          '''),
+          parameters: {'c': code, 'n': name},
+        );
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_release_files (version_code, abi, apk, sha256, size)
+            VALUES (@c, @a, @apk, @h, @s)
+            ON CONFLICT (version_code, abi) DO NOTHING
+          '''),
+          parameters: {
+            'c': code, 'a': abi, 'apk': TypedValue(Type.byteArray, bytes),
+            'h': hash, 's': bytes.length,
+          },
+        );
+        if (abi == 'arm64-v8a') {
+          await tx.execute(
+            Sql.named('UPDATE app_releases SET sha256 = @h, size = @s WHERE version_code = @c AND apk IS NULL'),
+            parameters: {'c': code, 'h': hash, 's': bytes.length},
+          );
+        }
+      }
       // نخلي آخر 4 نسخ بس (والنسخة المنشورة حالياً)
       await tx.execute('''
         DELETE FROM app_releases WHERE version_code NOT IN (
@@ -1641,7 +2552,10 @@ class DawadiyaApi {
       ''');
       await appendEvent(tx,
           actor: 'GitHub', role: 'system', type: 'upload_release',
-          payload: {'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash});
+          payload: {
+            'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash,
+            if (abi.isNotEmpty) 'abi': abi,
+          });
     });
     return _json({'ok': true, 'versionCode': code, 'sha256': hash});
   }
@@ -1747,6 +2661,28 @@ class DawadiyaApi {
     return {'deleted': code};
   }
 
+  static const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
+
+  /// ملف النسخة المناسب لجوال السائل: نوع معالجه، وإلا 64 بت، وإلا الشاملة
+  Future<({List<int> apk, String sha256, int size})?> _releaseFile(
+      Session s, int code, String abi) async {
+    for (final a in [if (_knownAbis.contains(abi)) abi, 'arm64-v8a']) {
+      final r = await s.execute(
+        Sql.named('SELECT apk, sha256, size FROM app_release_files WHERE version_code = @c AND abi = @a'),
+        parameters: {'c': code, 'a': a},
+      );
+      if (r.isNotEmpty) {
+        return (apk: r.first[0] as List<int>, sha256: r.first[1] as String, size: r.first[2] as int);
+      }
+    }
+    final u = await s.execute(
+      Sql.named('SELECT apk, sha256, size FROM app_releases WHERE version_code = @c AND apk IS NOT NULL'),
+      parameters: {'c': code},
+    );
+    if (u.isEmpty) return null;
+    return (apk: u.first[0] as List<int>, sha256: u.first[1] as String, size: u.first[2] as int);
+  }
+
   /// متاحة بدون دخول: حتى شاشة الدخول تعرف إن فيه تحديث
   Future<Response> _appLatest(Request req) async {
     final r = await pool.execute('''
@@ -1759,22 +2695,24 @@ class DawadiyaApi {
     ''');
     if (r.isEmpty) return _json({'ok': true, 'versionCode': 0});
     final x = r.first;
+    final f = await _releaseFile(pool, x[0] as int, req.url.queryParameters['abi'] ?? '');
     return _json({
       'ok': true,
-      'versionCode': x[0], 'versionName': x[1], 'notes': x[2], 'size': x[3],
-      'sha256': x[4], 'forced': x[5], 'minVersionCode': m.first[0],
+      'versionCode': x[0], 'versionName': x[1], 'notes': x[2],
+      'size': f?.size ?? x[3], 'sha256': f?.sha256 ?? x[4],
+      'forced': x[5], 'minVersionCode': m.first[0],
     });
   }
 
   Future<Response> _appApk(Request req, String code) async {
+    final c = int.tryParse(code) ?? -1;
     final r = await pool.execute(
-      Sql.named('''
-        SELECT apk FROM app_releases WHERE version_code = @c AND status = 'published'
-      '''),
-      parameters: {'c': int.tryParse(code) ?? -1},
+      Sql.named("SELECT 1 FROM app_releases WHERE version_code = @c AND status = 'published'"),
+      parameters: {'c': c},
     );
-    if (r.isEmpty) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
-    final apk = r.first[0] as List<int>;
+    final f = r.isEmpty ? null : await _releaseFile(pool, c, req.url.queryParameters['abi'] ?? '');
+    if (f == null) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
+    final apk = f.apk;
     return Response.ok(apk, headers: {
       'content-type': 'application/vnd.android.package-archive',
       'content-length': '${apk.length}',
@@ -1823,6 +2761,11 @@ class DawadiyaApi {
               a.username.toLowerCase() == incoming.username.toLowerCase()) ||
           incoming.username.toLowerCase() == store.adminUsername.toLowerCase();
       if (clash) throw ApiError(409, 'اسم المستخدم مستخدم مسبقاً.');
+      if (i >= 0 && store.adminAccounts[i].isDismissed) {
+        throw ApiError(409, 'هذا المسؤول مُقال، رجّعه من أرشيف المُقالين أول.');
+      }
+      incoming.dismissedAt = '';
+      incoming.dismissedBy = '';
       final current = i >= 0 ? store.adminAccounts[i].password : '';
       incoming.password = _acceptPassword(incoming.password, current);
       if (incoming.password.isEmpty) throw ApiError(400, 'كلمة المرور مطلوبة.');
