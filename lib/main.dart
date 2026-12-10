@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'billing_ledger.dart';
 import 'permissions_and_meters.dart';
@@ -114,6 +115,8 @@ Future<void> main() async {
 ThemeData buildDawadiyaTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   return ThemeData(
+    // نصوص المساعدة والأخطاء تنزل سطر ثاني بدل ما تنقطع
+    inputDecorationTheme: const InputDecorationTheme(helperMaxLines: 3, errorMaxLines: 3),
     useMaterial3: true,
     brightness: brightness,
     colorSchemeSeed: DawadiyaColors.blue,
@@ -390,6 +393,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   // الربط بالسيرفر (اختياري): null حتى يجهز
   ServerSync? _sync;
   AppUpdater? _updater;
+  String _appVersion = '';
+  bool _netChecked = false;
   bool _updatePromptShown = false;
   bool _forcedUpdateOpen = false;
   bool _announcementOpen = false;
@@ -422,7 +427,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     };
     await sync.load();
     _sync = sync;
-    if (sync.loggedIn) sync.pull();
+    if (sync.loggedIn) {
+      sync.pull();
+    } else if (sync.enabled) {
+      sync.testConnection().then((_) {
+        if (mounted) setState(() => _netChecked = true);
+      });
+    }
     _checkForUpdate();
   }
 
@@ -477,6 +488,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadStore().then((_) => _initServerSync());
+    PackageInfo.fromPlatform().then((i) {
+      if (mounted) setState(() => _appVersion = i.version);
+    }).catchError((_) {});
     _refreshBioAccounts();
     _loadRememberedLogin();
     _lockTicker = Timer.periodic(const Duration(seconds: 1), (t) {

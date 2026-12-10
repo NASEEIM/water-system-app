@@ -210,10 +210,11 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
               subtitle: 'تتطلب كلمة المرور الحالية',
               onTap: () => _openChangeOwnPasswordDialog(_session!),
             ),
+            _biometricTile(setLocal),
             SettingsTile(
               icon: Icons.devices,
               title: 'الجلسات',
-              subtitle: 'الأجهزة المسجّل دخولها بحسابك الآن',
+              subtitle: 'الجوالات المسجّل دخولها بحسابك الآن',
               onTap: _openSessionsPage,
             ),
           ],
@@ -225,7 +226,7 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
           SettingsTile(
             icon: Icons.devices,
             title: 'الجلسات',
-            subtitle: 'الأجهزة المسجّل دخولها الآن',
+            subtitle: 'الجوالات المسجّل دخولها الآن',
             onTap: _openSessionsPage,
           ),
           SettingsTile(
@@ -243,6 +244,18 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
             subtitle: 'تتطلب كلمة المرور الحالية',
             onTap: () => _openChangeOwnPasswordDialog(_session!),
           ),
+          SettingsTile(
+            icon: Icons.key_outlined,
+            title: 'رمز الاستعادة',
+            subtitle: _store.ownerRecoveryCode.isNotEmpty
+                ? 'مفعّل ✅ — تقدر تغيّره'
+                : 'غير مفعّل — يحميك لو نسيت كلمة المرور',
+            onTap: () async {
+              await _promptRecoveryCode();
+              setLocal(() {});
+            },
+          ),
+          _biometricTile(setLocal),
           SettingsTile(
             icon: Icons.email_outlined,
             title: 'البريد الإلكتروني',

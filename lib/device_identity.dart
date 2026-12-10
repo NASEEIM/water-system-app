@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DeviceIdentity {
@@ -32,6 +33,17 @@ class DeviceIdentity {
   static Future<String> label() async {
     if (_label != null) return _label!;
     var v = '';
+    // اسم الجوال من إعداداته (نفس «حول الهاتف»)، وإلا الشركة والموديل
+    try {
+      if (Platform.isAndroid) {
+        final n = await const MethodChannel('dawadiya/device').invokeMethod<String>('deviceName');
+        v = (n ?? '').trim();
+      }
+    } catch (_) {}
+    if (v.isNotEmpty) {
+      _label = v.length > 60 ? v.substring(0, 60) : v;
+      return _label!;
+    }
     try {
       if (Platform.isAndroid) {
         final a = await DeviceInfoPlugin().androidInfo;

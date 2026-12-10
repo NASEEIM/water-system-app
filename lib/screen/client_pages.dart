@@ -252,7 +252,6 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
   // ---------------- معلوماتي الخاصة ----------------
   Future<void> _openMyInfoPage(MeterRecord meter) {
     final phoneCtrl = TextEditingController(text: meter.phone);
-    final emailCtrl = TextEditingController(text: meter.email);
     return _pushThemedPage('معلوماتي الخاصة', 'بياناتك وخلفية بطاقتك', (setLocal) {
       Future<void> setBg({String image = '', String preset = ''}) async {
         meter.avatarImagePath = image;
@@ -374,22 +373,11 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'البريد الإلكتروني',
-                    helperText: 'يُستخدم لاستعادة كلمة المرور عند نسيانها',
-                    prefixIcon: Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: () async {
                     final newPhone = phoneCtrl.text.trim();
-                    final newEmail = emailCtrl.text.trim();
+                    final newEmail = meter.email;
                     if (newEmail.isNotEmpty &&
                         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(newEmail)) {
                       _showSnack('البريد الإلكتروني غير صحيح.', isError: true);
@@ -436,12 +424,6 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
                 ),
               ],
             ),
-          ),
-          SettingsTile(
-            icon: Icons.lock,
-            title: 'تغيير كلمة المرور',
-            subtitle: 'يتطلب كلمة المرور الحالية',
-            onTap: () => _openChangeOwnPasswordDialog(_session!),
           ),
         ],
       );

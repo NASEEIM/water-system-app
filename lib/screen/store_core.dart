@@ -138,15 +138,9 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
   }
 
   /// بعد مسح بيانات التجربة: نشيل سجلات العملاء والعدادات والمحافظ
+  /// بعد مسح بيانات التجربة: سجل الرقابة يبدأ من جديد (يبقى سطر المسح بس)
   void _clearTestLogs() {
-    const meterCats = {
-      'meter_add', 'meter_archive', 'meter_edit', 'meter_replace', 'payment', 'wallet_recharge'
-    };
-    _store.logs.removeWhere((e) =>
-        meterCats.contains(e.category) ||
-        _isAdminOwnPasswordLog(e) ||
-        (e.category == 'password' &&
-            !(e.actor == 'المالك' || e.actor.startsWith('المسؤول') || e.actor.startsWith('موظف'))));
+    _store.logs.clear();
   }
 
   void _addLog({

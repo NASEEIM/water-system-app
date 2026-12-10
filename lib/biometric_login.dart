@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'secure_store.dart';
@@ -127,14 +128,47 @@ class BiometricLogin {
     if (changed) await _save(list);
   }
 
+  /// ليش البصمة ما تشتغل على هذا الجوال؟ (null = تشتغل)
+  static Future<String?> problem() async {
+    try {
+      if (!await _auth.isDeviceSupported()) return 'جوالك ما يدعم البصمة.';
+      if (!await _auth.canCheckBiometrics) {
+        return 'ما فيه بصمة مسجّلة في جوالك. سجّلها من إعدادات الجوال ← الأمان ← البصمة.';
+      }
+      if ((await _auth.getAvailableBiometrics()).isEmpty) {
+        return 'ما فيه بصمة مسجّلة في جوالك. سجّلها من إعدادات الجوال ← الأمان ← البصمة.';
+      }
+      return null;
+    } catch (e) {
+      return 'تعذّر تشغيل البصمة على هذا الجوال ($e).';
+    }
+  }
+
+  /// آخر سبب فشل للبصمة (للعرض)
+  static String lastError = '';
+
   /// يطلب البصمة. true = نجحت
   static Future<bool> authenticate(String reason) async {
+    lastError = '';
     try {
-      return await _auth.authenticate(
+      final ok = await _auth.authenticate(
         localizedReason: reason,
         options: const AuthenticationOptions(biometricOnly: true, stickyAuth: true),
       );
-    } catch (_) {
+      if (!ok) lastError = '';
+      return ok;
+    } on PlatformException catch (e) {
+      lastError = switch (e.code) {
+        'NotEnrolled' => 'ما فيه بصمة مسجّلة في جوالك. سجّلها من إعدادات الجوال.',
+        'LockedOut' => 'محاولات كثيرة. انتظر شوي وجرّب البصمة مرة ثانية.',
+        'PermanentlyLockedOut' => 'البصمة مقفلة. افتح قفل الجوال بالرمز وبعدها جرّب.',
+        'PasscodeNotSet' => 'لازم تحط رمز قفل للجوال قبل البصمة.',
+        'NotAvailable' => 'البصمة غير متاحة على هذا الجوال الحين.',
+        _ => 'تعذّرت البصمة: ${e.message ?? e.code}',
+      };
+      return false;
+    } catch (e) {
+      lastError = 'تعذّرت البصمة: $e';
       return false;
     }
   }
