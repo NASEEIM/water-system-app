@@ -1987,6 +1987,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       _store.maintenanceExpenses.clear();
       _store.depositSubmissions.clear();
     }
+    _clearTestLogs();
     _addLog(
       category: 'general',
       monthKey: _currentMonthLabel,
@@ -3046,6 +3047,23 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     }
     await _saveStore(persistOnly: true);
     return true;
+  }
+
+  static bool _isAdminOwnPasswordLog(AuditLogEntry e) =>
+      e.category == 'password' &&
+      e.title == 'تغيير كلمة المرور' &&
+      (e.actor == 'المالك' || e.actor.startsWith('المسؤول'));
+
+  /// بعد مسح بيانات التجربة: نشيل سجلات العملاء والعدادات والمحافظ
+  void _clearTestLogs() {
+    const meterCats = {
+      'meter_add', 'meter_archive', 'meter_edit', 'meter_replace', 'payment', 'wallet_recharge'
+    };
+    _store.logs.removeWhere((e) =>
+        meterCats.contains(e.category) ||
+        _isAdminOwnPasswordLog(e) ||
+        (e.category == 'password' &&
+            !(e.actor == 'المالك' || e.actor.startsWith('المسؤول') || e.actor.startsWith('موظف'))));
   }
 
   void _addLog({
@@ -9139,7 +9157,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 }
                 _sync?.send('change_password',
                     {'oldPassword': oldP, 'newPassword': newP});
-                _addLog(
+                // المسؤولون والمالك: تغيير كلمة مرورهم ما يظهر في سجل الرقابة
+                if (s.role != UserRoleType.admin) _addLog(
                   category: 'password',
                   monthKey: _selectedMonthFilter,
                   title: 'تغيير كلمة المرور',
@@ -13355,6 +13374,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         // دخول وخروج المسؤول لا يظهران في الرقابة (مكانهما الجلسات)
         .where((e) => !(e.title.startsWith('تسجيل دخول المسؤول') ||
             e.title.startsWith('تسجيل خروج المسؤول')))
+        // تغيير المسؤول أو المالك لكلمة مروره ما يظهر هنا
+        .where((e) => !_isAdminOwnPasswordLog(e))
         // تحركات المالك ما تظهر للمسؤولين
         .where((e) => (_session?.isOwner ?? false) || !_isOwnerTrace(e.actor, e.title))
         .toList();
