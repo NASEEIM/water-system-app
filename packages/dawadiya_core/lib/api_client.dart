@@ -123,6 +123,7 @@ class DawadiyaApiClient {
   Future<ApiResponse> deposits() => _send('GET', '/api/deposits');
 
   Future<ApiResponse> announcements() => _send('GET', '/api/announcements');
+  Future<ApiResponse> approvals() => _send('GET', '/api/approvals');
   Future<ApiResponse> appLatest() => _send('GET', '/api/app/latest');
   Future<ApiResponse> releases() => _send('GET', '/api/releases');
 

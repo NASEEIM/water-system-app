@@ -6930,8 +6930,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       _showSnack('يوجد طلب مماثل بانتظار موافقة المالك.', isError: true);
       return false;
     }
+    final reqId = 'REQ${DateTime.now().microsecondsSinceEpoch}';
     _store.approvalRequests.insert(0, {
-      'id': 'REQ${DateTime.now().microsecondsSinceEpoch}',
+      'id': reqId,
       'type': type,
       'title': title,
       'params': params,
@@ -6939,6 +6940,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       'date': formatFullTimestamp(DateTime.now()),
       'status': 'pending',
     });
+    // مع السيرفر: الطلب يوصل جوال المالك فوراً، وهو يوافق من جواله
+    _sync?.send('request_approval',
+        {'id': reqId, 'type': type, 'title': title, 'params': params});
     _addLog(
       category: 'admin_ops',
       monthKey: _selectedMonthFilter,
@@ -7019,6 +7023,28 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   Future<void> _decideApproval(Map<String, dynamic> r, bool approve) async {
     final s = _session;
     if (s == null || !s.isOwner) return;
+    // مع السيرفر: السيرفر ينفذ العملية نفسها بعد الموافقة
+    final sync = _sync;
+    if (sync != null && sync.loggedIn) {
+      final err = await sync.sendNow('decide_approval', {'id': r['id'], 'approve': approve});
+      if (err != null) {
+        _showSnack(err, isError: true);
+        await sync.pull();
+        return;
+      }
+      await sync.pull(full: true);
+      _addLog(
+        category: 'admin_ops',
+        monthKey: _selectedMonthFilter,
+        title: '${approve ? 'موافقة' : 'رفض'} المالك — ${r['title']}',
+        details: 'طلب ${r['requestedBy']}.',
+        actor: 'المالك',
+      );
+      await _saveStore(persistOnly: true);
+      if (mounted) setState(() {});
+      _showSnack(approve ? 'تمت الموافقة والتنفيذ ✅' : 'تم رفض الطلب.');
+      return;
+    }
     if (approve) {
       final p = Map<String, dynamic>.from(r['params'] as Map);
       MeterRecord? meterById(String? id) {

@@ -64,6 +64,8 @@ class ServerSync {
   Map<String, String> imageIds = {};
   // تنبيهات العملاء، واللي شافها هذا الجوال
   List<Announcement> announcements = [];
+  // طلبات الموافقة اللي عرفناها (عشان ننبه المالك بالجديد بس)
+  Set<String>? _knownApprovals;
   Set<String> seenAnnouncements = {};
 
   Timer? _timer;
@@ -383,6 +385,11 @@ class ServerSync {
         'confirm_deposit': 'اعتماد شحن',
         'reject_deposit': 'رفض شحن',
         'change_password': 'تغيير كلمة المرور',
+        'request_approval': 'طلب موافقة المالك',
+        'decide_approval': 'قرار المالك',
+        'save_announcement': 'تنبيه العملاء',
+        'end_announcement': 'إنهاء تنبيه',
+        'upload_expense_image': 'صورة صيانة',
         'save_expense': 'مصروف صيانة',
         'delete_expense': 'حذف مصروف صيانة',
       }[type] ??
@@ -648,6 +655,41 @@ class ServerSync {
         final d = await api.deposits();
         if (d.ok) {
           await _applyDeposits(store, (d.body['deposits'] as List?) ?? const []);
+          changed = true;
+        }
+      }
+
+      if (isAdminRole) {
+        final ap = await api.approvals();
+        if (ap.ok) {
+          final list = [
+            for (final e in (ap.body['approvals'] as List?) ?? const [])
+              Map<String, dynamic>.from(e as Map)
+          ];
+          // طلبات لسا في الطابور (ما وصلت السيرفر) تبقى ظاهرة
+          for (final o in outbox.ops) {
+            if (o.type == 'request_approval' &&
+                !list.any((x) => x['id'] == o.body['id'])) {
+              list.insert(0, {
+                ...o.body,
+                'status': 'pending',
+                'requestedBy': 'أنت (بانتظار الإرسال)',
+              });
+            }
+          }
+          if (role == 'owner') {
+            final pending = {for (final a in list) if (a['status'] == 'pending') a['id'] as String};
+            final known = _knownApprovals;
+            if (known != null) {
+              for (final a in list) {
+                if (a['status'] == 'pending' && !known.contains(a['id'])) {
+                  notify('طلب موافقة جديد: ${a['title']} (${a['requestedBy']})');
+                }
+              }
+            }
+            _knownApprovals = {...?known, ...pending};
+          }
+          store.approvalRequests = list;
           changed = true;
         }
       }

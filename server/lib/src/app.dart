@@ -143,6 +143,7 @@ class DawadiyaApi {
       ..get('/api/me', _guard(_me))
       ..get('/api/changes', _guard(_changes))
       ..get('/api/announcements', _guard(_announcements))
+      ..get('/api/approvals', _guard(_approvals))
       ..get('/api/app/latest', _appLatest)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
@@ -693,6 +694,12 @@ class DawadiyaApi {
       case 'end_announcement':
         _need(c.isAdmin);
         return _endAnnouncement(tx, c, b);
+      case 'request_approval':
+        _need(c.role == 'admin');
+        return _requestApproval(tx, c, b);
+      case 'decide_approval':
+        _need(c.isOwner);
+        return _decideApproval(tx, c, b);
       case 'delete_meter':
         _need(c.isOwner);
         return _deleteMeter(tx, c, b);
@@ -1291,6 +1298,114 @@ class DawadiyaApi {
     );
     if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
     return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- approvals
+
+  /// العمليات اللي يطلبها المسؤول وينفذها السيرفر بعد موافقة المالك
+  static const _approvalTypes = {'cancel_month_payments', 'delete_staff'};
+
+  Future<Map<String, dynamic>> _requestApproval(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(id)) {
+      throw ApiError(400, 'رقم الطلب غير صالح.');
+    }
+    final type = _str(b, 'type');
+    if (!_approvalTypes.contains(type)) throw ApiError(400, 'نوع الطلب غير مدعوم.');
+    final title = _str(b, 'title');
+    final params = b['params'];
+    if (params is! Map) throw ApiError(400, 'تفاصيل الطلب مطلوبة.');
+    final p = Map<String, dynamic>.from(params);
+    // نتأكد إن الطلب صالح قبل ما يوصل المالك
+    if (type == 'cancel_month_payments') {
+      final m = await _loadMeter(tx, _str(p, 'meterId'));
+      final err = MeterRecord.fromJson(m.toJson()).cancelMonthPayments(_month(p, 'month'));
+      if (err != null) throw ApiError(409, err);
+    } else {
+      final store = await _loadStore(tx);
+      final u = _str(p, 'username');
+      if (!store.staffAccounts.any((s) => s.username == u)) {
+        throw ApiError(404, 'الموظف غير موجود.');
+      }
+    }
+    final dup = await tx.execute(
+      Sql.named('''
+        SELECT 1 FROM approval_requests
+        WHERE status = 'pending' AND doc->>'type' = @t AND doc->'params' = @p::jsonb
+      '''),
+      parameters: {'t': type, 'p': jsonEncode(p)},
+    );
+    if (dup.isNotEmpty) throw ApiError(409, 'يوجد طلب مماثل بانتظار موافقة المالك.');
+    final doc = {
+      'id': id,
+      'type': type,
+      'title': title,
+      'params': p,
+      'requestedBy': c.actorLabel,
+      'requestedByUser': c.username,
+      'date': formatFullTimestamp(DateTime.now().toUtc().add(const Duration(hours: 3))),
+      'status': 'pending',
+    };
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO approval_requests (id, doc) VALUES (@id, @doc::jsonb)
+        ON CONFLICT (id) DO NOTHING
+      '''),
+      parameters: {'id': id, 'doc': jsonEncode(doc)},
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'request_approval',
+        payload: {'id': id, 'type': type, 'title': title});
+    return {'approval': doc};
+  }
+
+  /// المالك يوافق (والسيرفر ينفذ العملية بنفسه) أو يرفض
+  Future<Map<String, dynamic>> _decideApproval(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    final approve = b['approve'] == true;
+    final r = await tx.execute(
+      Sql.named('SELECT doc::text, status FROM approval_requests WHERE id = @id FOR UPDATE'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'الطلب غير موجود.');
+    if (r.first[1] != 'pending') throw ApiError(409, 'تم البت في هذا الطلب مسبقاً.');
+    final doc = jsonDecode(r.first[0] as String) as Map<String, dynamic>;
+    Map<String, dynamic>? result;
+    if (approve) {
+      final p = Map<String, dynamic>.from(doc['params'] as Map);
+      switch (doc['type']) {
+        case 'cancel_month_payments':
+          result = await _cancelPayments(tx, c, p);
+        case 'delete_staff':
+          result = await _deleteStaff(tx, c, p);
+      }
+    }
+    doc['status'] = approve ? 'approved' : 'rejected';
+    doc['decidedAt'] = formatFullTimestamp(DateTime.now().toUtc().add(const Duration(hours: 3)));
+    final note = _str(b, 'note', required: false);
+    if (note.isNotEmpty) doc['note'] = note;
+    await tx.execute(
+      Sql.named('UPDATE approval_requests SET doc = @doc::jsonb, status = @s WHERE id = @id'),
+      parameters: {'id': id, 'doc': jsonEncode(doc), 's': doc['status']},
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'decide_approval',
+        payload: {'id': id, 'type': doc['type'], 'approve': approve});
+    return {'approval': doc, if (result != null) ...result};
+  }
+
+  /// المالك يشوف كل الطلبات، والمسؤول طلباته هو
+  Future<Response> _approvals(Request req, TokenClaims c) async {
+    if (!c.isAdmin) throw ApiError(403, 'غير مسموح.');
+    final rows = await pool.execute(
+        'SELECT doc::text FROM approval_requests ORDER BY created_at DESC LIMIT 100');
+    final all = [for (final r in rows) jsonDecode(r[0] as String) as Map<String, dynamic>];
+    final out = c.isOwner
+        ? all
+        : [for (final a in all) if (a['requestedByUser'] == c.username) a];
+    return _json({'ok': true, 'approvals': out});
   }
 
   // ------------------------------------------------------- owner: delete

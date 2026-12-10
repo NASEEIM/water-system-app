@@ -164,6 +164,15 @@ const List<String> kMigrations = [
     deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )
   ''',
+  // طلبات موافقة المالك (المسؤول يطلب، المالك يوافق من جواله)
+  '''
+  CREATE TABLE IF NOT EXISTS approval_requests (
+    id TEXT PRIMARY KEY,
+    doc JSONB NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
   // تنبيهات العملاء (عطل، صيانة، إعلان)
   '''
   CREATE TABLE IF NOT EXISTS announcements (
