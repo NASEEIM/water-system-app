@@ -448,6 +448,7 @@ class DawadiyaApi {
         // الأسماء غير الموجودة ما تنحفظ في الأقفال (القفل عليها بالجهاز والشبكة)
         int? left;
         var lockedNow = false;
+        var deviceLocked = false;
         if (known) {
           final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
           lock.failedAttempts += 1;
@@ -468,6 +469,7 @@ class DawadiyaApi {
             dl.lockedUntil = DateTime.now().add(_lockDuration(dl.escalationLevel));
             dl.failedAttempts = 0;
             lockedNow = true;
+            deviceLocked = true;
           } else {
             final dLeft = deviceFailLimit - dl.failedAttempts;
             if (left == null || dLeft < left) left = dLeft;
@@ -493,7 +495,7 @@ class DawadiyaApi {
               'account': known ? lockKey : '(غير موجود)',
               if (deviceLabel.isNotEmpty) 'device': deviceLabel,
             });
-        if (lockedNow) return {'locked': true, 'minutes': 30};
+        if (lockedNow) return {'locked': true, 'minutes': 30, 'device': deviceLocked};
         return {'failed': true, 'left': left};
       }
 
@@ -593,7 +595,7 @@ class DawadiyaApi {
         FROM sessions WHERE NOT revoked AND expires_at > now() AND $where
         ORDER BY last_seen DESC LIMIT 100
       '''),
-      parameters: {'u': c.username},
+      parameters: c.isOwner ? null : {'u': c.username},
     );
     final failures = <Map<String, dynamic>>[];
     if (c.isAdmin) {
