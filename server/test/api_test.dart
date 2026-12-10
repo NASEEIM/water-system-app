@@ -645,4 +645,51 @@ void main() {
     await login({'type': 'admin', 'username': 'admin', 'password': '1234'});
     // (سلامة السجل بعد الحذف والمسح مفحوصة في المحاكاة؛ هنا اختبار سابق يتلاعب بالسجل قصداً)
   });
+
+  test('طلبات الموافقة: المسؤول يطلب، والمالك يوافق من جواله والسيرفر ينفذ', () async {
+    final mj = await cmd(admin, 'create_meter',
+        {'id': 'M-apr-1', 'meterNumber': '9101', 'clientName': 'موافقة', 'password': '5813'});
+    expect(mj['meter']['id'], 'M-apr-1');
+    await cmd(admin, 'record_reading', {'meterId': 'M-apr-1', 'month': jan, 'reading': 4});
+    await cmd(admin, 'pay', {'meterId': 'M-apr-1', 'amount': 100, 'month': jan});
+
+    // المسؤول ما يلغي مباشرة، يطلب
+    await cmd(admin, 'cancel_month_payments', {'meterId': 'M-apr-1', 'month': jan},
+        expectStatus: 403);
+    final req = {
+      'id': 'REQ-apr-1', 'type': 'cancel_month_payments', 'title': 'إلغاء دفعات يناير',
+      'params': {'meterId': 'M-apr-1', 'month': jan},
+    };
+    await cmd(admin, 'request_approval', req);
+    await cmd(admin, 'request_approval', {...req, 'id': 'REQ-apr-2'}, expectStatus: 409);
+    await cmd(owner, 'request_approval', {...req, 'id': 'REQ-apr-3'}, expectStatus: 403);
+    await cmd(admin, 'request_approval',
+        {...req, 'id': 'REQ-apr-4', 'type': 'wipe_test_data'}, expectStatus: 400);
+
+    // المالك يشوفه، والموظف ما يشوف الطلبات
+    var (s, j) = await call('GET', '/api/approvals', token: owner);
+    expect((j['approvals'] as List).cast<Map>().any((a) => a['id'] == 'REQ-apr-1'), isTrue);
+    expect((await call('GET', '/api/approvals', token: staff)).$1, 403);
+
+    // المسؤول ما يقرر، والمالك يوافق والسيرفر ينفذ
+    await cmd(admin, 'decide_approval', {'id': 'REQ-apr-1', 'approve': true}, expectStatus: 403);
+    final d = await cmd(owner, 'decide_approval', {'id': 'REQ-apr-1', 'approve': true});
+    expect(d['approval']['status'], 'approved');
+    final m = MeterRecord.fromJson({...(d['meter']['doc'] as Map<String, dynamic>), 'password': ''});
+    expect(m.paidForMonth(jan), 0, reason: 'السيرفر ألغى الدفعات بنفسه');
+    await cmd(owner, 'decide_approval', {'id': 'REQ-apr-1', 'approve': true}, expectStatus: 409);
+
+    // المسؤول يشوف إن طلبه انقبل
+    (s, j) = await call('GET', '/api/approvals', token: admin);
+    expect((j['approvals'] as List).cast<Map>().firstWhere((a) => a['id'] == 'REQ-apr-1')['status'],
+        'approved');
+
+    // رفض طلب حذف موظف: الموظف يبقى
+    await cmd(admin, 'request_approval', {
+      'id': 'REQ-apr-5', 'type': 'delete_staff', 'title': 'حذف علي',
+      'params': {'username': 'ali'},
+    });
+    await cmd(owner, 'decide_approval', {'id': 'REQ-apr-5', 'approve': false});
+    await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
+  });
 }
