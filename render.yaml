@@ -30,3 +30,6 @@ services:
       # مفتاح رفع نسخ التطبيق من GitHub (نفس قيمة سر RELEASE_UPLOAD_TOKEN في GitHub)
       - key: RELEASE_UPLOAD_TOKEN
         sync: false
+      # مفتاح المساعد الذكي (Claude API) — بدونه المساعد غير مفعّل
+      - key: ANTHROPIC_API_KEY
+        sync: false
