@@ -622,9 +622,11 @@ class DawadiyaApi {
       meterUsername: number,
       meterNumber: number,
       phone: _str(b, 'phone', required: false),
-      password: pass.length >= 4
-          ? PasswordSecurityUtil.hashPassword(pass)
-          : PasswordSecurityUtil.default1111,
+      password: PasswordSecurityUtil.isHashed(pass)
+          ? pass
+          : (pass.length >= 4
+              ? PasswordSecurityUtil.hashPassword(pass)
+              : PasswordSecurityUtil.default1111),
       tariffPerUnit: store.defaultUnitPrice,
       billedMonths: [],
     )

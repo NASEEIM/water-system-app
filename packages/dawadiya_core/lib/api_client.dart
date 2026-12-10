@@ -1,0 +1,339 @@
+// الاتصال بسيرفر مياه الداودية من التطبيق (كود Dart نقي، يُختبر مع السيرفر).
+//
+// - DawadiyaApiClient: طلبات الشبكة.
+// - SyncOutbox: طابور العمليات. كل عملية لها رقم فريد opId، فإذا انقطعت
+//   الشبكة تبقى في الطابور وتُرسل لاحقاً بدون أن تتكرر على السيرفر.
+// - ServerMerge: دمج بيانات السيرفر في البيانات المحلية، وحساب التعديلات
+//   غير المالية التي يجب إرسالها.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:http/http.dart' as http;
+
+import 'dawadiya_core.dart';
+
+class ApiResponse {
+  final int status; // 0 = تعذّر الاتصال
+  final Map<String, dynamic> body;
+  const ApiResponse(this.status, this.body);
+
+  bool get ok => status >= 200 && status < 300 && body['ok'] == true;
+  bool get isNetworkError => status == 0;
+  bool get isAuthError => status == 401;
+  bool get isServerError => status >= 500;
+
+  String get error {
+    final e = body['error'];
+    if (e != null && e.toString().isNotEmpty) return e.toString();
+    if (status == 0) return 'تعذّر الاتصال بالسيرفر. تحقق من الإنترنت.';
+    return 'خطأ غير متوقع من السيرفر ($status).';
+  }
+}
+
+class DawadiyaApiClient {
+  String baseUrl;
+  String? token;
+  final http.Client _http;
+  final Duration timeout;
+
+  DawadiyaApiClient(
+    String baseUrl, {
+    http.Client? client,
+    this.token,
+    // الخدمة المجانية قد تحتاج حتى دقيقة لتصحو من النوم
+    this.timeout = const Duration(seconds: 75),
+  })  : baseUrl = _clean(baseUrl),
+        _http = client ?? http.Client();
+
+  static String _clean(String url) {
+    var u = url.trim();
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u;
+  }
+
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri.parse('$baseUrl$path').replace(queryParameters: query);
+
+  Map<String, String> get _headers => {
+        'content-type': 'application/json; charset=utf-8',
+        if (token != null) 'authorization': 'Bearer $token',
+      };
+
+  Future<ApiResponse> _send(String method, String path,
+      {Map<String, dynamic>? body, Map<String, String>? query}) async {
+    try {
+      final req = http.Request(method, _uri(path, query))..headers.addAll(_headers);
+      if (body != null) req.body = jsonEncode(body);
+      final streamed = await _http.send(req).timeout(timeout);
+      final res = await http.Response.fromStream(streamed);
+      Map<String, dynamic> json;
+      try {
+        final d = jsonDecode(utf8.decode(res.bodyBytes));
+        json = d is Map<String, dynamic> ? d : <String, dynamic>{};
+      } catch (_) {
+        json = <String, dynamic>{};
+      }
+      return ApiResponse(res.statusCode, json);
+    } on TimeoutException {
+      return const ApiResponse(0, {'error': 'انتهت مهلة الاتصال بالسيرفر.'});
+    } catch (_) {
+      return const ApiResponse(0, {});
+    }
+  }
+
+  Future<bool> health() async => (await _send('GET', '/health')).ok;
+
+  /// type: admin | staff | client
+  Future<ApiResponse> login({
+    required String type,
+    required String password,
+    String username = '',
+    String pin = '',
+    String meterNumber = '',
+    String clientName = '',
+  }) async {
+    final r = await _send('POST', '/api/auth/login', body: {
+      'type': type,
+      'username': username,
+      'password': password,
+      'pin': pin,
+      'meterNumber': meterNumber,
+      'clientName': clientName,
+    });
+    if (r.ok) token = r.body['token'] as String?;
+    return r;
+  }
+
+  Future<ApiResponse> logout() async {
+    final r = await _send('POST', '/api/auth/logout');
+    token = null;
+    return r;
+  }
+
+  Future<ApiResponse> me() => _send('GET', '/api/me');
+  Future<ApiResponse> settings() => _send('GET', '/api/settings');
+  Future<ApiResponse> meters({int since = 0}) =>
+      _send('GET', '/api/meters', query: {'since': '$since'});
+  Future<ApiResponse> meter(String id) =>
+      _send('GET', '/api/meters/${Uri.encodeComponent(id)}');
+  Future<ApiResponse> deposits() => _send('GET', '/api/deposits');
+  Future<ApiResponse> events({int limit = 100}) =>
+      _send('GET', '/api/events', query: {'limit': '$limit'});
+  Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');
+
+  Future<List<int>?> depositImage(String id) async {
+    try {
+      final res = await _http
+          .get(_uri('/api/deposits/${Uri.encodeComponent(id)}/image'), headers: _headers)
+          .timeout(timeout);
+      return res.statusCode == 200 ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<ApiResponse> command(String type, Map<String, dynamic> body,
+          {required String opId}) =>
+      _send('POST', '/api/commands/$type', body: {...body, 'opId': opId});
+
+  void close() => _http.close();
+}
+
+/// عملية تنتظر الإرسال
+class PendingOp {
+  final String opId;
+  final String type;
+  final Map<String, dynamic> body;
+  final String? meterId;
+  final String createdAt;
+  int attempts;
+  String lastError;
+
+  PendingOp({
+    required this.opId,
+    required this.type,
+    required this.body,
+    this.meterId,
+    required this.createdAt,
+    this.attempts = 0,
+    this.lastError = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'opId': opId,
+        'type': type,
+        'body': body,
+        'meterId': meterId,
+        'createdAt': createdAt,
+        'attempts': attempts,
+        'lastError': lastError,
+      };
+
+  factory PendingOp.fromJson(Map<String, dynamic> j) => PendingOp(
+        opId: j['opId'] as String,
+        type: j['type'] as String,
+        body: Map<String, dynamic>.from(j['body'] as Map),
+        meterId: j['meterId'] as String?,
+        createdAt: (j['createdAt'] ?? '').toString(),
+        attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+        lastError: (j['lastError'] ?? '').toString(),
+      );
+}
+
+enum OpResult { done, rejected }
+
+class OpOutcome {
+  final PendingOp op;
+  final OpResult result;
+  final ApiResponse response;
+  const OpOutcome(this.op, this.result, this.response);
+}
+
+class FlushReport {
+  final List<OpOutcome> outcomes;
+  final bool stoppedOffline; // انقطعت الشبكة: الباقي ينتظر
+  final bool needsLogin; // انتهت الجلسة
+  const FlushReport(this.outcomes, {this.stoppedOffline = false, this.needsLogin = false});
+}
+
+class SyncOutbox {
+  final List<PendingOp> ops;
+  SyncOutbox([List<PendingOp>? ops]) : ops = ops ?? [];
+
+  static String newOpId() {
+    final r = Random.secure();
+    final rand = List.generate(8, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return 'op-${DateTime.now().toUtc().microsecondsSinceEpoch}-$rand';
+  }
+
+  PendingOp add(String type, Map<String, dynamic> body, {String? meterId}) {
+    final op = PendingOp(
+      opId: newOpId(),
+      type: type,
+      body: body,
+      meterId: meterId,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    ops.add(op);
+    return op;
+  }
+
+  bool get isEmpty => ops.isEmpty;
+  int get length => ops.length;
+
+  /// يرسل العمليات بالترتيب. يتوقف عند انقطاع الشبكة أو خطأ السيرفر
+  /// (تبقى العمليات لإعادة المحاولة بنفس الرقم)، ويحذف ما نُفّذ أو رُفض.
+  Future<FlushReport> flush(DawadiyaApiClient api) async {
+    final outcomes = <OpOutcome>[];
+    while (ops.isNotEmpty) {
+      final op = ops.first;
+      op.attempts++;
+      final res = await api.command(op.type, op.body, opId: op.opId);
+      if (res.isNetworkError || res.isServerError) {
+        op.lastError = res.error;
+        return FlushReport(outcomes, stoppedOffline: true);
+      }
+      if (res.isAuthError) {
+        op.lastError = res.error;
+        return FlushReport(outcomes, needsLogin: true);
+      }
+      ops.removeAt(0);
+      outcomes.add(OpOutcome(op, res.ok ? OpResult.done : OpResult.rejected, res));
+    }
+    return FlushReport(outcomes);
+  }
+
+  List<Map<String, dynamic>> toJson() => ops.map((e) => e.toJson()).toList();
+
+  factory SyncOutbox.fromJson(Object? j) => SyncOutbox(j is List
+      ? j.map((e) => PendingOp.fromJson(Map<String, dynamic>.from(e as Map))).toList()
+      : []);
+}
+
+class ServerMerge {
+  // حقول تخص الجهاز نفسه ولا تأتي من السيرفر
+  static const localMeterKeys = {'avatarImagePath'};
+
+  // حقول غير مالية يرسلها التطبيق للسيرفر عند تعديلها
+  static const adminMeterKeys = {
+    'clientName', 'meterUsername', 'phone', 'email', 'invoiceNote',
+    'monthNotes', 'notifications', 'avatarPreset', 'monthAlerts',
+    'accountNumber', 'zoneName', 'squareName', 'collectorName',
+    'collectorPhone', 'disconnectionWarning', 'physicalDeviceSerial',
+    'receiptSerial',
+  };
+  static const clientMeterKeys = {'phone', 'email', 'avatarPreset', 'notifications'};
+
+  static const adminSettingKeys = {
+    'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
+    'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
+    'customPaymentAccount', 'supportConfig', 'maintenanceExpenses',
+  };
+  static const ownerSettingKeys = {
+    'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
+  };
+
+  // لا يكتب السيرفر فوقها أبداً (أسرار أو بيانات خاصة بهذا الجهاز)
+  static const localStoreKeys = {
+    'adminPassword', 'adminTwoFactorPin', 'accountLocks', 'securityLock',
+    'meters', 'logs', 'adminAvatarPath', 'lastBackupAt', 'approvalRequests',
+    'adminSessions', 'securityEvents', 'depositSubmissions',
+  };
+
+  /// يضع نسخة السيرفر من العداد مكان المحلية (مع الحفاظ على حقول الجهاز)
+  static MeterRecord applyMeterDoc(List<MeterRecord> meters, Map<String, dynamic> doc) {
+    final i = meters.indexWhere((m) => m.id == doc['id']);
+    final merged = Map<String, dynamic>.from(doc);
+    if (i >= 0) {
+      final local = meters[i].toJson();
+      for (final k in localMeterKeys) {
+        merged[k] = local[k];
+      }
+      merged['password'] = local['password'];
+    }
+    merged.putIfAbsent('password', () => '');
+    final m = MeterRecord.fromJson(merged);
+    if (i >= 0) {
+      meters[i] = m;
+    } else {
+      meters.add(m);
+    }
+    return m;
+  }
+
+  /// يدمج إعدادات السيرفر في المتجر المحلي ويرجع متجراً جديداً
+  static DawadiyaStore applySettings(DawadiyaStore store, Map<String, dynamic> settings) {
+    final json = store.toJson();
+    final localStaff = {for (final s in store.staffAccounts) s.username: s.password};
+    final localAdmins = {for (final a in store.adminAccounts) a.id: a.password};
+    for (final e in settings.entries) {
+      if (localStoreKeys.contains(e.key)) continue;
+      json[e.key] = e.value;
+    }
+    final out = DawadiyaStore.fromJson(json);
+    for (final s in out.staffAccounts) {
+      if (s.password.isEmpty) s.password = localStaff[s.username] ?? '';
+    }
+    for (final a in out.adminAccounts) {
+      if (a.password.isEmpty) a.password = localAdmins[a.id] ?? '';
+    }
+    return out;
+  }
+
+  static String _canon(Object? v) => jsonEncode(v);
+
+  /// الحقول المسموحة التي تغيّرت عن آخر نسخة من السيرفر
+  static Map<String, dynamic> changedFields(
+      Map<String, dynamic> serverDoc, Map<String, dynamic> localDoc, Set<String> keys) {
+    final out = <String, dynamic>{};
+    for (final k in keys) {
+      if (!localDoc.containsKey(k)) continue;
+      if (_canon(serverDoc[k]) != _canon(localDoc[k])) out[k] = localDoc[k];
+    }
+    return out;
+  }
+}

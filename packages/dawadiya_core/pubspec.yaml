@@ -8,3 +8,4 @@ environment:
 
 dependencies:
   crypto: ^3.0.3
+  http: ^1.2.2
