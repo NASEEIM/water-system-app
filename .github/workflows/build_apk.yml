@@ -116,6 +116,8 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Send to server for in-app update
+        # النسخ من main بس ترتفع للتحديث (نسخ الفروع للتجربة فقط)
+        if: github.ref == 'refs/heads/main'
         env:
           UPLOAD_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
           SERVER_URL: ${{ vars.DAWADIYA_SERVER_URL || 'https://dawadiya-api.onrender.com' }}
