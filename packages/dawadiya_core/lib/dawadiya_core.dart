@@ -2067,3 +2067,74 @@ String arabicNumberToWords(int number) {
 }
 
 // نصوص رأس الفاتورة — ستُنقل لاحقاً إلى إعدادات المسؤول لتعديلها
+
+/// ملخص مالي للمشروع: كم دخل، وكم كلفت الصيانة، وكم تبقى.
+/// كل الحسابات بالهللة حتى لا تضيع ولا هللة.
+/// يشمل كل العدادات (حتى المؤرشفة) لأن فلوسها دخلت الصندوق فعلاً.
+class ProjectFinance {
+  /// المحصّل من الفواتير والرصيد السابق
+  final int collectedHalalas;
+
+  /// أرصدة محافظ العملاء (مدفوع مقدماً ولم يُخصم بعد) — في نطاق «كل الشهور» فقط
+  final int walletHalalas;
+
+  /// مصروفات الصيانة
+  final int expensesHalalas;
+
+  /// إجمالي الفواتير
+  final int billedHalalas;
+
+  /// المتأخرات (لم تُحصّل بعد)
+  final int arrearsHalalas;
+
+  final int expenseCount;
+
+  const ProjectFinance({
+    required this.collectedHalalas,
+    required this.walletHalalas,
+    required this.expensesHalalas,
+    required this.billedHalalas,
+    required this.arrearsHalalas,
+    required this.expenseCount,
+  });
+
+  /// كل ما دخل الصندوق
+  int get cashInHalalas => collectedHalalas + walletHalalas;
+
+  /// المتبقي بعد الصيانة (قد يكون سالباً إذا الصيانة أكثر من الدخل)
+  int get remainingHalalas => cashInHalalas - expensesHalalas;
+
+  /// month == null يعني كل الشهور
+  static ProjectFinance compute(
+    List<MeterRecord> meters,
+    List<MaintenanceExpense> expenses, {
+    String? month,
+  }) {
+    var collected = 0, wallet = 0, billed = 0, arrears = 0, exp = 0, count = 0;
+    for (final m in meters) {
+      if (month == null) {
+        collected += riyalsToHalalas(m.totalPaidAmount) + riyalsToHalalas(m.openingPaid);
+        wallet += riyalsToHalalas(m.walletBalance);
+        billed += riyalsToHalalas(m.totalBilledAmount);
+        arrears += riyalsToHalalas(m.totalUnpaidAmount);
+      } else {
+        collected += riyalsToHalalas(m.paidForMonth(month));
+        billed += riyalsToHalalas(m.amountForMonth(month));
+        arrears += riyalsToHalalas(m.remainingForMonth(month));
+      }
+    }
+    for (final e in expenses) {
+      if (month != null && e.monthKey != month) continue;
+      exp += riyalsToHalalas(e.amount);
+      count++;
+    }
+    return ProjectFinance(
+      collectedHalalas: collected,
+      walletHalalas: wallet,
+      expensesHalalas: exp,
+      billedHalalas: billed,
+      arrearsHalalas: arrears,
+      expenseCount: count,
+    );
+  }
+}

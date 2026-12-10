@@ -45,6 +45,6 @@ jobs:
         run: |
           dart pub get
           dart analyze --no-fatal-warnings
-          dart test --reporter expanded
+          dart test --reporter expanded -j 1
       - name: Docker image builds
         run: docker build -f server/Dockerfile -t dawadiya-server .

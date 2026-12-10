@@ -58,6 +58,7 @@ class ServerSync {
   Map<String, dynamic> _settingsSnap = {};
   Map<String, Map<String, dynamic>> _staffSnap = {};
   Map<String, Map<String, dynamic>> _adminSnap = {};
+  Map<String, Map<String, dynamic>> _expenseSnap = {};
 
   Timer? _timer;
   bool _flushing = false;
@@ -93,6 +94,7 @@ class ServerSync {
         _meterSnap = m(s['meters']);
         _staffSnap = m(s['staff']);
         _adminSnap = m(s['admins']);
+        _expenseSnap = m(s['expenses']);
         _settingsSnap = Map<String, dynamic>.from((s['settings'] as Map?) ?? {});
       }
     } catch (_) {
@@ -126,6 +128,7 @@ class ServerSync {
         'meters': _meterSnap,
         'staff': _staffSnap,
         'admins': _adminSnap,
+        'expenses': _expenseSnap,
         'settings': _settingsSnap,
       }),
     );
@@ -287,6 +290,8 @@ class ServerSync {
         'confirm_deposit': 'اعتماد شحن',
         'reject_deposit': 'رفض شحن',
         'change_password': 'تغيير كلمة المرور',
+        'save_expense': 'مصروف صيانة',
+        'delete_expense': 'حذف مصروف صيانة',
       }[type] ??
       type;
 
@@ -346,6 +351,20 @@ class ServerSync {
         }
       }
       _adminSnap = adminsNow;
+
+      // مصروفات الصيانة: كل مصروف يُرسل لحاله حتى ما يمسح جوال مصروفات جوال ثاني
+      final expNow = {for (final e in store.maintenanceExpenses) e.id: e.toJson()};
+      for (final e in expNow.entries) {
+        if (jsonEncode(_expenseSnap[e.key]) != jsonEncode(e.value)) {
+          outbox.add('save_expense', {'expense': e.value});
+          queued = true;
+        }
+      }
+      for (final gone in _expenseSnap.keys.where((k) => !expNow.containsKey(k)).toList()) {
+        outbox.add('delete_expense', {'id': gone});
+        queued = true;
+      }
+      _expenseSnap = expNow;
     }
 
     if (queued) {
@@ -375,7 +394,9 @@ class ServerSync {
       online = true;
       if (st.ok && st.body['settings'] is Map) {
         final settings = Map<String, dynamic>.from(st.body['settings'] as Map);
+        final localExpenses = List<MaintenanceExpense>.from(store.maintenanceExpenses);
         store = ServerMerge.applySettings(store, settings);
+        _keepPendingExpenses(store, localExpenses);
         setStore(store);
         _takeSettingsSnapshot(store);
         changed = true;
@@ -434,6 +455,33 @@ class ServerSync {
     }
   }
 
+  /// مصروفات لم تصل السيرفر بعد تبقى ظاهرة، وصور الجهاز تبقى له
+  void _keepPendingExpenses(DawadiyaStore store, List<MaintenanceExpense> local) {
+    final localById = {for (final e in local) e.id: e};
+    for (final e in store.maintenanceExpenses) {
+      final l = localById[e.id];
+      if (l == null) continue;
+      if (e.replacedPartsImages.isEmpty) e.replacedPartsImages = l.replacedPartsImages;
+      if (e.maintenanceInvoiceImages.isEmpty) {
+        e.maintenanceInvoiceImages = l.maintenanceInvoiceImages;
+      }
+    }
+    for (final o in outbox.ops) {
+      if (o.type == 'save_expense' && o.body['expense'] is Map) {
+        final e = MaintenanceExpense.fromJson(
+            Map<String, dynamic>.from(o.body['expense'] as Map));
+        final i = store.maintenanceExpenses.indexWhere((x) => x.id == e.id);
+        if (i >= 0) {
+          store.maintenanceExpenses[i] = e;
+        } else {
+          store.maintenanceExpenses.insert(0, e);
+        }
+      } else if (o.type == 'delete_expense') {
+        store.maintenanceExpenses.removeWhere((x) => x.id == o.body['id']);
+      }
+    }
+  }
+
   void _applyMeter(DawadiyaStore store, Map<String, dynamic> doc) {
     final m = ServerMerge.applyMeterDoc(store.meters, doc);
     final j = m.toJson();
@@ -450,6 +498,7 @@ class ServerSync {
     };
     _staffSnap = {for (final s in store.staffAccounts) s.username: s.toJson()};
     _adminSnap = {for (final a in store.adminAccounts) a.id: a.toJson()};
+    _expenseSnap = {for (final e in store.maintenanceExpenses) e.id: e.toJson()};
   }
 
   Future<void> _applyDeposits(DawadiyaStore store, List deposits) async {

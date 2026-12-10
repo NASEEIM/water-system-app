@@ -10254,6 +10254,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         if (isAdmin && show('مصروفات الصيانة'))
           _revStat(Icons.handyman, 'إجمالي مصروفات الصيانة ($scopeLabel)',
               '${scopeExpenses.toStringAsFixed(2)} ر.ي', DawadiyaColors.deep),
+        if (isAdmin &&
+            (show('مصروفات الصيانة') || show('صافي الدخل بعد المصروفات'))) ...[
+          const SizedBox(height: 10),
+          _financeSummaryCard(_revenueAllMonths ? null : _revenueSpecificMonth),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: _openMaintenanceExpensesDialog,
+            icon: const Icon(Icons.build_circle_outlined),
+            label: const Text('قائمة مصروفات الصيانة'),
+          ),
+        ],
         if (isAdmin && archivedMeters.isNotEmpty) ...[
           const SizedBox(height: 12),
           Card(
@@ -11548,6 +11559,75 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
   }
 
+  /// بطاقة: كم دخل المشروع، وكم كلفت الصيانة، وكم تبقى
+  Widget _financeSummaryCard(String? month) {
+    final f = ProjectFinance.compute(_store.meters, _store.maintenanceExpenses,
+        month: month);
+    String money(int h) => '${halalasToRiyalsText(h)} ر.ي';
+    final remaining = f.remainingHalalas;
+    final dark = DawadiyaTheme.isDark;
+    final green = dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+    final red = dark ? const Color(0xFFEF9A9A) : const Color(0xFFB3261E);
+    final blue = dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
+    Widget row(String label, String value, {Color? color, bool bold = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+              ),
+              Text(value,
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: color)),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: DawadiyaColors.tint(const Color(0xFFE8F5E9)),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: green.withOpacity(0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            month == null ? 'حساب المشروع (كل الشهور)' : 'حساب المشروع ($month)',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+          const Divider(),
+          row('دخل المشروع (المحصّل)', money(f.collectedHalalas),
+              color: green),
+          if (month == null && f.walletHalalas > 0)
+            row('رصيد محافظ العملاء (مدفوع مقدماً)', money(f.walletHalalas),
+                color: green),
+          row('كلفة الصيانة (${f.expenseCount})', '− ${money(f.expensesHalalas)}',
+              color: red),
+          const Divider(),
+          row(remaining >= 0 ? 'المتبقي من الفلوس' : 'العجز (الصيانة أكثر من الدخل)',
+              money(remaining.abs()),
+              bold: true,
+              color: remaining >= 0 ? blue : red),
+          if (f.arrearsHalalas > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'متأخرات لم تُحصّل بعد: ${money(f.arrearsHalalas)}',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openMaintenanceExpensesDialog() async {
     if (_session?.role != UserRoleType.admin) return;
 
@@ -11711,6 +11791,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    _financeSummaryCard(
+                        filterMonth == 'جميع الشهور' ? null : filterMonth),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(

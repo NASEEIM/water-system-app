@@ -37,6 +37,8 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="مياه الداودية"/' android/app/src/main/AndroidManifest.xml
           # منع النسخ الاحتياطي التلقائي لبيانات التطبيق خارج الجوال
           grep -q 'android:allowBackup' android/app/src/main/AndroidManifest.xml || sed -i 's/<application/<application android:allowBackup="false" android:fullBackupContent="false"/' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          grep -n 'INTERNET' android/app/src/main/AndroidManifest.xml
           grep -n 'android:label' android/app/src/main/AndroidManifest.xml
 
       - name: Configure Gradle memory and settings
