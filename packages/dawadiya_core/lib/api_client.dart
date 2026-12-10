@@ -272,7 +272,7 @@ class ServerMerge {
   static const adminSettingKeys = {
     'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
     'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
-    'customPaymentAccount', 'supportConfig', 'maintenanceExpenses',
+    'customPaymentAccount', 'supportConfig',
   };
   static const ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',

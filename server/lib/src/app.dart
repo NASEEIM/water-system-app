@@ -576,6 +576,12 @@ class DawadiyaApi {
       case 'delete_staff':
         _need(c.isOwner);
         return _deleteStaff(tx, c, b);
+      case 'save_expense':
+        _need(c.isAdmin);
+        return _saveExpense(tx, c, b);
+      case 'delete_expense':
+        _need(c.isAdmin);
+        return _deleteExpense(tx, c, b);
       case 'save_admin':
         _need(c.isAdmin);
         return _saveAdmin(tx, c, b);
@@ -960,7 +966,7 @@ class DawadiyaApi {
   static const _adminSettingKeys = {
     'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
     'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
-    'customPaymentAccount', 'supportConfig', 'maintenanceExpenses',
+    'customPaymentAccount', 'supportConfig',
   };
   static const _ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
@@ -1040,6 +1046,62 @@ class DawadiyaApi {
         actor: c.actorLabel, role: c.role, type: 'delete_staff',
         payload: {'username': username});
     return {'deleted': username};
+  }
+
+  /// إضافة أو تعديل مصروف صيانة واحد (بدون ما يمسح مصروفات جوال ثاني)
+  Future<Map<String, dynamic>> _saveExpense(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final raw = b['expense'];
+    if (raw is! Map) throw ApiError(400, 'بيانات المصروف مطلوبة.');
+    final MaintenanceExpense e;
+    try {
+      e = MaintenanceExpense.fromJson(Map<String, dynamic>.from(raw));
+    } catch (_) {
+      throw ApiError(400, 'بيانات المصروف غير صالحة.');
+    }
+    if (e.id.trim().isEmpty || e.id.length > 100) throw ApiError(400, 'رقم المصروف مطلوب.');
+    if (e.itemName.trim().isEmpty) throw ApiError(400, 'اكتب ما الذي تمت صيانته.');
+    if (!e.amount.isFinite || e.amount <= 0 || e.amount > 1000000000) {
+      throw ApiError(400, 'مبلغ المصروف غير صحيح.');
+    }
+    if (((e.amount * 100) - (e.amount * 100).round()).abs() > 1e-6) {
+      throw ApiError(400, 'المبلغ لا يقبل أكثر من خانتين بعد الفاصلة.');
+    }
+    if (e.monthKey.trim().isEmpty) throw ApiError(400, 'الشهر مطلوب.');
+    final store = await _loadStore(tx, lock: true);
+    final i = store.maintenanceExpenses.indexWhere((x) => x.id == e.id);
+    final old = i >= 0 ? store.maintenanceExpenses[i] : null;
+    if (i >= 0) {
+      store.maintenanceExpenses[i] = e;
+    } else {
+      store.maintenanceExpenses.insert(0, e);
+    }
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'save_expense',
+        payload: {
+          'id': e.id,
+          'itemName': e.itemName,
+          'amount': e.amount,
+          'monthKey': e.monthKey,
+          if (old != null) 'oldAmount': old.amount,
+          'edit': old != null,
+        });
+    return {'expense': e.toJson()};
+  }
+
+  Future<Map<String, dynamic>> _deleteExpense(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    final store = await _loadStore(tx, lock: true);
+    final i = store.maintenanceExpenses.indexWhere((x) => x.id == id);
+    if (i < 0) throw ApiError(404, 'المصروف غير موجود.');
+    final e = store.maintenanceExpenses.removeAt(i);
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'delete_expense',
+        payload: {'id': id, 'itemName': e.itemName, 'amount': e.amount, 'monthKey': e.monthKey});
+    return {'deleted': id};
   }
 
   Future<Map<String, dynamic>> _saveAdmin(
