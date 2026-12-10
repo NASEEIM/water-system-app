@@ -40,7 +40,8 @@ class ServerSync {
   static const _configKey = 'dawadiya_server_sync_v1';
   static const _snapshotKey = 'dawadiya_server_snapshot_v1';
 
-  bool enabled = false;
+  // الجوال الجديد مربوط بالسيرفر تلقائياً، والمالك بس يقدر يوقفه
+  bool enabled = true;
   String baseUrl = kDefaultServerUrl;
   String role = ''; // owner | admin | staff | client
   String username = '';
@@ -75,7 +76,7 @@ class ServerSync {
       final raw = await SecureDataStore.read(_configKey);
       if (raw != null && raw.isNotEmpty) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
-        enabled = j['enabled'] == true;
+        enabled = j['enabled'] != false;
         baseUrl = (j['baseUrl'] ?? kDefaultServerUrl).toString();
         role = (j['role'] ?? '').toString();
         username = (j['username'] ?? '').toString();
@@ -98,8 +99,9 @@ class ServerSync {
         _settingsSnap = Map<String, dynamic>.from((s['settings'] as Map?) ?? {});
       }
     } catch (_) {
-      // إعدادات تالفة: نبدأ من جديد بدون ربط
-      enabled = false;
+      // إعدادات تالفة: نبدأ من جديد مربوطين بالسيرفر الأساسي
+      enabled = true;
+      baseUrl = kDefaultServerUrl;
     }
     if (loggedIn) _startTimer();
   }

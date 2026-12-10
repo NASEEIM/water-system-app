@@ -943,9 +943,77 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  bool get _isOwnerSession =>
+      _session?.role == UserRoleType.admin && _session?.adminAccount == null;
+
+  /// للمسؤول: حالة المزامنة وزر «تحديث» بس (التشغيل والإيقاف للمالك)
+  Future<void> _openSyncStatus() async {
+    final sync = _sync;
+    if (sync == null) return;
+    var busy = false;
+    String? note;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('المزامنة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(sync.enabled ? 'مربوط بالسيرفر 🟢' : 'غير مربوط 🔴',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text('آخر مزامنة: ${sync.lastSyncAt.isEmpty ? '-' : sync.lastSyncAt}'),
+              Text('عمليات تنتظر الإرسال: ${sync.pending}'),
+              if (sync.lastError.isNotEmpty) Text(sync.lastError),
+              if (note != null) ...[
+                const SizedBox(height: 6),
+                Text(note!),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                'تشغيل وإيقاف المزامنة وتغيير السيرفر من صلاحيات المالك فقط.',
+                style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+            FilledButton.icon(
+              onPressed: busy || !sync.loggedIn
+                  ? null
+                  : () async {
+                      setD(() {
+                        busy = true;
+                        note = 'جاري التحديث...';
+                      });
+                      await sync.pull(full: true);
+                      setD(() {
+                        busy = false;
+                        note = sync.lastError.isEmpty
+                            ? 'تم التحديث ✅'
+                            : 'ما اكتمل التحديث: ${sync.lastError}';
+                      });
+                      if (mounted) setState(() {});
+                    },
+              icon: const Icon(Icons.refresh),
+              label: const Text('تحديث'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openServerSettings() async {
     final sync = _sync;
     if (sync == null) return;
+    if (!_isOwnerSession) {
+      await _openSyncStatus();
+      return;
+    }
     final urlCtrl = TextEditingController(text: sync.baseUrl);
     bool enable = sync.enabled;
     String? status;
@@ -1022,7 +1090,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   await sync.pull(full: true);
                   if (ctx.mounted) Navigator.pop(ctx, false);
                 },
-                child: const Text('مزامنة الآن'),
+                child: const Text('تحديث'),
               ),
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -2716,16 +2784,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               onPressed: _openSupportDialog,
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Center(
-                            child: GlassChipButton(
-                              label: _serverMode
-                                  ? 'مربوط بالسيرفر 🟢'
-                                  : 'الربط بالسيرفر',
-                              icon: Icons.cloud_sync_outlined,
-                              onPressed: _openServerSettings,
+                          if (_serverMode) ...[
+                            const SizedBox(height: 8),
+                            const Center(
+                              child: Text('مربوط بالسيرفر 🟢',
+                                  style: TextStyle(color: Colors.white70, fontSize: 12.5)),
                             ),
-                          ),
+                          ],
                           const SizedBox(height: 22),
                           const Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -4120,8 +4185,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           title: 'السيرفر والمزامنة',
           subtitle: _serverMode
               ? 'مربوط • تنتظر الإرسال: ${_sync?.pending ?? 0}'
-              : 'غير مربوط — اضغط للإعداد',
-          onTap: _openServerSettings,
+              : (_isOwnerSession ? 'غير مربوط — اضغط للإعداد' : 'غير مربوط — المالك يفعّله'),
+          onTap: _isOwnerSession ? _openServerSettings : _openSyncStatus,
         ),
         _darkModeTile(),
         SettingsTile(
