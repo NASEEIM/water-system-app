@@ -11565,7 +11565,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         month: month);
     String money(int h) => '${halalasToRiyalsText(h)} ر.ي';
     final remaining = f.remainingHalalas;
-    final dark = DawadiyaColors.isDark;
+    final dark = DawadiyaTheme.isDark;
     final green = dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
     final red = dark ? const Color(0xFFEF9A9A) : const Color(0xFFB3261E);
     final blue = dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
