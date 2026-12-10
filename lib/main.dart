@@ -20,6 +20,7 @@ import 'meter_import.dart';
 import 'secure_store.dart';
 import 'server_sync.dart';
 import 'app_update.dart';
+import 'assistant_screen.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
@@ -971,6 +972,33 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  // ======================================================== المساعد الذكي
+
+  Future<void> _openAssistant() async {
+    final sync = _sync;
+    final s = _session;
+    if (sync == null || !sync.loggedIn || s == null) {
+      _showSnack('المساعد يحتاج اتصال بالسيرفر.', isError: true);
+      return;
+    }
+    final st = await sync.api.assistantStatus();
+    if (!mounted) return;
+    if (st.isNetworkError) {
+      _showSnack('ما فيه اتصال بالسيرفر، جرّب بعد شوي.', isError: true);
+      return;
+    }
+    if (st.body['enabled'] != true) {
+      _showSnack('المساعد الذكي غير مفعّل للحين.', isError: true);
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => AssistantScreen(
+        api: sync.api,
+        isClient: s.role == UserRoleType.client,
+      ),
+    ));
+  }
+
   // ======================================================== حذف (المالك)
 
   /// تأكيد بكلمة مرور المالك وكلمة/رقم يكتبه بيده
@@ -5085,6 +5113,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
           ),
         ],
         SettingsTile(
+          icon: Icons.smart_toy_outlined,
+          title: 'المساعد الذكي',
+          subtitle: 'اسأل عن الدخل والمتأخرين والمناطق والصيانة',
+          onTap: _openAssistant,
+        ),
+        SettingsTile(
           icon: Icons.campaign_outlined,
           title: 'تنبيه العملاء',
           subtitle: 'أعطال، صيانة، إعلانات — للكل أو منطقة أو مربع',
@@ -8346,6 +8380,17 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     icon: const Icon(Icons.receipt_long),
                     label: const Text(
                         'عرض الفاتورة الرسمية القابلة للتعديل والطباعة'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                    onPressed: _openAssistant,
+                    icon: const Icon(Icons.smart_toy_outlined),
+                    label: const Text('اسأل المساعد الذكي 🤖'),
                   ),
                 ),
                 const SizedBox(height: 10),

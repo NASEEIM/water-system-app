@@ -13,6 +13,7 @@ import 'package:postgres/postgres.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
+import 'assistant.dart';
 import 'auth.dart';
 import 'db.dart';
 
@@ -58,12 +59,16 @@ class DawadiyaApi {
   /// مفتاح رفع نسخ التطبيق من GitHub (فاضي = الرفع مقفل)
   final String releaseUploadToken;
 
+  /// المساعد الذكي (null أو بدون مفتاح = غير مفعّل)
+  final Assistant? assistant;
+
   DawadiyaApi(
     this.pool,
     this.signer, {
     this.staffTokenTtl = const Duration(hours: 12),
     this.clientTokenTtl = const Duration(days: 30),
     this.releaseUploadToken = '',
+    this.assistant,
   });
 
   // تنبيه الجوالات فوراً بأي تغيير (انتظار طويل بدل السؤال كل 30 ثانية)
@@ -144,6 +149,8 @@ class DawadiyaApi {
       ..get('/api/changes', _guard(_changes))
       ..get('/api/announcements', _guard(_announcements))
       ..get('/api/approvals', _guard(_approvals))
+      ..get('/api/assistant', _guard(_assistantStatus))
+      ..post('/api/assistant', _guard(_assistantAsk))
       ..get('/api/app/latest', _appLatest)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
@@ -1307,6 +1314,78 @@ class DawadiyaApi {
     );
     if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
     return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- assistant
+
+  Future<Response> _assistantStatus(Request req, TokenClaims c) async =>
+      _json({'ok': true, 'enabled': assistant?.config.enabled == true && !c.isStaff});
+
+  Future<Response> _assistantAsk(Request req, TokenClaims c) async {
+    final a = assistant;
+    if (a == null || !a.config.enabled) {
+      throw ApiError(503, 'المساعد الذكي غير مفعّل للحين.');
+    }
+    if (c.isStaff) throw ApiError(403, 'المساعد للعملاء والإدارة.');
+    final b = await _body(req);
+    final raw = b['messages'];
+    if (raw is! List || raw.isEmpty) throw ApiError(400, 'اكتب سؤالك.');
+    // آخر 12 رسالة بس، ونص كل رسالة محدود
+    final msgs = <Map<String, dynamic>>[];
+    for (final m in raw.skip(raw.length > 12 ? raw.length - 12 : 0)) {
+      if (m is! Map) continue;
+      final role = m['role'] == 'assistant' ? 'assistant' : 'user';
+      var text = (m['content'] ?? '').toString().trim();
+      if (text.isEmpty) continue;
+      if (text.length > 1000) text = text.substring(0, 1000);
+      msgs.add({'role': role, 'content': text});
+    }
+    while (msgs.isNotEmpty && msgs.first['role'] != 'user') {
+      msgs.removeAt(0);
+    }
+    if (msgs.isEmpty || msgs.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
+    if (!a.takeQuota('${c.role}:${c.username}', c.isAdmin)) {
+      throw ApiError(429, 'خلصت أسئلة اليوم، جرّب بكرة.');
+    }
+
+    final store = await _loadStore(pool);
+    final now = DateTime.now().toUtc();
+    final annRows = await pool.execute(
+        'SELECT doc::text FROM announcements ORDER BY created_at DESC LIMIT 20');
+    final anns = [
+      for (final r in annRows)
+        Announcement.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+    ].where((x) => x.isActiveAt(now)).toList();
+    final today = formatFullTimestamp(now.add(const Duration(hours: 3)));
+
+    String system;
+    AssistantData? data;
+    if (c.isClient) {
+      final m = await _loadMeter(pool, c.meterId!);
+      final mine = AssistantData([m], store);
+      system = Assistant.systemPrompt(
+        role: 'client',
+        today: today,
+        store: store,
+        clientData: mine.meterSummary(m, detailed: true),
+        announcements: [for (final x in anns) if (x.targetsMeter(m)) x],
+      );
+    } else {
+      final rows = await pool.execute('SELECT doc::text FROM meters');
+      final meters = [
+        for (final r in rows)
+          MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+      ].where((m) => !m.isArchived).toList();
+      data = AssistantData(meters, store);
+      system = Assistant.systemPrompt(
+          role: c.role, today: today, store: store, announcements: anns);
+    }
+    try {
+      final answer = await a.ask(system: system, messages: msgs, data: data);
+      return _json({'ok': true, 'answer': answer});
+    } on AssistantError catch (e) {
+      throw ApiError(e.status, e.message);
+    }
   }
 
   // ------------------------------------------------------- approvals

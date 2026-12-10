@@ -2,12 +2,14 @@
 // تشغيل: DB_HOST=... DB_USER=... DB_PASSWORD=... DB_NAME=... dart test
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:dawadiya_server/dawadiya_server.dart';
 import 'package:postgres/postgres.dart';
 import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as io;
 import 'package:test/test.dart';
 
 late Pool<void> pool;
@@ -706,5 +708,90 @@ void main() {
     });
     await cmd(owner, 'decide_approval', {'id': 'REQ-apr-5', 'approve': false});
     await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
+  });
+
+  test('المساعد الذكي: العميل يشوف بياناته بس، والإدارة بأدوات قراءة فقط', () async {
+    // سيرفر Claude وهمي: يسجل الطلبات ويرد
+    final seen = <Map<String, dynamic>>[];
+    final fake = await io.serve((Request r) async {
+      final body = jsonDecode(await r.readAsString()) as Map<String, dynamic>;
+      seen.add(body);
+      final msgs = body['messages'] as List;
+      final last = msgs.last as Map;
+      final hasToolResult = last['content'] is List &&
+          (last['content'] as List).any((c) => (c as Map)['type'] == 'tool_result');
+      if (body['tools'] != null && !hasToolResult) {
+        return Response.ok(jsonEncode({
+          'stop_reason': 'tool_use',
+          'content': [
+            {'type': 'text', 'text': 'أبحث...'},
+            {'type': 'tool_use', 'id': 'tu1', 'name': 'find_customer', 'input': {'query': '9201'}},
+          ],
+        }));
+      }
+      final toolText = hasToolResult
+          ? ((last['content'] as List).first as Map)['content'] as String
+          : '';
+      return Response.ok(jsonEncode({
+        'stop_reason': 'end_turn',
+        'content': [
+          {'type': 'text', 'text': 'جواب: ${toolText.contains('مساعد1') ? 'لقيته' : 'تمام'}'}
+        ],
+      }));
+    }, InternetAddress.loopbackIPv4, 0);
+
+    final h3 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
+            assistant: Assistant(AssistantConfig(
+                apiKey: 'test-key-1234567890', baseUrl: 'http://127.0.0.1:${fake.port}',
+                clientDailyLimit: 3)))
+        .handler;
+    Future<(int, Map<String, dynamic>)> ask(String token, String q) async {
+      final res = await h3(Request('POST', Uri.parse('http://localhost/api/assistant'),
+          body: jsonEncode({
+            'messages': [
+              {'role': 'user', 'content': q}
+            ]
+          }),
+          headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'}));
+      return (res.statusCode, jsonDecode(await res.readAsString()) as Map<String, dynamic>);
+    }
+
+    // بدون مفتاح: غير مفعّل
+    expect((await call('POST', '/api/assistant', token: admin, body: {
+      'messages': [{'role': 'user', 'content': 'x'}]
+    })).$1, 503);
+    final (ss, sj) = await call('GET', '/api/assistant', token: admin);
+    expect(ss, 200);
+    expect(sj['enabled'], isFalse);
+
+    await cmd(admin, 'create_meter',
+        {'meterNumber': '9201', 'clientName': 'مساعد1', 'password': '5813'});
+    await cmd(admin, 'create_meter',
+        {'meterNumber': '9202', 'clientName': 'سري2', 'password': '5813'});
+    final cl = await login(
+        {'type': 'client', 'meterNumber': '9201', 'clientName': 'مساعد1', 'password': '5813'});
+
+    // الإدارة: أداة البحث تشتغل والجواب يرجع
+    var (s, j) = await ask(admin, 'وين عداد 9201؟');
+    expect(s, 200, reason: '$j');
+    expect(j['answer'], 'جواب: لقيته');
+    expect(seen.first['tools'], isNotNull);
+
+    // العميل: بدون أدوات، وما فيه بيانات أي عميل ثاني
+    seen.clear();
+    (s, j) = await ask(cl, 'كم عليّ؟');
+    expect(s, 200, reason: '$j');
+    expect(seen.single['tools'], isNull);
+    final sys = seen.single['system'] as String;
+    expect(sys.contains('مساعد1'), isTrue);
+    expect(sys.contains('سري2'), isFalse);
+    expect(sys.contains('9202'), isFalse);
+
+    // الموظف ممنوع، والحد اليومي
+    expect((await ask(staff, 'x')).$1, 403);
+    expect((await ask(cl, 'ثاني')).$1, 200);
+    expect((await ask(cl, 'ثالث')).$1, 200);
+    expect((await ask(cl, 'رابع')).$1, 429);
+    await fake.close(force: true);
   });
 }
