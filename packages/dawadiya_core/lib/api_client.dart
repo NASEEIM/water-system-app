@@ -121,6 +121,10 @@ class DawadiyaApiClient {
   Future<ApiResponse> meter(String id) =>
       _send('GET', '/api/meters/${Uri.encodeComponent(id)}');
   Future<ApiResponse> deposits() => _send('GET', '/api/deposits');
+
+  /// ينتظر لين يصير تغيير في السيرفر (أو 25 ثانية)
+  Future<ApiResponse> changes({required String since, int wait = 25}) =>
+      _send('GET', '/api/changes', query: {'since': since, 'wait': '$wait'});
   Future<ApiResponse> events({int limit = 100}) =>
       _send('GET', '/api/events', query: {'limit': '$limit'});
   Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');

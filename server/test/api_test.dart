@@ -445,4 +445,26 @@ void main() {
     await cmd(owner, 'delete_expense', {'id': 'EXP-img-1'});
     expect((await img('IMG-part-1', owner)).$1, 404);
   });
+
+  test('التحديث الفوري: الجوال الثاني يدري بالتغيير خلال لحظة', () async {
+    var (s, j) = await call('GET', '/api/changes?since=', token: admin);
+    expect(s, 200);
+    final token = j['token'] as String;
+    // ما فيه تغيير: ينتظر ويرجع بدون تغيير
+    final sw = Stopwatch()..start();
+    (s, j) = await call('GET', '/api/changes?since=$token&wait=1', token: admin);
+    expect(j['changed'], isFalse);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(900));
+    // جوال ينتظر، وجوال ثاني يضيف عداد: الأول يرجع فوراً
+    sw.reset();
+    final waiting = call('GET', '/api/changes?since=$token&wait=20', token: owner);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await cmd(admin, 'create_meter',
+        {'meterNumber': '7001', 'clientName': 'فوري', 'password': '5813'});
+    final (s2, j2) = await waiting;
+    expect(s2, 200);
+    expect(j2['changed'], isTrue);
+    expect(sw.elapsedMilliseconds, lessThan(5000));
+    expect((await call('GET', '/api/changes?since=x')).$1, 401);
+  });
 }

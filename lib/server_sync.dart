@@ -154,6 +154,7 @@ class ServerSync {
     enabled = enable;
     if (!enable) {
       _timer?.cancel();
+      _stopWatch();
     }
     await _saveConfig();
   }
@@ -211,6 +212,8 @@ class ServerSync {
       return;
     }
     _timer?.cancel();
+    _stopWatch();
+    _changeToken = '';
     if (api.token != null) await api.logout();
     role = '';
     clientMeterId = null;
@@ -219,10 +222,53 @@ class ServerSync {
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => pull());
+    // احتياط فقط: التحديث الفوري يجي من _watchLoop
+    _timer = Timer.periodic(const Duration(seconds: 60), (_) => pull());
+    _startWatch();
   }
 
-  void dispose() => _timer?.cancel();
+  // ------------------------------------------------------------- instant
+
+  bool _watching = false;
+  String _changeToken = '';
+
+  /// يفتح اتصال ينتظر أي تغيير في السيرفر، وأول ما يصير يجيب البيانات
+  void _startWatch() {
+    if (_watching) return;
+    _watching = true;
+    _watchLoop();
+  }
+
+  void _stopWatch() => _watching = false;
+
+  Future<void> _watchLoop() async {
+    while (_watching && enabled && loggedIn) {
+      final r = await api.changes(since: _changeToken);
+      if (!_watching) break;
+      if (r.ok) {
+        final first = _changeToken.isEmpty;
+        _changeToken = (r.body['token'] ?? '').toString();
+        if (r.body['changed'] == true && !first) await pull();
+      } else if (r.isAuthError) {
+        break;
+      } else {
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
+    }
+    _watching = false;
+  }
+
+  /// لما يرجع المستخدم للتطبيق: تحديث فوري
+  void resume() {
+    if (!enabled || !loggedIn) return;
+    pull();
+    _startWatch();
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _stopWatch();
+  }
 
   // ---------------------------------------------------------------- push
 

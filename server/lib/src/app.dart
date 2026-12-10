@@ -4,6 +4,7 @@
 //  - برقم عملية فريد opId (إعادة الإرسال لا تكرر الدفع)
 //  - وتُكتب في سجل متسلسل بالبصمة لا يقبل التعديل أو الحذف.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dawadiya_core/dawadiya_core.dart';
@@ -60,6 +61,29 @@ class DawadiyaApi {
     this.clientTokenTtl = const Duration(days: 30),
   });
 
+  // تنبيه الجوالات فوراً بأي تغيير (انتظار طويل بدل السؤال كل 30 ثانية)
+  final String _bootId = newId('B');
+  int _changeSeq = 0;
+  Completer<void> _changed = Completer<void>();
+  String get _changeToken => '$_bootId:$_changeSeq';
+
+  void _bumpChanges() {
+    _changeSeq++;
+    final c = _changed;
+    _changed = Completer<void>();
+    c.complete();
+  }
+
+  /// يرجع فوراً لو فيه تغيير بعد [since]، وإلا ينتظر لين 25 ثانية
+  Future<Response> _changes(Request req, TokenClaims c) async {
+    final since = req.url.queryParameters['since'] ?? '';
+    if (since == _changeToken) {
+      final wait = (int.tryParse(req.url.queryParameters['wait'] ?? '') ?? 25).clamp(0, 25);
+      await _changed.future.timeout(Duration(seconds: wait), onTimeout: () {});
+    }
+    return _json({'ok': true, 'token': _changeToken, 'changed': since != _changeToken});
+  }
+
   // ------------------------------------------------------------------ setup
 
   /// تجهيز القاعدة: الجداول + بيانات المشروع الأولى (المالك) إن لم توجد.
@@ -112,6 +136,7 @@ class DawadiyaApi {
       ..post('/api/auth/login', _login)
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
+      ..get('/api/changes', _guard(_changes))
       ..get('/api/settings', _guard(_settings))
       ..get('/api/meters', _guard(_listMeters))
       ..get('/api/meters/<id>', (Request req, String id) => _guard((rq, c) => _getMeter(rq, c, id))(req))
@@ -529,6 +554,7 @@ class DawadiyaApi {
       );
       return {...result, 'replayed': false};
     });
+    if (out['replayed'] == false) _bumpChanges();
     return _json({'ok': true, ...out});
   }
 

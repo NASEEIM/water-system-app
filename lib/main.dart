@@ -840,7 +840,13 @@ class DawadiyaControllerScreen extends StatefulWidget {
       _DawadiyaControllerScreenState();
 }
 
-class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
+class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
+    with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync?.resume();
+  }
+
   static const String _storageKey = 'dawadiya_system_store_v2026_v20';
   DawadiyaStore _store = DawadiyaStore();
   bool _loading = true;
@@ -1113,6 +1119,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadStore().then((_) => _initServerSync());
     _loadRememberedLogin();
     _lockTicker = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -1126,6 +1133,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lockTicker?.cancel();
     _sync?.dispose();
     _clientNameCtrl.dispose();
