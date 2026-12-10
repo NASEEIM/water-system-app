@@ -473,6 +473,8 @@ class DawadiyaApi {
   Future<Response> _listMeters(Request req, TokenClaims c) async {
     if (c.isClient) throw ApiError(403, 'غير مسموح.');
     final since = int.tryParse(req.url.queryParameters['since'] ?? '') ?? 0;
+    // النسخ القديمة من التطبيق ما تفهم «انشال»، فنرسل لها مثل قبل
+    final tombstones = req.url.queryParameters['v'] == '2';
     final rows = await pool.execute(
       Sql.named('SELECT id, rev, doc::text FROM meters WHERE rev > @s ORDER BY rev'),
       parameters: {'s': since},
@@ -482,11 +484,24 @@ class DawadiyaApi {
     for (final r in rows) {
       final rev = r[1] as int;
       if (rev > maxRev) maxRev = rev;
-      list.add({
-        'id': r[0],
-        'rev': rev,
-        'doc': _publicMeter(jsonDecode(r[2] as String) as Map<String, dynamic>),
-      });
+      final doc = jsonDecode(r[2] as String) as Map<String, dynamic>;
+      // الأرشيف للمالك بس: غيره يوصله إن العداد انشال من قائمته
+      if (tombstones && !c.isOwner && doc['isArchived'] == true) {
+        list.add({'id': r[0], 'rev': rev, 'removed': true});
+        continue;
+      }
+      list.add({'id': r[0], 'rev': rev, 'doc': _publicMeter(doc)});
+    }
+    final gone = !tombstones
+        ? const <ResultRow>[]
+        : await pool.execute(
+            Sql.named('SELECT id, rev FROM deleted_meters WHERE rev > @s ORDER BY rev'),
+            parameters: {'s': since},
+          );
+    for (final r in gone) {
+      final rev = r[1] as int;
+      if (rev > maxRev) maxRev = rev;
+      list.add({'id': r[0], 'rev': rev, 'removed': true});
     }
     return _json({'ok': true, 'rev': maxRev, 'meters': list});
   }
@@ -494,6 +509,9 @@ class DawadiyaApi {
   Future<Response> _getMeter(Request req, TokenClaims c, String id) async {
     if (c.isClient && c.meterId != id) throw ApiError(403, 'غير مسموح.');
     final m = await _loadMeter(pool, id);
+    if (m.isArchived && !c.isOwner && !c.isClient) {
+      throw ApiError(404, 'العداد غير موجود.');
+    }
     return _json({'ok': true, 'meter': _publicMeter(m.toJson())});
   }
 
@@ -674,6 +692,12 @@ class DawadiyaApi {
       case 'end_announcement':
         _need(c.isAdmin);
         return _endAnnouncement(tx, c, b);
+      case 'delete_meter':
+        _need(c.isOwner);
+        return _deleteMeter(tx, c, b);
+      case 'wipe_test_data':
+        _need(c.isOwner);
+        return _wipeTestData(tx, c, b);
       case 'publish_release':
         _need(c.isOwner);
         return _publishRelease(tx, c, b);
@@ -763,6 +787,8 @@ class DawadiyaApi {
           'INSERT INTO meters (id, meter_number, doc) VALUES (@id, @n, @doc::jsonb)'),
       parameters: {'id': m.id, 'n': number, 'doc': jsonEncode(m.toJson())},
     );
+    await tx.execute(Sql.named('DELETE FROM deleted_meters WHERE id = @id'),
+        parameters: {'id': m.id});
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -1264,6 +1290,73 @@ class DawadiyaApi {
     );
     if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
     return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- owner: delete
+
+  Future<void> _checkOwnerPassword(TxSession tx, Map<String, dynamic> b) async {
+    final store = await _loadStore(tx);
+    final p = (b['password'] ?? '').toString();
+    if (!PasswordSecurityUtil.verifyPassword(p, store.adminPassword)) {
+      throw ApiError(403, 'كلمة مرور المالك غير صحيحة.');
+    }
+  }
+
+  /// حذف عداد مؤرشف نهائياً، مع نسخة كاملة منه في سجل العمليات
+  Future<Map<String, dynamic>> _deleteMeter(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    await _checkOwnerPassword(tx, b);
+    final id = _str(b, 'meterId');
+    final m = await _loadMeter(tx, id, lock: true);
+    if (!m.isArchived) throw ApiError(409, 'أرشف العداد أول، وبعدها احذفه.');
+    if (_str(b, 'meterNumber') != m.meterNumber.trim()) {
+      throw ApiError(400, 'رقم العداد اللي كتبته ما يطابق.');
+    }
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'delete_meter', meterId: id,
+        payload: {'meterNumber': m.meterNumber, 'clientName': m.clientName, 'snapshot': m.toJson()});
+    await tx.execute(Sql.named('DELETE FROM meters WHERE id = @id'), parameters: {'id': id});
+    await tx.execute(Sql.named('DELETE FROM deposits WHERE meter_id = @id'), parameters: {'id': id});
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO deleted_meters (id) VALUES (@id)
+        ON CONFLICT (id) DO UPDATE SET rev = nextval('meter_rev_seq'), deleted_at = now()
+      '''),
+      parameters: {'id': id},
+    );
+    return {'deleted': id};
+  }
+
+  /// مسح بيانات التجربة: العدادات والمصروفات والتنبيهات والإيداعات.
+  /// الحسابات والإعدادات تبقى. سجل العمليات يبقى (للإضافة فقط).
+  Future<Map<String, dynamic>> _wipeTestData(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    await _checkOwnerPassword(tx, b);
+    if ((b['confirm'] ?? '').toString().trim() != 'مسح') {
+      throw ApiError(400, 'اكتب كلمة «مسح» للتأكيد.');
+    }
+    final ids = [for (final r in await tx.execute('SELECT id FROM meters')) r[0] as String];
+    final store = await _loadStore(tx, lock: true);
+    final expenses = store.maintenanceExpenses.length;
+    store.maintenanceExpenses = [];
+    await _saveStore(tx, store);
+    final ann = await tx.execute('DELETE FROM announcements RETURNING id');
+    await tx.execute('DELETE FROM expense_images');
+    await tx.execute('DELETE FROM deposits');
+    await tx.execute('DELETE FROM meters');
+    for (final id in ids) {
+      await tx.execute(
+        Sql.named('''
+          INSERT INTO deleted_meters (id) VALUES (@id)
+          ON CONFLICT (id) DO UPDATE SET rev = nextval('meter_rev_seq'), deleted_at = now()
+        '''),
+        parameters: {'id': id},
+      );
+    }
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'wipe_test_data',
+        payload: {'meters': ids.length, 'expenses': expenses, 'announcements': ann.length});
+    return {'meters': ids.length, 'expenses': expenses, 'announcements': ann.length};
   }
 
   // ------------------------------------------------------- announcements

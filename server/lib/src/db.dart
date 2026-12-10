@@ -156,6 +156,14 @@ const List<String> kMigrations = [
   )
   ''',
   'CREATE INDEX IF NOT EXISTS expense_images_expense ON expense_images (expense_id)',
+  // عدادات انحذفت نهائياً: الجوالات تعرف تشيلها عند المزامنة
+  '''
+  CREATE TABLE IF NOT EXISTS deleted_meters (
+    id TEXT PRIMARY KEY,
+    rev BIGINT NOT NULL DEFAULT nextval('meter_rev_seq'),
+    deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
   // تنبيهات العملاء (عطل، صيانة، إعلان)
   '''
   CREATE TABLE IF NOT EXISTS announcements (
