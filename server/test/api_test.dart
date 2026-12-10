@@ -142,19 +142,22 @@ void main() {
   });
 
   test('الجلسات: نفس الجوال ما يتكرر، والمالك ينهي جلسة، وإنهاء الجلسات الثانية', () async {
-    final a1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+    await cmd(owner, 'save_staff', {
+      'staff': {'name': 'جلسات', 'employeeNumber': '77', 'username': 'sessy', 'password': '7391', 'phone': '', 'isActive': true}
+    });
+    final a1 = await login({'type': 'staff', 'username': 'sessy', 'password': '7391',
         'deviceId': 'phone-A', 'deviceLabel': 'Samsung A54'});
-    final a2 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+    final a2 = await login({'type': 'staff', 'username': 'sessy', 'password': '7391',
         'deviceId': 'phone-A', 'deviceLabel': 'Samsung A54'});
     // الدخول الثاني من نفس الجوال يقفل الأول
     expect((await call('GET', '/api/me', token: a1)).$1, 401);
     expect((await call('GET', '/api/me', token: a2)).$1, 200);
-    final b1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+    final b1 = await login({'type': 'staff', 'username': 'sessy', 'password': '7391',
         'deviceId': 'phone-B', 'deviceLabel': 'Redmi 12'});
 
     var (s, j) = await call('GET', '/api/sessions', token: owner);
     expect(s, 200, reason: '$j');
-    final ali = (j['sessions'] as List).cast<Map>().where((x) => x['username'] == 'ali').toList();
+    final ali = (j['sessions'] as List).cast<Map>().where((x) => x['username'] == 'sessy').toList();
     expect(ali.where((x) => x['deviceId'] == 'phone-A').length, 1);
     expect(ali.any((x) => x['device'] == 'Redmi 12'), isTrue);
     expect((j['failures'] as List).isNotEmpty, isTrue);
@@ -173,12 +176,14 @@ void main() {
     expect((await call('GET', '/api/me', token: b1)).$1, 401);
 
     // إنهاء كل الجلسات الثانية لنفس الحساب
-    final c1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555', 'deviceId': 'phone-C'});
+    final c1 = await login({'type': 'staff', 'username': 'sessy', 'password': '7391', 'deviceId': 'phone-C'});
     (s, j) = await call('POST', '/api/sessions/revoke-others', token: c1, body: {});
     expect(s, 200);
     expect(j['revoked'], greaterThanOrEqualTo(1));
     expect((await call('GET', '/api/me', token: a2)).$1, 401);
     expect((await call('GET', '/api/me', token: c1)).$1, 200);
+    // الموظف الأساسي ما تأثر
+    expect((await call('GET', '/api/me', token: staff)).$1, 200);
   });
 
   test('إضافة عداد: أرقام فقط، ولا تكرار، والموظف ممنوع', () async {
