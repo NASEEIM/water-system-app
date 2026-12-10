@@ -129,6 +129,50 @@ bool isValidAdminUsername(String input) {
   return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
 }
 
+/// قواعد كلمة مرور العميل: 6 أحرف أو أرقام على الأقل، وما تكون سهلة
+/// (أرقام متكررة أو متسلسلة، أو رقم العداد، أو رقم الجوال). null = مقبولة.
+String? clientPasswordProblem(String p, {String meterNumber = '', String phone = ''}) {
+  final v = p.trim();
+  if (v.length < 6) return 'كلمة المرور 6 أحرف أو أرقام على الأقل.';
+  if (DawadiyaStore.knownDefaultPasswords.contains(v)) {
+    return 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.';
+  }
+  if (RegExp(r'^(.)\1+$').hasMatch(v)) return 'لا تكرر نفس الرقم، اختر كلمة أصعب.';
+  const seq = '01234567890';
+  const rev = '09876543210';
+  if (seq.contains(v) || rev.contains(v)) return 'الأرقام المتسلسلة سهلة التخمين، اختر غيرها.';
+  String digits(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
+  if (meterNumber.trim().isNotEmpty && v == meterNumber.trim()) {
+    return 'لا تستخدم رقم العداد ككلمة مرور.';
+  }
+  final ph = digits(phone);
+  if (ph.length >= 6 && (v == ph || ph.endsWith(v))) {
+    return 'لا تستخدم رقم جوالك ككلمة مرور.';
+  }
+  return null;
+}
+
+/// كلمة مرور المالك والمسؤول والموظف: 8 على الأقل مع حروف وأرقام
+String? staffPasswordProblem(String p) {
+  if (!isStrongPassword(p.trim())) {
+    return 'كلمة المرور ضعيفة: 8 أحرف على الأقل مع حروف وأرقام.';
+  }
+  if (DawadiyaStore.knownDefaultPasswords.contains(p.trim())) {
+    return 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.';
+  }
+  return null;
+}
+
+/// رمز الاستعادة: 6 أرقام بالضبط، ومو سهل
+String? recoveryCodeProblem(String c) {
+  final v = c.trim();
+  if (!RegExp(r'^[0-9]{6}$').hasMatch(v)) return 'رمز الاستعادة 6 أرقام.';
+  if (RegExp(r'^(.)\1+$').hasMatch(v) || '01234567890'.contains(v) || '09876543210'.contains(v)) {
+    return 'رمز الاستعادة سهل، اختر أرقام ثانية.';
+  }
+  return null;
+}
+
 bool isStrongPassword(String password) {
   if (password.length < 8) return false;
   final hasLetter = RegExp(r'[a-zA-Z\u0600-\u06FF]').hasMatch(password);
@@ -348,6 +392,10 @@ class StaffAccount {
   bool canViewArchive;
   // false = كلمة مؤقتة من المالك/المسؤول، ولازم يغيّرها أول دخول
   bool passwordChanged;
+  // الإقالة: فاضي = على رأس العمل
+  String dismissedAt;
+  String dismissedBy;
+  bool get isDismissed => dismissedAt.isNotEmpty;
 
   StaffAccount({
     required this.name,
@@ -360,6 +408,8 @@ class StaffAccount {
     this.canRecordPayments = true,
     this.canViewArchive = true,
     this.passwordChanged = false,
+    this.dismissedAt = '',
+    this.dismissedBy = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -373,6 +423,8 @@ class StaffAccount {
         'canRecordPayments': canRecordPayments,
         'canViewArchive': canViewArchive,
         'passwordChanged': passwordChanged,
+        'dismissedAt': dismissedAt,
+        'dismissedBy': dismissedBy,
       };
 
   factory StaffAccount.fromJson(Map<String, dynamic> json) {
@@ -391,6 +443,8 @@ class StaffAccount {
       canViewArchive:
           json['canViewArchive'] is bool ? json['canViewArchive'] as bool : true,
       passwordChanged: json['passwordChanged'] == true,
+      dismissedAt: (json['dismissedAt'] ?? '').toString(),
+      dismissedBy: (json['dismissedBy'] ?? '').toString(),
     );
   }
 }
@@ -406,6 +460,10 @@ class AdminAccount {
   bool isActive;
   // false = كلمة مؤقتة من المالك، ولازم يغيّرها أول دخول
   bool passwordChanged;
+  // الإقالة: فاضي = على رأس العمل
+  String dismissedAt;
+  String dismissedBy;
+  bool get isDismissed => dismissedAt.isNotEmpty;
 
   AdminAccount({
     required this.id,
@@ -416,6 +474,8 @@ class AdminAccount {
     this.email = '',
     this.isActive = true,
     this.passwordChanged = false,
+    this.dismissedAt = '',
+    this.dismissedBy = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -427,6 +487,8 @@ class AdminAccount {
         'email': email,
         'isActive': isActive,
         'passwordChanged': passwordChanged,
+        'dismissedAt': dismissedAt,
+        'dismissedBy': dismissedBy,
       };
 
   factory AdminAccount.fromJson(Map<String, dynamic> j) => AdminAccount(
@@ -438,6 +500,8 @@ class AdminAccount {
         email: (j['email'] ?? '').toString(),
         isActive: j['isActive'] != false,
         passwordChanged: j['passwordChanged'] == true,
+        dismissedAt: (j['dismissedAt'] ?? '').toString(),
+        dismissedBy: (j['dismissedBy'] ?? '').toString(),
       );
 }
 
@@ -632,6 +696,10 @@ class MeterRecord {
   Map<String, Map<String, String>> monthCollectors;
   // سعر الوحدة الذي صدرت به فاتورة كل شهر (لا يتغير بتغيير السعر لاحقاً)
   Map<String, double> monthUnitPrices = {};
+  // «رقم الفاتورة» لكل شهر: عدّاد تصاعدي واحد لكل المشروع يعطيه السيرفر
+  Map<String, String> monthInvoiceNumbers = {};
+  // رمز الاستعادة مشفّر (يستعيد فيه العميل حسابه لو نسي كلمة المرور)
+  String recoveryCode = '';
 
   /// سعر الوحدة الظاهر في فاتورة [month]: المحفوظ مع الشهر، وإلا يُستنتج
   /// من قيمة الاستهلاك الفعلية، وإلا السعر الحالي.
@@ -1500,6 +1568,8 @@ class MeterRecord {
         'monthFees': monthFees,
         'monthCollectors': monthCollectors,
         'monthUnitPrices': monthUnitPrices,
+        'monthInvoiceNumbers': monthInvoiceNumbers,
+        'recoveryCode': recoveryCode,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
         'accountNumber': accountNumber,
@@ -1671,10 +1741,16 @@ class MeterRecord {
       isArchived: json['isArchived'] == true,
       archivedAt: (json['archivedAt'] ?? '').toString(),
       archivedBy: (json['archivedBy'] ?? '').toString(),
-    )..monthUnitPrices = (json['monthUnitPrices'] is Map)
-        ? (json['monthUnitPrices'] as Map).map((k, v) => MapEntry(k.toString(),
-            (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0))
-        : <String, double>{};
+    )
+      ..monthUnitPrices = (json['monthUnitPrices'] is Map)
+          ? (json['monthUnitPrices'] as Map).map((k, v) => MapEntry(k.toString(),
+              (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0))
+          : <String, double>{}
+      ..monthInvoiceNumbers = (json['monthInvoiceNumbers'] is Map)
+          ? (json['monthInvoiceNumbers'] as Map)
+              .map((k, v) => MapEntry(k.toString(), (v ?? '').toString()))
+          : <String, String>{}
+      ..recoveryCode = (json['recoveryCode'] ?? '').toString();
   }
 }
 
@@ -1759,6 +1835,10 @@ class DawadiyaStore {
   // (كلمة مؤقتة) ويغيّرها المالك أول دخول.
   String adminUsername = 'owner';
   bool ownerPasswordChanged = false;
+  // رمز استعادة المالك (مشفّر)
+  String ownerRecoveryCode = '';
+  // رقم الفاتورة الجاية (عدّاد واحد لكل فواتير المشروع)
+  int nextInvoiceNumber = 1;
   String adminDisplayName = 'المالك';
   String adminPassword;
   String adminEmail;
@@ -1848,6 +1928,8 @@ class DawadiyaStore {
         'adminDisplayName': adminDisplayName,
         'adminPassword': adminPassword,
         'ownerPasswordChanged': ownerPasswordChanged,
+        'ownerRecoveryCode': ownerRecoveryCode,
+        'nextInvoiceNumber': nextInvoiceNumber,
         'adminEmail': adminEmail,
         'adminPhone': adminPhone,
         'adminAvatarPath': adminAvatarPath,
@@ -1894,6 +1976,8 @@ class DawadiyaStore {
         (json['adminDisplayName'] ?? 'المسؤول العام').toString();
     s.adminPhone = (json['adminPhone'] ?? '').toString();
     s.ownerPasswordChanged = json['ownerPasswordChanged'] == true;
+    s.ownerRecoveryCode = (json['ownerRecoveryCode'] ?? '').toString();
+    s.nextInvoiceNumber = (json['nextInvoiceNumber'] as num?)?.toInt() ?? 1;
     s.adminAvatarPath = (json['adminAvatarPath'] ?? '').toString();
     s.lastBackupAt = DateTime.tryParse((json['lastBackupAt'] ?? '').toString());
     s.debtAlertEnabled = json['debtAlertEnabled'] == true;
