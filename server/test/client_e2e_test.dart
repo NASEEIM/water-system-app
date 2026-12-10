@@ -25,7 +25,8 @@ void main() {
     final store = DawadiyaStore.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
     store.staffAccounts.add(StaffAccount(
         name: 'علي', employeeNumber: '1', username: 'ali',
-        password: PasswordSecurityUtil.hashPassword('5555'), phone: '700'));
+        password: PasswordSecurityUtil.hashPassword('5555'), phone: '700',
+        passwordChanged: true));
     await pool.execute(Sql.named('UPDATE store_settings SET doc = @d::jsonb WHERE id = 1'),
         parameters: {'d': jsonEncode(store.toJson()..['meters'] = [])});
     final api = DawadiyaApi(pool, TokenSigner('e2e-secret-e2e-secret-e2e-secret-1234'));

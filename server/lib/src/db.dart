@@ -146,6 +146,16 @@ const List<String> kMigrations = [
     rev BIGINT NOT NULL DEFAULT nextval('meter_rev_seq')
   )
   ''',
+  // صور الصيانة (قطع الغيار والفواتير) — يرجع لها المسؤول والمالك من أي جوال
+  '''
+  CREATE TABLE IF NOT EXISTS expense_images (
+    id TEXT PRIMARY KEY,
+    expense_id TEXT NOT NULL,
+    image BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS expense_images_expense ON expense_images (expense_id)',
   '''
   CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,

@@ -40,7 +40,8 @@ class ServerSync {
   static const _configKey = 'dawadiya_server_sync_v1';
   static const _snapshotKey = 'dawadiya_server_snapshot_v1';
 
-  bool enabled = false;
+  // الجوال الجديد مربوط بالسيرفر تلقائياً، والمالك بس يقدر يوقفه
+  bool enabled = true;
   String baseUrl = kDefaultServerUrl;
   String role = ''; // owner | admin | staff | client
   String username = '';
@@ -59,6 +60,8 @@ class ServerSync {
   Map<String, Map<String, dynamic>> _staffSnap = {};
   Map<String, Map<String, dynamic>> _adminSnap = {};
   Map<String, Map<String, dynamic>> _expenseSnap = {};
+  // صور الصيانة: مسار الصورة على هذا الجوال ← رقمها في السيرفر
+  Map<String, String> imageIds = {};
 
   Timer? _timer;
   bool _flushing = false;
@@ -75,7 +78,7 @@ class ServerSync {
       final raw = await SecureDataStore.read(_configKey);
       if (raw != null && raw.isNotEmpty) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
-        enabled = j['enabled'] == true;
+        enabled = j['enabled'] != false;
         baseUrl = (j['baseUrl'] ?? kDefaultServerUrl).toString();
         role = (j['role'] ?? '').toString();
         username = (j['username'] ?? '').toString();
@@ -83,6 +86,10 @@ class ServerSync {
         meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
         lastSyncAt = (j['lastSyncAt'] ?? '').toString();
         outbox = SyncOutbox.fromJson(j['outbox']);
+        if (j['imageIds'] is Map) {
+          imageIds = (j['imageIds'] as Map)
+              .map((k, v) => MapEntry(k.toString(), v.toString()));
+        }
         api = DawadiyaApiClient(baseUrl, token: j['token'] as String?);
       }
       final snap = await SecureDataStore.read(_snapshotKey);
@@ -98,8 +105,9 @@ class ServerSync {
         _settingsSnap = Map<String, dynamic>.from((s['settings'] as Map?) ?? {});
       }
     } catch (_) {
-      // إعدادات تالفة: نبدأ من جديد بدون ربط
-      enabled = false;
+      // إعدادات تالفة: نبدأ من جديد مربوطين بالسيرفر الأساسي
+      enabled = true;
+      baseUrl = kDefaultServerUrl;
     }
     if (loggedIn) _startTimer();
   }
@@ -117,6 +125,7 @@ class ServerSync {
         'meterRev': meterRev,
         'lastSyncAt': lastSyncAt,
         'outbox': outbox.toJson(),
+        'imageIds': imageIds,
       }),
     );
   }
@@ -145,6 +154,7 @@ class ServerSync {
     enabled = enable;
     if (!enable) {
       _timer?.cancel();
+      _stopWatch();
     }
     await _saveConfig();
   }
@@ -202,6 +212,8 @@ class ServerSync {
       return;
     }
     _timer?.cancel();
+    _stopWatch();
+    _changeToken = '';
     if (api.token != null) await api.logout();
     role = '';
     clientMeterId = null;
@@ -210,10 +222,53 @@ class ServerSync {
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => pull());
+    // احتياط فقط: التحديث الفوري يجي من _watchLoop
+    _timer = Timer.periodic(const Duration(seconds: 60), (_) => pull());
+    _startWatch();
   }
 
-  void dispose() => _timer?.cancel();
+  // ------------------------------------------------------------- instant
+
+  bool _watching = false;
+  String _changeToken = '';
+
+  /// يفتح اتصال ينتظر أي تغيير في السيرفر، وأول ما يصير يجيب البيانات
+  void _startWatch() {
+    if (_watching) return;
+    _watching = true;
+    _watchLoop();
+  }
+
+  void _stopWatch() => _watching = false;
+
+  Future<void> _watchLoop() async {
+    while (_watching && enabled && loggedIn) {
+      final r = await api.changes(since: _changeToken);
+      if (!_watching) break;
+      if (r.ok) {
+        final first = _changeToken.isEmpty;
+        _changeToken = (r.body['token'] ?? '').toString();
+        if (r.body['changed'] == true && !first) await pull();
+      } else if (r.isAuthError) {
+        break;
+      } else {
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
+    }
+    _watching = false;
+  }
+
+  /// لما يرجع المستخدم للتطبيق: تحديث فوري
+  void resume() {
+    if (!enabled || !loggedIn) return;
+    pull();
+    _startWatch();
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _stopWatch();
+  }
 
   // ---------------------------------------------------------------- push
 
@@ -319,7 +374,9 @@ class ServerSync {
         ...ServerMerge.adminSettingKeys,
         if (role == 'owner') ...ServerMerge.ownerSettingKeys,
       };
-      final sdiff = ServerMerge.changedFields(_settingsSnap, sj, skeys);
+      final sdiff = ServerMerge.changedFields(_settingsSnap, sj, skeys)
+        ..removeWhere((k, v) =>
+            k == 'adminTwoFactorPin' && (v ?? '').toString().isEmpty);
       if (sdiff.isNotEmpty) {
         outbox.add('patch_settings', {'fields': sdiff});
         _settingsSnap.addAll(sdiff);
@@ -329,7 +386,7 @@ class ServerSync {
       final staffNow = {for (final s in store.staffAccounts) s.username: s.toJson()};
       for (final e in staffNow.entries) {
         if (jsonEncode(_staffSnap[e.key]) != jsonEncode(e.value)) {
-          outbox.add('save_staff', {'staff': e.value});
+          outbox.add('save_staff', {'staff': _accountBody(e.value, _staffSnap[e.key])});
           queued = true;
         }
       }
@@ -345,7 +402,7 @@ class ServerSync {
       for (final e in adminsNow.entries) {
         if (jsonEncode(_adminSnap[e.key]) != jsonEncode(e.value)) {
           if (role == 'owner' || e.value['username'] == username) {
-            outbox.add('save_admin', {'admin': e.value});
+            outbox.add('save_admin', {'admin': _accountBody(e.value, _adminSnap[e.key])});
             queued = true;
           }
         }
@@ -355,8 +412,14 @@ class ServerSync {
       // مصروفات الصيانة: كل مصروف يُرسل لحاله حتى ما يمسح جوال مصروفات جوال ثاني
       final expNow = {for (final e in store.maintenanceExpenses) e.id: e.toJson()};
       for (final e in expNow.entries) {
-        if (jsonEncode(_expenseSnap[e.key]) != jsonEncode(e.value)) {
-          outbox.add('save_expense', {'expense': e.value});
+        if (jsonEncode(_expenseSnap[e.key]) != jsonEncode(e.value) ||
+            _hasUnsentImages(e.value)) {
+          final uploads = <Map<String, dynamic>>[];
+          outbox.add('save_expense', {'expense': _expenseForServer(e.value, uploads)});
+          // الصور بعد المصروف (السيرفر يربطها فيه)
+          for (final u in uploads) {
+            outbox.add('upload_expense_image', u);
+          }
           queued = true;
         }
       }
@@ -372,6 +435,106 @@ class ServerSync {
       _saveSnapshots();
       scheduleMicrotask(flush);
     }
+  }
+
+  /// نسخة المصروف للسيرفر: مسارات الصور على الجوال تصير أرقام صور في السيرفر،
+  /// والصور الجديدة تنضاف لطابور الرفع.
+  Map<String, dynamic> _expenseForServer(
+      Map<String, dynamic> json, List<Map<String, dynamic>> uploads) {
+    final out = Map<String, dynamic>.from(json);
+    final expenseId = (json['id'] ?? '').toString();
+    for (final key in ['replacedPartsImages', 'maintenanceInvoiceImages']) {
+      final list = (json[key] as List?) ?? const [];
+      out[key] = list
+          .map((raw) => _imageRef(raw.toString(), expenseId, uploads))
+          .whereType<String>()
+          .toList();
+    }
+    return out;
+  }
+
+  /// صور قديمة على هذا الجوال ما انرفعت للسيرفر بعد
+  bool _hasUnsentImages(Map<String, dynamic> json) {
+    for (final key in ['replacedPartsImages', 'maintenanceInvoiceImages']) {
+      for (final raw in (json[key] as List?) ?? const []) {
+        final p = raw.toString();
+        if (p.startsWith('srv:') || imageIds.containsKey(p)) continue;
+        try {
+          if (File(p).existsSync()) return true;
+        } catch (_) {}
+      }
+    }
+    return false;
+  }
+
+  String? _imageRef(String path, String expenseId, List<Map<String, dynamic>> uploads) {
+    if (path.startsWith('srv:')) return path;
+    final known = imageIds[path];
+    if (known == '-') return null; // كبيرة: تبقى على هذا الجوال
+    if (known != null) return 'srv:$known';
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      final bytes = f.readAsBytesSync();
+      if (bytes.length > 850 * 1024) {
+        imageIds[path] = '-';
+        notify('صورة صيانة كبيرة جداً، ما انرفعت للسيرفر (تبقى على هذا الجوال).',
+            isError: true);
+        return null;
+      }
+      final id = 'IMG${DateTime.now().microsecondsSinceEpoch}${uploads.length}';
+      imageIds[path] = id;
+      uploads.add({'id': id, 'expenseId': expenseId, 'imageBase64': base64Encode(bytes)});
+      return 'srv:$id';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// صور الصيانة من السيرفر: تنزل مرة وحدة وتنحفظ على الجوال
+  Future<void> _resolveExpenseImages(DawadiyaStore store) async {
+    final byId = {for (final e in imageIds.entries) e.value: e.key};
+    Directory? dir;
+    Future<String> resolve(String p) async {
+      if (!p.startsWith('srv:')) return p;
+      final id = p.substring(4);
+      final local = byId[id];
+      if (local != null && File(local).existsSync()) return local;
+      try {
+        dir ??= Directory('${(await getApplicationDocumentsDirectory()).path}/expense_images');
+        if (!dir!.existsSync()) dir!.createSync(recursive: true);
+        final f = File('${dir!.path}/$id.jpg');
+        if (!f.existsSync()) {
+          final bytes = await api.expenseImage(id);
+          if (bytes == null) return p;
+          await f.writeAsBytes(bytes, flush: true);
+        }
+        imageIds[f.path] = id;
+        return f.path;
+      } catch (_) {
+        return p;
+      }
+    }
+
+    for (final e in store.maintenanceExpenses) {
+      e.replacedPartsImages = [for (final p in e.replacedPartsImages) await resolve(p)];
+      e.maintenanceInvoiceImages = [
+        for (final p in e.maintenanceInvoiceImages) await resolve(p)
+      ];
+    }
+  }
+
+  /// كلمة المرور تُرسل فقط لو المالك/المسؤول حط كلمة جديدة (مؤقتة).
+  /// غير كذا تُرسل فاضية حتى ما ترجع كلمة قديمة فوق كلمة غيّرها صاحبها،
+  /// وتغيير الشخص لكلمته يروح بعملية change_password.
+  Map<String, dynamic> _accountBody(
+      Map<String, dynamic> now, Map<String, dynamic>? snap) {
+    final out = Map<String, dynamic>.from(now)..remove('passwordChanged');
+    final self = (now['username'] ?? '').toString().toLowerCase() == username.toLowerCase();
+    if (self || (snap != null && snap['password'] == now['password'])) {
+      out['password'] = '';
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- pull
@@ -397,6 +560,7 @@ class ServerSync {
         final localExpenses = List<MaintenanceExpense>.from(store.maintenanceExpenses);
         store = ServerMerge.applySettings(store, settings);
         _keepPendingExpenses(store, localExpenses);
+        if (isAdminRole) await _resolveExpenseImages(store);
         setStore(store);
         _takeSettingsSnapshot(store);
         changed = true;

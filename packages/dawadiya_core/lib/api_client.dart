@@ -121,6 +121,10 @@ class DawadiyaApiClient {
   Future<ApiResponse> meter(String id) =>
       _send('GET', '/api/meters/${Uri.encodeComponent(id)}');
   Future<ApiResponse> deposits() => _send('GET', '/api/deposits');
+
+  /// ينتظر لين يصير تغيير في السيرفر (أو 25 ثانية)
+  Future<ApiResponse> changes({required String since, int wait = 25}) =>
+      _send('GET', '/api/changes', query: {'since': since, 'wait': '$wait'});
   Future<ApiResponse> events({int limit = 100}) =>
       _send('GET', '/api/events', query: {'limit': '$limit'});
   Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');
@@ -129,6 +133,17 @@ class DawadiyaApiClient {
     try {
       final res = await _http
           .get(_uri('/api/deposits/${Uri.encodeComponent(id)}/image'), headers: _headers)
+          .timeout(timeout);
+      return res.statusCode == 200 ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<int>?> expenseImage(String id) async {
+    try {
+      final res = await _http
+          .get(_uri('/api/expense-images/${Uri.encodeComponent(id)}'), headers: _headers)
           .timeout(timeout);
       return res.statusCode == 200 ? res.bodyBytes : null;
     } catch (_) {
@@ -276,6 +291,7 @@ class ServerMerge {
   };
   static const ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
+    'adminTwoFactorPin',
   };
 
   // لا يكتب السيرفر فوقها أبداً (أسرار أو بيانات خاصة بهذا الجهاز)

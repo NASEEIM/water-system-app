@@ -83,7 +83,7 @@ void main() {
     final store = DawadiyaStore.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
     store.staffAccounts.add(StaffAccount(
         name: 'علي المحصل', employeeNumber: '1', username: 'ali',
-        password: PasswordSecurityUtil.hashPassword('5555'), phone: '777000111'));
+        password: PasswordSecurityUtil.hashPassword('5555'), phone: '777000111', passwordChanged: true));
     await pool.execute(Sql.named('UPDATE store_settings SET doc = @d::jsonb WHERE id = 1'),
         parameters: {'d': jsonEncode(store.toJson()..['meters'] = [])});
     handler = DawadiyaApi(pool, TokenSigner('sim-secret-sim-secret-sim-secret-12345')).handler;
@@ -135,7 +135,8 @@ void main() {
       stat('عدادات');
     }
     // تكرار رقم عداد مرفوض
-    (s, _) = await cmd(admin, 'create_meter', {'meterNumber': '2001', 'clientName': 'مكرر'});
+    (s, _) = await cmd(admin, 'create_meter',
+        {'meterNumber': '2001', 'clientName': 'مكرر', 'password': '5799'});
     check(s == 409, 'رفض رقم عداد مكرر', 'status $s');
 
     Future<Map<String, dynamic>> doc(String id) async {
@@ -381,6 +382,12 @@ void main() {
       final m = sims[10 + i];
       final client = await login({
         'type': 'client', 'meterNumber': m.number, 'clientName': m.name, 'password': '4321'});
+      // أول دخول بكلمة مؤقتة: أي عملية مرفوضة لين يغيّرها
+      (s, _) = await cmd(client, 'submit_deposit',
+          {'id': 'DEP-early-$i', 'amount': 10, 'channel': 'x', 'receiptLabel': 'x'});
+      check(s == 403, 'الكلمة المؤقتة تمنع العمليات لين تتغير', 'status $s');
+      (s, j) = await cmd(client, 'change_password', {'oldPassword': '4321', 'newPassword': 'c$i-9x'});
+      check(s == 200, 'العميل يغيّر كلمته المؤقتة', '$s $j');
       final amtH = 20000 + rnd.nextInt(30000);
       (s, j) = await cmd(client, 'submit_deposit', {
         'id': 'DEP-sim-$i',

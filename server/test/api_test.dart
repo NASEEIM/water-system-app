@@ -65,7 +65,7 @@ void main() {
         employeeNumber: '1',
         username: 'ali',
         password: PasswordSecurityUtil.hashPassword('5555'),
-        phone: '777000111'));
+        phone: '777000111', passwordChanged: true));
     final j = store.toJson()..['meters'] = [];
     await pool.execute(Sql.named('UPDATE store_settings SET doc = @d::jsonb WHERE id = 1'),
         parameters: {'d': jsonEncode(j)});
@@ -119,9 +119,12 @@ void main() {
 
   test('إضافة عداد: أرقام فقط، ولا تكرار، والموظف ممنوع', () async {
     final j = await cmd(owner, 'create_meter',
-        {'meterNumber': '1001', 'clientName': 'محمد', 'openingBalance': 300});
+        {'meterNumber': '1001', 'clientName': 'محمد', 'openingBalance': 300, 'password': '1111'});
     meterId = j['meter']['id'] as String;
-    final j2 = await cmd(admin, 'create_meter', {'meterNumber': '1002', 'clientName': 'سالم'});
+    final j2 = await cmd(admin, 'create_meter',
+        {'meterNumber': '1002', 'clientName': 'سالم', 'password': '7531'});
+    // بدون كلمة مرور مؤقتة: مرفوض (ما فيه كلمة جاهزة)
+    await cmd(admin, 'create_meter', {'meterNumber': '1009', 'clientName': 'y'}, expectStatus: 400);
     meter2Id = j2['meter']['id'] as String;
     await cmd(owner, 'create_meter', {'meterNumber': '1001', 'clientName': 'x'}, expectStatus: 409);
     await cmd(owner, 'create_meter', {'meterNumber': '10a', 'clientName': 'x'}, expectStatus: 400);
@@ -262,10 +265,15 @@ void main() {
       'admin': {'id': 'ADM2', 'name': 'خالد', 'username': 'khaled', 'password': '8888', 'phone': '', 'isActive': true}
     });
     final k = await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    // أول دخول: يغيّر كلمته المؤقتة قبل أي تعديل
+    await cmd(k, 'save_admin', {
+      'admin': {'id': 'ADM2', 'name': 'خالد علي', 'username': 'khaled', 'phone': '7'}
+    }, expectStatus: 403);
+    await cmd(k, 'change_password', {'oldPassword': '8888', 'newPassword': 'khaled-8'});
     await cmd(k, 'save_admin', {
       'admin': {'id': 'ADM2', 'name': 'خالد علي', 'username': 'hacker', 'password': '1', 'phone': '7', 'isActive': true}
     });
-    await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    await login({'type': 'admin', 'username': 'khaled', 'password': 'khaled-8'});
     final (_, st) = await call('GET', '/api/settings', token: owner);
     final set = st['settings'] as Map<String, dynamic>;
     expect(set['debtAlertThreshold'], 20000);
@@ -336,5 +344,127 @@ void main() {
     final (_, v2) = await call('GET', '/api/events/verify', token: owner);
     expect(v2['ok'], isFalse);
     expect(v2['brokenAt'], isNotNull);
+  });
+
+  test('أول دخول: كل حساب جديد لازم يغيّر كلمته المؤقتة قبل أي عملية', () async {
+    // موظف جديد بكلمة مؤقتة من المسؤول
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد', 'username': 'saeed', 'password': '8642', 'passwordChanged': true},
+    });
+    var (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': '8642'});
+    expect(s, 200, reason: '$j');
+    expect(j['mustChangePassword'], isTrue, reason: 'العلامة من التطبيق ما تتجاوز الإجبار');
+    final st = j['token'] as String;
+    await cmd(st, 'record_reading', {'meterId': meter2Id, 'month': 'أبريل 2026', 'reading': 200},
+        expectStatus: 403);
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': '1234'},
+        expectStatus: 400); // كلمة معروفة
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': '8642'},
+        expectStatus: 400); // نفس المؤقتة
+    await cmd(st, 'change_password', {'oldPassword': '8642', 'newPassword': 'saeed-77'});
+    final ok = await cmd(st, 'record_reading', {'meterId': meter2Id, 'month': 'أبريل 2026', 'reading': 200});
+    expect(ok['ok'], isTrue);
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': 'saeed-77'});
+    expect(j['mustChangePassword'], isFalse);
+
+    // تعديل اسم الموظف من جوال المسؤول (بدون كلمة) ما يرجّع الكلمة ولا الإجبار
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد علي', 'username': 'saeed', 'password': ''},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': 'saeed-77'});
+    expect(s, 200);
+    expect(j['mustChangePassword'], isFalse);
+
+    // المسؤول يعيد تعيين كلمته: ترجع مؤقتة
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد علي', 'username': 'saeed', 'password': '9753'},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': '9753'});
+    expect(j['mustChangePassword'], isTrue);
+
+    // مسؤول جديد من المالك
+    await cmd(owner, 'save_admin', {
+      'admin': {'id': 'ADM-3', 'name': 'ناصر', 'username': 'nasser', 'password': 'temp-55'},
+    });
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'admin', 'username': 'nasser', 'password': 'temp-55'});
+    expect(j['mustChangePassword'], isTrue);
+    await cmd(j['token'] as String, 'set_unit_price', {'price': 150}, expectStatus: 403);
+  });
+
+  test('ما فيه أي كلمة مرور جاهزة في البيانات الجديدة', () async {
+    expect(DawadiyaStore().adminPassword, isEmpty);
+    expect(DawadiyaStore().adminAccounts, isEmpty);
+    expect((DawadiyaStore()..ensureOwnerAndDefaultAdmin()).adminAccounts, isEmpty);
+    expect(DawadiyaStore().adminTwoFactorPin, isEmpty);
+    expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.default1234), isTrue);
+    expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.hashPassword('x-9-q')), isFalse);
+  });
+
+  test('صور الصيانة: ترتفع مع المصروف، والمسؤول والمالك يشوفونها من أي جوال', () async {
+    Future<(int, List<int>)> img(String id, String token) async {
+      final res = await handler(Request('GET', Uri.parse('http://localhost/api/expense-images/$id'),
+          headers: {'authorization': 'Bearer $token'}));
+      return (res.statusCode, await res.read().expand((x) => x).toList());
+    }
+
+    final exp = {
+      'id': 'EXP-img-1', 'itemName': 'مضخة', 'amount': 950.5, 'monthKey': jan, 'createdAt': '',
+      'replacedPartsImages': ['srv:IMG-part-1'], 'maintenanceInvoiceImages': ['srv:IMG-inv-1'],
+    };
+    await cmd(admin, 'save_expense', {'expense': exp});
+    final part = List<int>.generate(3000, (i) => i % 251);
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-part-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode(part)});
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-inv-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode([9, 9, 9])});
+    // المالك يفتحها من جواله
+    var (s, bytes) = await img('IMG-part-1', owner);
+    expect(s, 200);
+    expect(bytes, part);
+    expect((await img('IMG-part-1', staff)).$1, 403);
+    // لمصروف غير موجود أو كبيرة جداً: مرفوض
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-x-1', 'expenseId': 'EXP-none', 'imageBase64': base64Encode([1])},
+        expectStatus: 404);
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-big-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode(List.filled(950 * 1024, 1))},
+        expectStatus: 413);
+    await cmd(staff, 'upload_expense_image',
+        {'id': 'IMG-st-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode([1])},
+        expectStatus: 403);
+    // نشيل صورة الفاتورة من المصروف: تنحذف من السيرفر
+    await cmd(admin, 'save_expense', {'expense': {...exp, 'maintenanceInvoiceImages': []}});
+    expect((await img('IMG-inv-1', owner)).$1, 404);
+    expect((await img('IMG-part-1', owner)).$1, 200);
+    // حذف المصروف يحذف صوره
+    await cmd(owner, 'delete_expense', {'id': 'EXP-img-1'});
+    expect((await img('IMG-part-1', owner)).$1, 404);
+  });
+
+  test('التحديث الفوري: الجوال الثاني يدري بالتغيير خلال لحظة', () async {
+    var (s, j) = await call('GET', '/api/changes?since=', token: admin);
+    expect(s, 200);
+    final token = j['token'] as String;
+    // ما فيه تغيير: ينتظر ويرجع بدون تغيير
+    final sw = Stopwatch()..start();
+    (s, j) = await call('GET', '/api/changes?since=$token&wait=1', token: admin);
+    expect(j['changed'], isFalse);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(900));
+    // جوال ينتظر، وجوال ثاني يضيف عداد: الأول يرجع فوراً
+    sw.reset();
+    final waiting = call('GET', '/api/changes?since=$token&wait=20', token: owner);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await cmd(admin, 'create_meter',
+        {'meterNumber': '7001', 'clientName': 'فوري', 'password': '5813'});
+    final (s2, j2) = await waiting;
+    expect(s2, 200);
+    expect(j2['changed'], isTrue);
+    expect(sw.elapsedMilliseconds, lessThan(5000));
+    expect((await call('GET', '/api/changes?since=x')).$1, 401);
   });
 }
