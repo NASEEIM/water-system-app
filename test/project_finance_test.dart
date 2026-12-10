@@ -11,11 +11,12 @@ MeterRecord _meter(String id) => MeterRecord.fromJson({
 void main() {
   test('حساب المشروع: الدخل − الصيانة = المتبقي، بالهللة', () {
     final a = _meter('1');
-    final b = _meter('2')..isArchived = true; // فلوس المؤرشف دخلت الصندوق
+    final b = _meter('2');
     a.recordReading('يناير 2026', 10, tariff: 150, collectorName: 'x');
     a.applyPayment(1000.10, preferKey: 'يناير 2026', method: 'cash', by: 'x');
     b.recordReading('يناير 2026', 3, tariff: 150, collectorName: 'x');
     b.applyPayment(450, preferKey: 'يناير 2026', method: 'cash', by: 'x');
+    b.isArchived = true; // فلوس المؤرشف دخلت الصندوق وتنحسب
     final exps = [
       MaintenanceExpense(
           id: 'e1', itemName: 'مضخة', amount: 300.25, monthKey: 'يناير 2026', createdAt: ''),
