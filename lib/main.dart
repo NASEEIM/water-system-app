@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'billing_ledger.dart';
 import 'permissions_and_meters.dart';
@@ -18,6 +19,7 @@ import 'sanaani_backgrounds.dart';
 import 'meter_import.dart';
 import 'secure_store.dart';
 import 'server_sync.dart';
+import 'app_update.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
@@ -844,7 +846,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _sync?.resume();
+    if (state == AppLifecycleState.resumed) {
+      _sync?.resume();
+      _checkForUpdate();
+    }
   }
 
   static const String _storageKey = 'dawadiya_system_store_v2026_v20';
@@ -888,6 +893,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
 
   // الربط بالسيرفر (اختياري): null حتى يجهز
   ServerSync? _sync;
+  AppUpdater? _updater;
+  bool _updatePromptShown = false;
+  bool _forcedUpdateOpen = false;
+  bool _announcementOpen = false;
 
   Future<void> _initServerSync() async {
     final sync = ServerSync(
@@ -897,12 +906,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       onChanged: () {
         _refreshSyncedReferences();
         if (mounted) setState(() {});
+        _maybeShowAnnouncements();
       },
       notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
     );
     await sync.load();
     _sync = sync;
     if (sync.loggedIn) sync.pull();
+    _checkForUpdate();
   }
 
   bool get _serverMode => _sync?.enabled == true;
@@ -949,6 +960,706 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  // ======================================================== تنبيه العملاء
+
+  /// التنبيهات الشغّالة اللي تخص المستخدم الحالي
+  List<Announcement> _myActiveAnnouncements() {
+    final sync = _sync;
+    final s = _session;
+    if (sync == null || s == null) return const [];
+    final now = DateTime.now().toUtc();
+    return [
+      for (final a in sync.announcements)
+        if (a.isActiveAt(now) &&
+            (s.role != UserRoleType.client ||
+                s.clientMeter == null ||
+                a.targetsMeter(s.clientMeter!)) &&
+            (s.role != UserRoleType.staff || a.toStaff))
+          a
+    ];
+  }
+
+  static Color _announcementColor(String kind) => switch (kind) {
+        'outage' => const Color(0xFFC62828),
+        'maintenance' => const Color(0xFFEF6C00),
+        _ => const Color(0xFF1565C0),
+      };
+
+  static IconData _announcementIcon(String kind) => switch (kind) {
+        'outage' => Icons.report_problem,
+        'maintenance' => Icons.engineering,
+        _ => Icons.campaign,
+      };
+
+  List<Widget> _topBanners(SessionInfo s) {
+    final out = <Widget>[];
+    final u = _updater;
+    if (u != null && u.hasUpdate) {
+      out.add(Material(
+        color: const Color(0xFF2E7D32),
+        child: InkWell(
+          onTap: () => _startUpdate(u.latest!),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(Icons.system_update, color: Colors.white),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('فيه تحديث جديد للتطبيق',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white, foregroundColor: const Color(0xFF2E7D32)),
+                  onPressed: () => _startUpdate(u.latest!),
+                  child: const Text('تحديث'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+    }
+    if (s.role != UserRoleType.admin) {
+      for (final a in _myActiveAnnouncements().take(3)) {
+        out.add(Material(
+          color: _announcementColor(a.kind),
+          child: InkWell(
+            onTap: () => _showAnnouncementDialog(a),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(_announcementIcon(a.kind), color: Colors.white),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('${Announcement.kindLabels[a.kind]}: ${a.title}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                  const Icon(Icons.chevron_left, color: Colors.white),
+                ],
+              ),
+            ),
+          ),
+        ));
+      }
+    }
+    return out;
+  }
+
+  Future<void> _showAnnouncementDialog(Announcement a) {
+    final color = _announcementColor(a.kind);
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(_announcementIcon(a.kind), color: color, size: 40),
+        title: Text(a.title, textAlign: TextAlign.center),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                    color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(20)),
+                child: Text(Announcement.kindLabels[a.kind] ?? '',
+                    style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(height: 12),
+              Text(a.body, style: const TextStyle(fontSize: 15, height: 1.5)),
+              if (DateTime.tryParse(a.until) != null) ...[
+                const SizedBox(height: 10),
+                Text('ينتهي: ${formatFullTimestamp(DateTime.parse(a.until).toLocal())}',
+                    style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        ],
+      ),
+    );
+  }
+
+  /// أول ما يدخل العميل أو الموظف: يشوف كل تنبيه جديد مرة وحدة
+  Future<void> _maybeShowAnnouncements() async {
+    final sync = _sync;
+    final s = _session;
+    if (sync == null || s == null || s.role == UserRoleType.admin) return;
+    if (_announcementOpen || _forcedUpdateOpen || !mounted) return;
+    final mine = _myActiveAnnouncements().map((a) => a.id).toSet();
+    final unseen = sync.unseenAnnouncements().where((a) => mine.contains(a.id)).toList();
+    if (unseen.isEmpty) return;
+    _announcementOpen = true;
+    try {
+      for (final a in unseen) {
+        if (!mounted || _session != s) break;
+        await _showAnnouncementDialog(a);
+        await sync.markAnnouncementSeen(a.id);
+      }
+    } finally {
+      _announcementOpen = false;
+    }
+  }
+
+  String _announcementShareText(Announcement a) =>
+      '${a.kind == 'outage' ? '🔴' : a.kind == 'maintenance' ? '🟠' : '🔵'} '
+      '${Announcement.kindLabels[a.kind]} — مشروع مياه الداودية\n'
+      '${a.title}\n\n${a.body}'
+      '${a.audience == 'all' ? '' : '\n\n(${a.audienceLabel})'}';
+
+  Future<void> _openAnnouncementsPage() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('تنبيه العملاء يحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    await sync.pull();
+    if (!mounted) return;
+    await _pushThemedPage('تنبيه العملاء', 'يظهر لكل عميل يفتح التطبيق', (setLocal) {
+      final now = DateTime.now().toUtc();
+      final active = [for (final a in sync.announcements) if (a.isActiveAt(now)) a];
+      final ended = [for (final a in sync.announcements) if (!a.isActiveAt(now)) a];
+      Widget card(Announcement a, bool isActive) => GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(_announcementIcon(a.kind), color: _announcementColor(a.kind)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(a.title,
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(a.body, style: TextStyle(color: DawadiyaColors.text)),
+                const SizedBox(height: 6),
+                Text(
+                  '${a.audienceLabel}${a.toStaff ? ' + الموظفين' : ''} • '
+                  '${a.createdBy}${isActive ? '' : ' • انتهى'}',
+                  style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
+                ),
+                if (isActive)
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => Share.share(_announcementShareText(a)),
+                        icon: const Icon(Icons.share),
+                        label: const Text('مشاركة عبر واتساب'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              title: const Text('إنهاء التنبيه'),
+                              content: Text('يختفي "${a.title}" من عند العملاء الحين.'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(c, false),
+                                    child: const Text('إلغاء')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(c, true),
+                                    child: const Text('إنهاء')),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
+                          a.endedAt = DateTime.now().toUtc().toIso8601String();
+                          sync.send('end_announcement', {'id': a.id});
+                          setLocal(() {});
+                        },
+                        icon: const Icon(Icons.stop_circle_outlined, color: DawadiyaColors.danger),
+                        label: const Text('إنهاء'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          );
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          FilledButton.icon(
+            onPressed: () async {
+              final a = await _editAnnouncement();
+              if (a == null) return;
+              sync.announcements.insert(0, a);
+              sync.send('save_announcement', {'announcement': a.toJson()});
+              setLocal(() {});
+              _showSnack('تم نشر التنبيه ✅');
+              if (!mounted) return;
+              final share = await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('ترسله في الواتساب بعد؟'),
+                  content: const Text(
+                      'يفتح الواتساب والرسالة جاهزة، وترسلها لقروب المشروع أو قائمة البث.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, false), child: const Text('لا')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('مشاركة')),
+                  ],
+                ),
+              );
+              if (share == true) await Share.share(_announcementShareText(a));
+            },
+            icon: const Icon(Icons.add_alert),
+            label: const Text('تنبيه جديد'),
+          ),
+          const SizedBox(height: 10),
+          if (active.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text('ما فيه تنبيهات شغّالة.',
+                  textAlign: TextAlign.center, style: TextStyle(color: DawadiyaColors.muted)),
+            ),
+          for (final a in active) card(a, true),
+          if (ended.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('تنبيهات منتهية', style: TextStyle(color: DawadiyaColors.muted)),
+            for (final a in ended.take(20)) card(a, false),
+          ],
+        ],
+      );
+    });
+  }
+
+  Future<Announcement?> _editAnnouncement() async {
+    final titleCtrl = TextEditingController();
+    final bodyCtrl = TextEditingController();
+    var kind = 'outage';
+    var audience = 'all';
+    String? zone;
+    String? square;
+    var toStaff = false;
+    DateTime? until;
+    String? err;
+    final zones = _knownZones();
+    return showDialog<Announcement>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          final squares = zone == null ? <String>[] : _knownSquares(zone!);
+          return AlertDialog(
+            title: const Text('تنبيه جديد للعملاء'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'outage', label: Text('عطل')),
+                      ButtonSegment(value: 'maintenance', label: Text('صيانة')),
+                      ButtonSegment(value: 'info', label: Text('إعلان')),
+                    ],
+                    selected: {kind},
+                    onSelectionChanged: (v) => setD(() => kind = v.first),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    maxLength: 120,
+                    decoration: const InputDecoration(
+                        labelText: 'العنوان', hintText: 'انقطاع المياه', border: OutlineInputBorder()),
+                  ),
+                  TextField(
+                    controller: bodyCtrl,
+                    maxLines: 4,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                        labelText: 'التفاصيل',
+                        hintText: 'عطل في المضخة، والإصلاح المتوقع الساعة 6 مساءً',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('لمين التنبيه؟', style: TextStyle(fontWeight: FontWeight.bold)),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'all', label: Text('الكل')),
+                      ButtonSegment(value: 'zone', label: Text('منطقة')),
+                      ButtonSegment(value: 'square', label: Text('مربع')),
+                    ],
+                    selected: {audience},
+                    onSelectionChanged: (v) => setD(() => audience = v.first),
+                  ),
+                  if (audience != 'all') ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: zone,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                          labelText: 'المنطقة', border: OutlineInputBorder()),
+                      items: [
+                        for (final z in zones) DropdownMenuItem(value: z, child: Text(z))
+                      ],
+                      onChanged: (v) => setD(() {
+                        zone = v;
+                        square = null;
+                      }),
+                    ),
+                  ],
+                  if (audience == 'square') ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: square,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                          labelText: 'المربع', border: OutlineInputBorder()),
+                      items: [
+                        for (final q in squares) DropdownMenuItem(value: q, child: Text(q))
+                      ],
+                      onChanged: (v) => setD(() => square = v),
+                    ),
+                  ],
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: toStaff,
+                    onChanged: (v) => setD(() => toStaff = v ?? false),
+                    title: const Text('يظهر للموظفين بعد'),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event),
+                    title: Text(until == null
+                        ? 'يبقى لين أنهيه بنفسي'
+                        : 'ينتهي تلقائياً: ${until!.year}-${until!.month}-${until!.day}'),
+                    trailing: until == null
+                        ? const Text('تحديد يوم')
+                        : IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setD(() => until = null)),
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final d = await showDatePicker(
+                        context: ctx,
+                        initialDate: now,
+                        firstDate: now,
+                        lastDate: now.add(const Duration(days: 365)),
+                      );
+                      if (d != null) {
+                        setD(() => until = DateTime(d.year, d.month, d.day, 23, 59));
+                      }
+                    },
+                  ),
+                  if (err != null)
+                    Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: () {
+                  final t = titleCtrl.text.trim();
+                  final b = bodyCtrl.text.trim();
+                  if (t.isEmpty || b.isEmpty) {
+                    setD(() => err = 'اكتب العنوان والتفاصيل.');
+                    return;
+                  }
+                  if (audience != 'all' && zone == null) {
+                    setD(() => err = 'اختر المنطقة.');
+                    return;
+                  }
+                  if (audience == 'square' && square == null) {
+                    setD(() => err = 'اختر المربع.');
+                    return;
+                  }
+                  Navigator.pop(
+                    ctx,
+                    Announcement(
+                      id: 'ANN${DateTime.now().microsecondsSinceEpoch}',
+                      kind: kind,
+                      title: t,
+                      body: b,
+                      audience: audience,
+                      zone: audience == 'all' ? '' : zone!,
+                      square: audience == 'square' ? square! : '',
+                      toStaff: toStaff,
+                      until: until?.toUtc().toIso8601String() ?? '',
+                      createdAt: DateTime.now().toUtc().toIso8601String(),
+                      createdBy: _actorLabel(_session!),
+                    ),
+                  );
+                },
+                child: const Text('نشر'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ======================================================== تحديث التطبيق
+
+  Future<void> _checkForUpdate() async {
+    final sync = _sync;
+    if (sync == null || !sync.enabled) return;
+    final u = _updater?.baseUrl == sync.baseUrl ? _updater! : AppUpdater(sync.baseUrl);
+    _updater = u;
+    final r = await u.check();
+    if (r == null || !mounted) return;
+    setState(() {});
+    if (u.mustUpdate) {
+      await _showForcedUpdate(r);
+    } else if (u.hasUpdate && !_updatePromptShown && _session != null) {
+      _updatePromptShown = true;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.system_update, size: 38, color: Color(0xFF2E7D32)),
+          title: const Text('فيه تحديث جديد'),
+          content: Text(r.notes.isEmpty
+              ? 'نسخة جديدة من التطبيق جاهزة. التحديث سريع وبياناتك تبقى مثل ما هي.'
+              : r.notes),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تحديث')),
+          ],
+        ),
+      );
+      if (go == true) await _startUpdate(r);
+    }
+  }
+
+  Future<void> _showForcedUpdate(AppReleaseInfo r) async {
+    if (_forcedUpdateOpen || !mounted) return;
+    _forcedUpdateOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            icon: const Icon(Icons.system_update, size: 42, color: Color(0xFF2E7D32)),
+            title: const Text('لازم تحدّث التطبيق'),
+            content: Text(
+                '${r.notes.isEmpty ? 'فيه تحديث مهم للتطبيق.' : r.notes}\n\n'
+                'اضغط «تحديث»، وبعدها «تثبيت»، ثم «فتح». بياناتك تبقى مثل ما هي.'),
+            actions: [
+              FilledButton.icon(
+                onPressed: () => _startUpdate(r),
+                icon: const Icon(Icons.download),
+                label: const Text('تحديث'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      _forcedUpdateOpen = false;
+    }
+  }
+
+  Future<void> _startUpdate(AppReleaseInfo r) async {
+    final u = _updater;
+    if (u == null) return;
+    var progress = 0.0;
+    String? error;
+    String? path;
+    StateSetter? setD;
+    var started = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+        setD = set;
+        if (!started) {
+          started = true;
+          Future(() async {
+            final res = await u.download(r, onProgress: (p) => setD?.call(() => progress = p));
+            path = res.path;
+            error = res.error;
+            if (path != null) {
+              final e = await u.install(path!);
+              if (e != null) error = e;
+            }
+            setD?.call(() {});
+          });
+        }
+        final done = path != null && error == null;
+        return PopScope(
+          canPop: error != null || done,
+          child: AlertDialog(
+            title: Text(error != null
+                ? 'ما اكتمل التحديث'
+                : done
+                    ? 'اضغط «تثبيت» ثم «فتح»'
+                    : 'جاري تنزيل التحديث'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (error == null && !done) ...[
+                  LinearProgressIndicator(value: progress > 0 ? progress : null),
+                  const SizedBox(height: 10),
+                  Text('${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%'),
+                ],
+                if (done)
+                  const Text(
+                      'فتحنا لك شاشة التثبيت. لو طلب منك «السماح من هذا المصدر» فعّله وارجع. '
+                      'بعد التثبيت اضغط «فتح».'),
+                if (error != null) Text(error!),
+              ],
+            ),
+            actions: [
+              if (error != null || done)
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+              if (error != null)
+                FilledButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _startUpdate(r);
+                  },
+                  child: const Text('حاول مرة ثانية'),
+                ),
+              if (done)
+                FilledButton(
+                  onPressed: () => u.install(path!),
+                  child: const Text('فتح شاشة التثبيت'),
+                ),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+
+  /// للمالك: النسخ الجاهزة على السيرفر، ونشرها للكل
+  Future<void> _openReleasesPage() async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('تحديثات التطبيق تحتاج الربط بالسيرفر.', isError: true);
+      return;
+    }
+    var releases = <Map<String, dynamic>>[];
+    var loading = true;
+    final u = _updater ?? AppUpdater(sync.baseUrl);
+    await u.loadCurrent();
+    Future<void> load(StateSetter setLocal) async {
+      final r = await sync.api.releases();
+      releases = [
+        for (final e in (r.body['releases'] as List?) ?? const [])
+          Map<String, dynamic>.from(e as Map)
+      ];
+      loading = false;
+      setLocal(() {});
+    }
+
+    var first = true;
+    await _pushThemedPage('تحديثات التطبيق', 'نسختك: ${u.currentVersionName}', (setLocal) {
+      if (first) {
+        first = false;
+        load(setLocal);
+      }
+      Future<void> act(String type, Map<String, dynamic> body) async {
+        sync.send(type, body);
+        await sync.flush();
+        await load(setLocal);
+        _checkForUpdate();
+      }
+
+      Future<void> publish(int code, bool forced) async {
+        final notesCtrl = TextEditingController();
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(forced ? 'نشر إجباري' : 'نشر عادي'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(forced
+                    ? 'كل اللي عنده نسخة أقدم ما يقدر يستخدم التطبيق لين يحدّث.'
+                    : 'يطلع للكل شريط «فيه تحديث جديد» ويحدّثون متى ما بغوا.'),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                      labelText: 'وش الجديد؟ (اختياري)', border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('نشر')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await act('publish_release',
+            {'versionCode': code, 'forced': forced, 'notes': notesCtrl.text.trim()});
+        _showSnack('تم نشر النسخة ✅');
+      }
+
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          if (loading) const Center(child: CircularProgressIndicator()),
+          if (!loading && releases.isEmpty)
+            GlassCard(
+              child: Text(
+                'ما فيه نسخ على السيرفر للحين. كل ما ينبني تحديث جديد، يوصل هنا «جاهز» وتقرر انت تنشره.',
+                style: TextStyle(color: DawadiyaColors.text),
+              ),
+            ),
+          for (final r in releases)
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'نسخة ${r['versionName']}'
+                    '${(r['versionCode'] as num).toInt() == u.currentVersionCode ? ' (اللي عندك)' : ''}',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text),
+                  ),
+                  Text(
+                    r['status'] == 'published'
+                        ? (r['forced'] == true ? 'منشورة — إجباري 🔴' : 'منشورة — عادي 🟢')
+                        : 'جاهزة، ما انتشرت',
+                    style: TextStyle(color: DawadiyaColors.muted),
+                  ),
+                  Text('الحجم: ${((r['size'] as num) / (1024 * 1024)).toStringAsFixed(1)} ميجا',
+                      style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      if (r['status'] != 'published' || r['forced'] == true)
+                        TextButton(
+                            onPressed: () => publish((r['versionCode'] as num).toInt(), false),
+                            child: const Text('نشر عادي')),
+                      if (r['forced'] != true)
+                        TextButton(
+                            onPressed: () => publish((r['versionCode'] as num).toInt(), true),
+                            child: const Text('نشر إجباري')),
+                      if (r['status'] == 'published')
+                        TextButton(
+                            onPressed: () => act('unpublish_release',
+                                {'versionCode': (r['versionCode'] as num).toInt()}),
+                            child: const Text('إيقاف النشر')),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
   bool get _isOwnerSession =>
       _session?.role == UserRoleType.admin && _session?.adminAccount == null;
 
@@ -2476,6 +3187,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     );
   }
 
+  /// سجل يخص المالك (دخول، خروج، عمليات): ما يظهر للمسؤولين
+  bool _isOwnerTrace(String actor, String text) {
+    final a = actor.trim();
+    if (a == 'المالك' || a.startsWith('المالك:') || a.startsWith('المالك ')) return true;
+    return text.contains('المالك') &&
+        (text.contains('دخول') || text.contains('خروج') || text.contains('جلسة'));
+  }
+
   String _actorLabel(SessionInfo session) {
     if (session.role == UserRoleType.admin) {
       return session.isOwner ? 'المالك' : 'المسؤول: ${session.displayName}';
@@ -2955,9 +3674,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         ],
       ),
       body: RoyalBackground(
-        child: isClient
-            ? _buildClientMainBody(s.clientMeter)
-            : _buildAdminStaffBody(s),
+        child: Column(
+          children: [
+            ..._topBanners(s),
+            Expanded(
+              child: isClient
+                  ? _buildClientMainBody(s.clientMeter)
+                  : _buildAdminStaffBody(s),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: navDestinations.length < 2
           ? null
@@ -4153,6 +4879,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
             onTap: _openApprovalsPage,
           ),
         ],
+        SettingsTile(
+          icon: Icons.campaign_outlined,
+          title: 'تنبيه العملاء',
+          subtitle: 'أعطال، صيانة، إعلانات — للكل أو منطقة أو مربع',
+          onTap: _openAnnouncementsPage,
+        ),
+        if (_isOwnerSession)
+          SettingsTile(
+            icon: Icons.system_update,
+            title: 'تحديثات التطبيق',
+            subtitle: 'نشر نسخة جديدة للعملاء والموظفين',
+            onTap: _openReleasesPage,
+          ),
         SettingsTile(
           icon: Icons.tune,
           title: 'إعدادات المشروع',
@@ -7205,6 +7944,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
 
   /// بعد الدخول: لو الكلمة مؤقتة لازم يغيّرها، ولو رفض يطلع
   Future<void> _enforcePasswordChange() async {
+    await _enforcePasswordChangeOnly();
+    // بعد الدخول: التنبيهات الجديدة، والتحديث لو فيه
+    if (_session != null) {
+      _maybeShowAnnouncements();
+      _checkForUpdate();
+    }
+  }
+
+  Future<void> _enforcePasswordChangeOnly() async {
     final s = _session;
     if (s == null || !_mustChangePassword(s)) return;
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -11284,6 +12032,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         // دخول وخروج المسؤول لا يظهران في الرقابة (مكانهما الجلسات)
         .where((e) => !(e.title.startsWith('تسجيل دخول المسؤول') ||
             e.title.startsWith('تسجيل خروج المسؤول')))
+        // تحركات المالك ما تظهر للمسؤولين
+        .where((e) => (_session?.isOwner ?? false) || !_isOwnerTrace(e.actor, e.title))
         .toList();
     final displayed =
         monthScoped.where(_auditSections[_auditSectionFilter]!).toList();
@@ -12589,7 +13339,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     const Divider(height: 18),
                     const Text('الجلسات المسجلة:',
                         style: TextStyle(fontWeight: FontWeight.bold)),
-                    ..._store.adminSessions.take(8).map(
+                    ..._store.adminSessions
+                        .where((r) =>
+                            (_session?.isOwner ?? false) ||
+                            (r.account.isNotEmpty && r.account != _store.adminUsername))
+                        .take(8)
+                        .map(
                           (s) => ListTile(
                             dense: true,
                             title: Text(
@@ -12611,7 +13366,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     const Divider(height: 14),
                     const Text('سجل الأحداث الأمنية:',
                         style: TextStyle(fontWeight: FontWeight.bold)),
-                    ..._store.securityEvents.take(10).map(
+                    ..._store.securityEvents
+                        .where((ev) =>
+                            (_session?.isOwner ?? false) ||
+                            !_isOwnerTrace('', '${ev.eventType} ${ev.description}'))
+                        .take(10)
+                        .map(
                           (ev) => Text(
                             '• [${ev.eventType}] ${ev.description} (${ev.timestamp})',
                             style: const TextStyle(fontSize: 12),

@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:dawadiya_server/dawadiya_server.dart';
 import 'package:postgres/postgres.dart';
@@ -466,5 +467,118 @@ void main() {
     expect(j2['changed'], isTrue);
     expect(sw.elapsedMilliseconds, lessThan(5000));
     expect((await call('GET', '/api/changes?since=x')).$1, 401);
+  });
+
+  test('تنبيه العملاء: للكل أو المنطقة أو المربع، والمسؤول ما يشوف تحركات المالك', () async {
+    await cmd(admin, 'create_meter', {
+      'meterNumber': '7002', 'clientName': 'شمالي', 'password': '5813',
+      'zoneName': 'الشرقية', 'squareName': 'A',
+    });
+    Map<String, dynamic> ann(String id, String audience,
+            {String zone = '', String square = '', bool toStaff = false}) =>
+        {
+          'id': id, 'kind': 'outage', 'title': 'انقطاع $id', 'body': 'عطل في المضخة',
+          'audience': audience, 'zone': zone, 'square': square, 'toStaff': toStaff,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+        };
+    await cmd(owner, 'save_announcement', {'announcement': ann('ANN-all', 'all', toStaff: true)});
+    await cmd(admin, 'save_announcement',
+        {'announcement': ann('ANN-zone', 'zone', zone: 'الشرقية')});
+    await cmd(admin, 'save_announcement',
+        {'announcement': ann('ANN-sqB', 'square', zone: 'الشرقية', square: 'B')});
+    await cmd(admin, 'save_announcement',
+        {'announcement': ann('ANN-bad', 'zone')}, expectStatus: 400);
+    await cmd(staff, 'save_announcement',
+        {'announcement': ann('ANN-st', 'all')}, expectStatus: 403);
+
+    Future<List<String>> ids(String token) async {
+      final (s, j) = await call('GET', '/api/announcements', token: token);
+      expect(s, 200);
+      return [for (final a in j['announcements'] as List) (a as Map)['id'] as String];
+    }
+
+    final north = await login(
+        {'type': 'client', 'meterNumber': '7002', 'clientName': 'شمالي', 'password': '5813'});
+    final other = await login(
+        {'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    expect(await ids(north), unorderedEquals(['ANN-all', 'ANN-zone']));
+    expect(await ids(other), ['ANN-all']);
+    expect(await ids(staff), ['ANN-all']);
+    // العميل ما يشوف مين كتب التنبيه، والمسؤول يشوف «الإدارة» بدل المالك
+    final (_, cj) = await call('GET', '/api/announcements', token: north);
+    expect(((cj['announcements'] as List).first as Map).containsKey('createdBy'), isFalse);
+    final (_, aj) = await call('GET', '/api/announcements', token: admin);
+    final byAdmin = {
+      for (final a in aj['announcements'] as List) (a as Map)['id']: a['createdBy']
+    };
+    expect(byAdmin['ANN-all'], 'الإدارة');
+    expect(byAdmin['ANN-zone'], 'المسؤول: المسؤول');
+
+    await cmd(admin, 'end_announcement', {'id': 'ANN-zone'});
+    expect(await ids(north), ['ANN-all']);
+
+    // سجل العمليات: المسؤول ما يشوف عمليات المالك، والمالك يشوف الكل
+    final (_, ea) = await call('GET', '/api/events?limit=500', token: admin);
+    expect((ea['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isFalse);
+    final (_, eo) = await call('GET', '/api/events?limit=500', token: owner);
+    expect((eo['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isTrue);
+  });
+
+  test('تحديث التطبيق: GitHub يرفع، المالك ينشر، والكل ينزّل الملف مباشرة', () async {
+    final key = 'release-key-0123456789';
+    final h2 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
+            releaseUploadToken: key)
+        .handler;
+    final apk = [0x50, 0x4B, 3, 4, ...List<int>.generate(5000, (i) => i % 256)];
+    Future<Response> upload(int code, {String? k, List<int>? body}) async => h2(Request(
+          'POST', Uri.parse('http://localhost/api/releases'),
+          body: body ?? apk,
+          headers: {
+            'x-upload-token': k ?? key, 'x-version-code': '$code', 'x-version-name': '1.0.$code',
+          },
+        ));
+    expect((await upload(50, k: 'wrong-key-wrong-key-xx')).statusCode, 401);
+    expect((await handler(Request('POST', Uri.parse('http://localhost/api/releases'),
+            body: apk, headers: {'x-upload-token': key, 'x-version-code': '50', 'x-version-name': 'x'})))
+        .statusCode, 401, reason: 'بدون مفتاح في السيرفر: الرفع مقفل');
+    expect((await upload(50, body: List.filled(2000, 1))).statusCode, 400);
+    expect((await upload(50)).statusCode, 200);
+    expect((await upload(51)).statusCode, 200);
+
+    // قبل النشر: ما فيه تحديث، والملف ما ينزل
+    var (s, j) = await call('GET', '/api/app/latest');
+    expect(j['versionCode'], 0);
+    expect((await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/50')))).statusCode, 404);
+
+    await cmd(admin, 'publish_release', {'versionCode': 50}, expectStatus: 403);
+    await cmd(owner, 'publish_release', {'versionCode': 50, 'notes': 'تحسينات'});
+    (s, j) = await call('GET', '/api/app/latest');
+    expect(j['versionCode'], 50);
+    expect(j['forced'], isFalse);
+    expect(j['minVersionCode'], 0);
+    final info = AppReleaseInfo.fromJson(j);
+    expect(info.isNewerThan(49), isTrue);
+    expect(info.mustUpdate(49), isFalse);
+
+    final res = await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/50')));
+    expect(res.statusCode, 200);
+    expect(res.headers['content-type'], 'application/vnd.android.package-archive');
+    final got = await res.read().expand((x) => x).toList();
+    expect(got, apk);
+    expect(j['sha256'], sha256.convert(apk).toString());
+
+    // نشر إجباري للأحدث
+    await cmd(owner, 'publish_release', {'versionCode': 51, 'forced': true});
+    (s, j) = await call('GET', '/api/app/latest');
+    expect(j['versionCode'], 51);
+    expect(AppReleaseInfo.fromJson(j).mustUpdate(50), isTrue);
+    expect(AppReleaseInfo.fromJson(j).mustUpdate(51), isFalse);
+    final (ls, lj) = await call('GET', '/api/releases', token: owner);
+    expect(ls, 200);
+    expect((lj['releases'] as List).length, 2);
+    expect((await call('GET', '/api/releases', token: admin)).$1, 403);
+    await cmd(owner, 'unpublish_release', {'versionCode': 51});
+    (s, j) = await call('GET', '/api/app/latest');
+    expect(j['versionCode'], 50);
   });
 }
