@@ -9499,7 +9499,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     MeterRecord meter,
     String activeMonth,
   ) async {
-    // المسؤول والمالك يأرشفون مباشرة؛ الأرشيف نفسه (استرجاع وحذف) للمالك بس
+    // المسؤول والمالك يأرشفون مباشرة؛ الحذف النهائي للمالك بس
     if (session.role != UserRoleType.admin) {
       _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
       return;
@@ -9548,7 +9548,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     SessionInfo session,
     MeterRecord meter,
   ) async {
-    if (!session.isOwner) return;
+    if (session.role != UserRoleType.admin) return;
     meter.isArchived = false;
     meter.archivedAt = '';
     meter.archivedBy = '';
@@ -11351,8 +11351,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
             label: const Text('قائمة مصروفات الصيانة'),
           ),
         ],
-        // الأرشيف للمالك بس
-        if (session.isOwner && archivedMeters.isNotEmpty) ...[
+        // الأرشيف للمالك والمسؤول (الحذف النهائي للمالك بس)
+        if (isAdmin && archivedMeters.isNotEmpty) ...[
           const SizedBox(height: 12),
           Card(
             shape:
@@ -11397,7 +11397,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                                 ]),
                               ),
                             ),
-                            const SizedBox(height: 6),
+                            if (session.isOwner) const SizedBox(height: 6),
+                            if (session.isOwner)
                             InkWell(
                               onTap: () => _deleteMeterForever(am),
                               child: const Padding(
