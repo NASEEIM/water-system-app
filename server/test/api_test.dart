@@ -642,6 +642,13 @@ void main() {
     await login({'type': 'admin', 'username': 'admin', 'password': '1234'});
     final (vs, vj) = await call('GET', '/api/events/verify', token: owner);
     expect(vs, 200);
+    if (vj['ok'] != true) {
+      final rows = await pool.execute(Sql.named(
+          'SELECT id, type, role, length(payload_text), left(payload_text, 300), payload::text = payload_text FROM events WHERE id BETWEEN @a - 1 AND @a'),
+          parameters: {'a': vj['brokenAt']});
+      // ignore: avoid_print
+      print('BROKEN ${vj['brokenAt']}: ${rows.map((r) => r.toList()).toList()}');
+    }
     expect(vj['ok'], isTrue, reason: 'سجل العمليات سليم بعد الحذف والمسح');
   });
 }
