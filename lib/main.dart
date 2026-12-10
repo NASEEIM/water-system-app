@@ -4511,7 +4511,26 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       return;
     }
     if (meter.walletBalance <= 0) {
-      _showSnack('رصيد محفظتك صفر. اشحن محفظتك أولاً.', isError: true);
+      final topUp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.account_balance_wallet_outlined,
+              size: 40, color: DawadiyaColors.danger),
+          title: const Text('لا يوجد لديك رصيد في محفظتك'),
+          content: Text(
+              'عليك ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي. اشحن محفظتك بتحويل '
+              'المبلغ وإرسال صورة الإيصال، وبعد ما يعتمده المسؤول تقدر تسدد من هنا.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إغلاق')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.add_card),
+              label: const Text('شحن محفظتي'),
+            ),
+          ],
+        ),
+      );
+      if (topUp == true && mounted) await _startWalletTopUp(meter);
       return;
     }
     final total = meter.totalUnpaidAmount;
@@ -8251,6 +8270,28 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     icon: const Icon(Icons.receipt_long),
                     label: const Text(
                         'عرض الفاتورة الرسمية القابلة للتعديل والطباعة'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                // زر التسديد ظاهر دايماً: لو ما فيه رصيد تطلع رسالة وخيار الشحن
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF2E7D32),
+                        shape: const StadiumBorder()),
+                    onPressed: () async {
+                      await _openPayBillsFromWallet(meter);
+                      if (mounted) setState(() {});
+                    },
+                    icon: const Icon(Icons.payments),
+                    label: Text(
+                      meter.totalUnpaidAmount > 0
+                          ? 'تسديد الفاتورة (${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي)'
+                          : 'تسديد الفاتورة',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ),
               ],
