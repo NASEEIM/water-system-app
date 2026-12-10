@@ -98,6 +98,16 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       return true;
     }
     if (r.error != null) {
+      final who = type == 'client'
+          ? 'عميل (عداد $meterNumber)'
+          : type == 'staff'
+              ? 'موظف «$username»'
+              : 'مسؤول «$username»';
+      _addSecurityEvent(
+        eventType: r.error!.contains('إيقاف') ? 'إيقاف دخول مؤقت' : 'محاولة دخول فاشلة',
+        description: 'محاولة دخول فاشلة لحساب $who من هذا الجوال: ${r.error}',
+      );
+      await _saveStore(persistOnly: true);
       if (onError != null) {
         onError(r.error!);
       } else {

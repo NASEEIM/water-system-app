@@ -18,6 +18,7 @@ import 'package:dawadiya_core/api_client.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'device_identity.dart';
 import 'secure_store.dart';
 
 const String kDefaultServerUrl = 'https://dawadiya-api.onrender.com';
@@ -35,6 +36,16 @@ class ServerSync {
   final void Function(DawadiyaStore) setStore;
   final Future<void> Function() persistStore;
   final void Function() onChanged;
+
+  /// الجلسة انتهت من السيرفر (انقفلت من جوال ثاني أو انتهت مدتها)
+  void Function()? onSessionEnded;
+  bool _endedReported = false;
+
+  void _reportEnded() {
+    if (_endedReported || !loggedIn) return;
+    _endedReported = true;
+    onSessionEnded?.call();
+  }
   final void Function(String message, {bool isError}) notify;
 
   static const _configKey = 'dawadiya_server_sync_v1';
@@ -197,6 +208,8 @@ class ServerSync {
       pin: pin,
       meterNumber: meterNumber,
       clientName: clientName,
+      deviceId: await DeviceIdentity.id(),
+      deviceLabel: await DeviceIdentity.label(),
     );
     if (r.isNetworkError) return (error: r.error, offline: true);
     if (!r.ok) return (error: r.error, offline: false);
@@ -207,6 +220,7 @@ class ServerSync {
     this.username = type == 'client' ? meterNumber : username;
     clientMeterId = newMeter;
     online = true;
+    _endedReported = false;
     if (switched) {
       meterRev = 0;
       _meterSnap = {};
@@ -265,6 +279,7 @@ class ServerSync {
         _changeToken = (r.body['token'] ?? '').toString();
         if (r.body['changed'] == true && !first) await pull();
       } else if (r.isAuthError) {
+        _reportEnded();
         break;
       } else {
         await Future<void>.delayed(const Duration(seconds: 5));
@@ -664,6 +679,7 @@ class ServerSync {
           changed = changed || list.isNotEmpty;
         } else if (r.isAuthError) {
           lastError = 'انتهت الجلسة';
+          _reportEnded();
         }
       }
 

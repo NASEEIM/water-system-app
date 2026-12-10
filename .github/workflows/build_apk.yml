@@ -119,7 +119,8 @@ jobs:
 
       - name: Build APK
         # رقم النسخة يزيد مع كل بناء (عشان التحديث يعرف الأحدث)
-        run: flutter build apk --release --no-pub --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
+        # نسخة لكل نوع معالج: الجوال ينزل نسخته بس (حوالي ثلث الحجم)
+        run: flutter build apk --release --no-pub --split-per-abi --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
         env:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx2048m"
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -129,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-*-release.apk
 
       - name: Send to server for in-app update
         # النسخ من main بس ترتفع للتحديث (نسخ الفروع للتجربة فقط)
@@ -142,16 +143,24 @@ jobs:
             echo "RELEASE_UPLOAD_TOKEN غير مضبوط: النسخة ما ترتفع للسيرفر (التحميل من GitHub فقط)"
             exit 0
           fi
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          for i in 1 2 3; do
-            code=$(curl -sS -o /tmp/up.json -w '%{http_code}' --max-time 300 \
-              -H "x-upload-token: $UPLOAD_TOKEN" \
-              -H "x-version-code: ${{ github.run_number }}" \
-              -H "x-version-name: 1.0.${{ github.run_number }}" \
-              -H "content-type: application/vnd.android.package-archive" \
-              --data-binary @"$APK" "$SERVER_URL/api/releases") || code=000
-            echo "attempt $i → $code $(cat /tmp/up.json 2>/dev/null)"
-            [ "$code" = "200" ] && exit 0
-            sleep 30
-          done
+          upload() {
+            abi=$1
+            APK=build/app/outputs/flutter-apk/app-$abi-release.apk
+            ls -la "$APK"
+            for i in 1 2 3; do
+              code=$(curl -sS -o /tmp/up.json -w '%{http_code}' --max-time 300 \
+                -H "x-upload-token: $UPLOAD_TOKEN" \
+                -H "x-version-code: ${{ github.run_number }}" \
+                -H "x-version-name: 1.0.${{ github.run_number }}" \
+                -H "x-abi: $abi" \
+                -H "content-type: application/vnd.android.package-archive" \
+                --data-binary @"$APK" "$SERVER_URL/api/releases") || code=000
+              echo "$abi attempt $i → $code $(cat /tmp/up.json 2>/dev/null)"
+              [ "$code" = "200" ] && return 0
+              sleep 30
+            done
+            return 1
+          }
+          # 64 بت أول (أغلب الجوالات)، وبعدها 32 بت للجوالات القديمة
+          upload arm64-v8a && upload armeabi-v7a && exit 0
           echo "::warning::ما قدرنا نرفع النسخة للسيرفر"

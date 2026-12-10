@@ -21,6 +21,7 @@ import 'sanaani_backgrounds.dart';
 import 'meter_import.dart';
 import 'secure_store.dart';
 import 'server_sync.dart';
+import 'device_identity.dart';
 import 'app_update.dart';
 import 'assistant_screen.dart';
 import 'biometric_login.dart';
@@ -413,6 +414,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       },
       notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
     );
+    sync.onSessionEnded = () async {
+      if (_session == null || !mounted) return;
+      await _logout();
+      _showSnack('انتهت جلستك على هذا الجوال (انقفلت من جهاز ثاني أو انتهت مدتها). سجّل الدخول من جديد.',
+          isError: true);
+    };
     await sync.load();
     _sync = sync;
     if (sync.loggedIn) sync.pull();

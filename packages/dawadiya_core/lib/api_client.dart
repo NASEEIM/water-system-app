@@ -95,6 +95,8 @@ class DawadiyaApiClient {
     String pin = '',
     String meterNumber = '',
     String clientName = '',
+    String deviceId = '',
+    String deviceLabel = '',
   }) async {
     final r = await _send('POST', '/api/auth/login', body: {
       'type': type,
@@ -103,10 +105,21 @@ class DawadiyaApiClient {
       'pin': pin,
       'meterNumber': meterNumber,
       'clientName': clientName,
+      if (deviceId.isNotEmpty) 'deviceId': deviceId,
+      if (deviceLabel.isNotEmpty) 'deviceLabel': deviceLabel,
     });
     if (r.ok) token = r.body['token'] as String?;
     return r;
   }
+
+  /// الجلسات المفتوحة (ومحاولات الدخول الفاشلة للإدارة)
+  Future<ApiResponse> sessions() => _send('GET', '/api/sessions');
+
+  Future<ApiResponse> revokeSession(String id) =>
+      _send('POST', '/api/sessions/revoke', body: {'id': id});
+
+  Future<ApiResponse> revokeOtherSessions() =>
+      _send('POST', '/api/sessions/revoke-others', body: {});
 
   Future<ApiResponse> logout() async {
     final r = await _send('POST', '/api/auth/logout');
