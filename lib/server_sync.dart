@@ -1,0 +1,537 @@
+// ربط التطبيق بالسيرفر.
+//
+// كيف يشتغل:
+// - العمليات المالية (قراءة، سداد، رسوم، تبديل عداد، أرشفة، شحن محفظة...)
+//   تُنفَّذ على الجوال فوراً، ثم تُرسل للسيرفر كعملية برقم فريد. السيرفر
+//   يعيد حسابها بنفس النواة، ونسخته هي المعتمدة وتُستبدل بها النسخة المحلية.
+// - التعديلات غير المالية (اسم، جوال، منطقة، إعدادات، موظفين...) تُكتشف
+//   تلقائياً بعد كل حفظ وتُرسل كتعديل مسموح فقط.
+// - بدون إنترنت: العمليات تنتظر في طابور محفوظ، وتُرسل لما يرجع الاتصال
+//   بدون أن تتكرر.
+// - كل 30 ثانية يجلب التطبيق ما تغيّر من السيرفر (من الأجهزة الثانية).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dawadiya_core/api_client.dart';
+import 'package:dawadiya_core/dawadiya_core.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'secure_store.dart';
+
+const String kDefaultServerUrl = 'https://dawadiya-api.onrender.com';
+
+class ServerSync {
+  ServerSync({
+    required this.getStore,
+    required this.setStore,
+    required this.persistStore,
+    required this.onChanged,
+    required this.notify,
+  });
+
+  final DawadiyaStore Function() getStore;
+  final void Function(DawadiyaStore) setStore;
+  final Future<void> Function() persistStore;
+  final void Function() onChanged;
+  final void Function(String message, {bool isError}) notify;
+
+  static const _configKey = 'dawadiya_server_sync_v1';
+  static const _snapshotKey = 'dawadiya_server_snapshot_v1';
+
+  bool enabled = false;
+  String baseUrl = kDefaultServerUrl;
+  String role = ''; // owner | admin | staff | client
+  String username = '';
+  String? clientMeterId;
+  int meterRev = 0;
+  String lastSyncAt = '';
+  String lastError = '';
+  bool online = false;
+
+  late DawadiyaApiClient api = DawadiyaApiClient(baseUrl);
+  SyncOutbox outbox = SyncOutbox();
+
+  // آخر نسخة معروفة من السيرفر للحقول غير المالية (لاكتشاف التعديلات)
+  Map<String, Map<String, dynamic>> _meterSnap = {};
+  Map<String, dynamic> _settingsSnap = {};
+  Map<String, Map<String, dynamic>> _staffSnap = {};
+  Map<String, Map<String, dynamic>> _adminSnap = {};
+
+  Timer? _timer;
+  bool _flushing = false;
+  bool _pulling = false;
+
+  bool get loggedIn => enabled && api.token != null && role.isNotEmpty;
+  bool get isAdminRole => role == 'owner' || role == 'admin';
+  int get pending => outbox.length;
+
+  // --------------------------------------------------------------- config
+
+  Future<void> load() async {
+    try {
+      final raw = await SecureDataStore.read(_configKey);
+      if (raw != null && raw.isNotEmpty) {
+        final j = jsonDecode(raw) as Map<String, dynamic>;
+        enabled = j['enabled'] == true;
+        baseUrl = (j['baseUrl'] ?? kDefaultServerUrl).toString();
+        role = (j['role'] ?? '').toString();
+        username = (j['username'] ?? '').toString();
+        clientMeterId = j['clientMeterId'] as String?;
+        meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
+        lastSyncAt = (j['lastSyncAt'] ?? '').toString();
+        outbox = SyncOutbox.fromJson(j['outbox']);
+        api = DawadiyaApiClient(baseUrl, token: j['token'] as String?);
+      }
+      final snap = await SecureDataStore.read(_snapshotKey);
+      if (snap != null && snap.isNotEmpty) {
+        final s = jsonDecode(snap) as Map<String, dynamic>;
+        Map<String, Map<String, dynamic>> m(Object? v) => (v is Map)
+            ? v.map((k, e) => MapEntry(k.toString(), Map<String, dynamic>.from(e as Map)))
+            : {};
+        _meterSnap = m(s['meters']);
+        _staffSnap = m(s['staff']);
+        _adminSnap = m(s['admins']);
+        _settingsSnap = Map<String, dynamic>.from((s['settings'] as Map?) ?? {});
+      }
+    } catch (_) {
+      // إعدادات تالفة: نبدأ من جديد بدون ربط
+      enabled = false;
+    }
+    if (loggedIn) _startTimer();
+  }
+
+  Future<void> _saveConfig() async {
+    await SecureDataStore.write(
+      _configKey,
+      jsonEncode({
+        'enabled': enabled,
+        'baseUrl': baseUrl,
+        'token': api.token,
+        'role': role,
+        'username': username,
+        'clientMeterId': clientMeterId,
+        'meterRev': meterRev,
+        'lastSyncAt': lastSyncAt,
+        'outbox': outbox.toJson(),
+      }),
+    );
+  }
+
+  Future<void> _saveSnapshots() async {
+    await SecureDataStore.write(
+      _snapshotKey,
+      jsonEncode({
+        'meters': _meterSnap,
+        'staff': _staffSnap,
+        'admins': _adminSnap,
+        'settings': _settingsSnap,
+      }),
+    );
+  }
+
+  Future<void> configure({required bool enable, required String url}) async {
+    final clean = url.trim().isEmpty ? kDefaultServerUrl : url.trim();
+    if (clean != baseUrl) {
+      baseUrl = clean;
+      api = DawadiyaApiClient(baseUrl);
+      meterRev = 0;
+      _meterSnap = {};
+    }
+    enabled = enable;
+    if (!enable) {
+      _timer?.cancel();
+    }
+    await _saveConfig();
+  }
+
+  Future<bool> testConnection() async {
+    online = await api.health();
+    return online;
+  }
+
+  // ---------------------------------------------------------------- login
+
+  /// يرجع null عند النجاح، أو رسالة الخطأ. offline=true لما ما فيه اتصال.
+  Future<({String? error, bool offline})> login({
+    required String type,
+    required String password,
+    String username = '',
+    String pin = '',
+    String meterNumber = '',
+    String clientName = '',
+  }) async {
+    final r = await api.login(
+      type: type,
+      password: password,
+      username: username,
+      pin: pin,
+      meterNumber: meterNumber,
+      clientName: clientName,
+    );
+    if (r.isNetworkError) return (error: r.error, offline: true);
+    if (!r.ok) return (error: r.error, offline: false);
+    final newRole = (r.body['role'] ?? '').toString();
+    final newMeter = r.body['meterId'] as String?;
+    final switched = newRole != role || newMeter != clientMeterId;
+    role = newRole;
+    this.username = type == 'client' ? meterNumber : username;
+    clientMeterId = newMeter;
+    online = true;
+    if (switched) {
+      meterRev = 0;
+      _meterSnap = {};
+    }
+    await _saveConfig();
+    await pull(full: true);
+    _startTimer();
+    return (error: null, offline: false);
+  }
+
+  Future<void> logout() async {
+    if (!enabled) return;
+    await flush();
+    if (outbox.isNotEmpty) {
+      // نحتفظ بالجلسة حتى تُرسل العمليات المعلّقة عند عودة الاتصال
+      notify('فيه ${outbox.length} عملية لم تُرسل للسيرفر بعد، بتُرسل تلقائياً لما يرجع الاتصال.',
+          isError: true);
+      return;
+    }
+    _timer?.cancel();
+    if (api.token != null) await api.logout();
+    role = '';
+    clientMeterId = null;
+    await _saveConfig();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => pull());
+  }
+
+  void dispose() => _timer?.cancel();
+
+  // ---------------------------------------------------------------- push
+
+  /// يضيف عملية للطابور ويرسلها فوراً إن أمكن
+  void send(String type, Map<String, dynamic> body, {String? meterId}) {
+    if (!loggedIn) return;
+    outbox.add(type, body, meterId: meterId);
+    _saveConfig();
+    scheduleMicrotask(flush);
+  }
+
+  Future<void> flush() async {
+    if (!loggedIn || _flushing || outbox.isEmpty) return;
+    _flushing = true;
+    try {
+      final rep = await outbox.flush(api);
+      var store = getStore();
+      for (final o in rep.outcomes) {
+        if (o.result == OpResult.done) {
+          final meter = o.response.body['meter'];
+          if (meter is Map && meter['doc'] is Map) {
+            _applyMeter(store, Map<String, dynamic>.from(meter['doc'] as Map));
+          }
+        } else {
+          notify('السيرفر رفض عملية (${_label(o.op.type)}): ${o.response.error}',
+              isError: true);
+          if (o.op.meterId != null) await _refetchMeter(store, o.op.meterId!);
+        }
+      }
+      online = !rep.stoppedOffline;
+      if (rep.needsLogin) {
+        notify('انتهت جلسة السيرفر. سجّل الخروج وادخل من جديد لإكمال المزامنة.',
+            isError: true);
+      }
+      lastError = rep.stoppedOffline ? 'بانتظار الاتصال (${outbox.length} عملية)' : '';
+      if (rep.outcomes.isNotEmpty) {
+        await persistStore();
+        await _saveSnapshots();
+        onChanged();
+      }
+      await _saveConfig();
+    } finally {
+      _flushing = false;
+    }
+  }
+
+  Future<void> _refetchMeter(DawadiyaStore store, String id) async {
+    final r = await api.meter(id);
+    if (r.ok && r.body['meter'] is Map) {
+      _applyMeter(store, Map<String, dynamic>.from(r.body['meter'] as Map));
+    } else if (r.status == 404) {
+      // عداد أُنشئ هنا ورفضه السيرفر: نحذفه حتى لا يختلف الجهاز عن السيرفر
+      store.meters.removeWhere((m) => m.id == id);
+      _meterSnap.remove(id);
+    }
+  }
+
+  static String _label(String type) => const {
+        'record_reading': 'تسجيل قراءة',
+        'pay': 'سداد',
+        'create_meter': 'إضافة عداد',
+        'set_month_fees': 'رسوم شهر',
+        'replace_meter': 'تبديل عداد',
+        'archive_meter': 'أرشفة',
+        'restore_meter': 'استعادة',
+        'cancel_month_payments': 'إلغاء سداد',
+        'set_unit_price': 'سعر الوحدة',
+        'patch_meter': 'تعديل بيانات عداد',
+        'patch_settings': 'إعدادات المشروع',
+        'save_staff': 'حفظ موظف',
+        'delete_staff': 'حذف موظف',
+        'save_admin': 'حفظ مسؤول',
+        'submit_deposit': 'طلب شحن',
+        'confirm_deposit': 'اعتماد شحن',
+        'reject_deposit': 'رفض شحن',
+        'change_password': 'تغيير كلمة المرور',
+      }[type] ??
+      type;
+
+  /// بعد كل حفظ محلي: يكتشف التعديلات غير المالية ويرسلها
+  void afterLocalSave() {
+    if (!loggedIn || role == 'staff') return;
+    final store = getStore();
+    var queued = false;
+
+    final keys = role == 'client' ? ServerMerge.clientMeterKeys : ServerMerge.adminMeterKeys;
+    for (final m in store.meters) {
+      final snap = _meterSnap[m.id];
+      if (snap == null) continue; // عداد جديد: يُرسل بعملية الإضافة
+      if (role == 'client' && m.id != clientMeterId) continue;
+      final diff = ServerMerge.changedFields(snap, m.toJson(), keys);
+      if (diff.isEmpty) continue;
+      outbox.add('patch_meter', {'meterId': m.id, 'fields': diff}, meterId: m.id);
+      snap.addAll(diff);
+      queued = true;
+    }
+
+    if (isAdminRole) {
+      final sj = store.toJson();
+      final skeys = {
+        ...ServerMerge.adminSettingKeys,
+        if (role == 'owner') ...ServerMerge.ownerSettingKeys,
+      };
+      final sdiff = ServerMerge.changedFields(_settingsSnap, sj, skeys);
+      if (sdiff.isNotEmpty) {
+        outbox.add('patch_settings', {'fields': sdiff});
+        _settingsSnap.addAll(sdiff);
+        queued = true;
+      }
+
+      final staffNow = {for (final s in store.staffAccounts) s.username: s.toJson()};
+      for (final e in staffNow.entries) {
+        if (jsonEncode(_staffSnap[e.key]) != jsonEncode(e.value)) {
+          outbox.add('save_staff', {'staff': e.value});
+          queued = true;
+        }
+      }
+      if (role == 'owner') {
+        for (final gone in _staffSnap.keys.where((k) => !staffNow.containsKey(k)).toList()) {
+          outbox.add('delete_staff', {'username': gone});
+          queued = true;
+        }
+      }
+      _staffSnap = staffNow;
+
+      final adminsNow = {for (final a in store.adminAccounts) a.id: a.toJson()};
+      for (final e in adminsNow.entries) {
+        if (jsonEncode(_adminSnap[e.key]) != jsonEncode(e.value)) {
+          if (role == 'owner' || e.value['username'] == username) {
+            outbox.add('save_admin', {'admin': e.value});
+            queued = true;
+          }
+        }
+      }
+      _adminSnap = adminsNow;
+    }
+
+    if (queued) {
+      _saveConfig();
+      _saveSnapshots();
+      scheduleMicrotask(flush);
+    }
+  }
+
+  // ---------------------------------------------------------------- pull
+
+  /// يجلب ما تغيّر من السيرفر. full=true يجلب كل شي من البداية.
+  Future<void> pull({bool full = false}) async {
+    if (!loggedIn || _pulling) return;
+    _pulling = true;
+    try {
+      await flush();
+      var store = getStore();
+      var changed = false;
+
+      final st = await api.settings();
+      if (st.isNetworkError) {
+        online = false;
+        lastError = 'لا يوجد اتصال بالسيرفر';
+        return;
+      }
+      online = true;
+      if (st.ok && st.body['settings'] is Map) {
+        final settings = Map<String, dynamic>.from(st.body['settings'] as Map);
+        store = ServerMerge.applySettings(store, settings);
+        setStore(store);
+        _takeSettingsSnapshot(store);
+        changed = true;
+      }
+
+      if (role == 'client') {
+        final me = await api.me();
+        if (me.ok && me.body['meter'] is Map) {
+          final doc = Map<String, dynamic>.from(me.body['meter'] as Map);
+          // جوال العميل يحمل عداده فقط
+          store.meters.removeWhere((m) => m.id != doc['id']);
+          _applyMeter(store, doc);
+          changed = true;
+        }
+      } else {
+        final r = await api.meters(since: full ? 0 : meterRev);
+        if (r.ok) {
+          final list = (r.body['meters'] as List?) ?? const [];
+          if (full) {
+            // السيرفر هو المرجع: نحذف ما ليس عليه (إلا عدادات تنتظر الإرسال)
+            final serverIds = {for (final e in list) (e as Map)['id']};
+            final pendingIds = {for (final o in outbox.ops) o.meterId};
+            store.meters.removeWhere(
+                (m) => !serverIds.contains(m.id) && !pendingIds.contains(m.id));
+          }
+          for (final e in list) {
+            _applyMeter(store, Map<String, dynamic>.from((e as Map)['doc'] as Map));
+          }
+          meterRev = (r.body['rev'] as num?)?.toInt() ?? meterRev;
+          changed = changed || list.isNotEmpty;
+        } else if (r.isAuthError) {
+          lastError = 'انتهت الجلسة';
+        }
+      }
+
+      if (role != 'staff') {
+        final d = await api.deposits();
+        if (d.ok) {
+          await _applyDeposits(store, (d.body['deposits'] as List?) ?? const []);
+          changed = true;
+        }
+      }
+
+      lastSyncAt = formatFullTimestamp(DateTime.now());
+      lastError = '';
+      if (changed) {
+        await persistStore();
+        await _saveSnapshots();
+        onChanged();
+      }
+      await _saveConfig();
+    } catch (_) {
+      lastError = 'تعذّرت المزامنة';
+    } finally {
+      _pulling = false;
+    }
+  }
+
+  void _applyMeter(DawadiyaStore store, Map<String, dynamic> doc) {
+    final m = ServerMerge.applyMeterDoc(store.meters, doc);
+    final j = m.toJson();
+    _meterSnap[m.id] = {
+      for (final k in ServerMerge.adminMeterKeys) k: j[k],
+    };
+  }
+
+  void _takeSettingsSnapshot(DawadiyaStore store) {
+    final j = store.toJson();
+    _settingsSnap = {
+      for (final k in {...ServerMerge.adminSettingKeys, ...ServerMerge.ownerSettingKeys})
+        k: j[k],
+    };
+    _staffSnap = {for (final s in store.staffAccounts) s.username: s.toJson()};
+    _adminSnap = {for (final a in store.adminAccounts) a.id: a.toJson()};
+  }
+
+  Future<void> _applyDeposits(DawadiyaStore store, List deposits) async {
+    final localImages = {
+      for (final d in store.depositSubmissions) d.id: d.receiptImagePath,
+    };
+    Directory? dir;
+    final out = <DepositReceiptSubmission>[];
+    for (final raw in deposits) {
+      final j = Map<String, dynamic>.from(raw as Map);
+      var path = localImages[j['id']] ?? '';
+      if (path.isNotEmpty && !File(path).existsSync()) path = '';
+      if (path.isEmpty && j['hasImage'] == true && isAdminRole && j['status'] == 'قيد المراجعة') {
+        try {
+          dir ??= await getApplicationDocumentsDirectory();
+          final bytes = await api.depositImage(j['id'] as String);
+          if (bytes != null) {
+            final f = File('${dir.path}/deposit_${j['id']}.jpg');
+            await f.writeAsBytes(bytes, flush: true);
+            path = f.path;
+          }
+        } catch (_) {}
+      }
+      j['receiptImagePath'] = path;
+      out.add(DepositReceiptSubmission.fromJson(j));
+    }
+    store.depositSubmissions = out;
+  }
+
+  /// يرسل طلب شحن العميل مع صورة الإيصال (إذا كانت صغيرة كفاية)
+  Future<void> submitDeposit(DepositReceiptSubmission sub) async {
+    String image = '';
+    if (sub.receiptImagePath.isNotEmpty) {
+      try {
+        final bytes = await File(sub.receiptImagePath).readAsBytes();
+        if (bytes.length <= 380 * 1024) {
+          image = base64Encode(bytes);
+        } else {
+          notify('صورة الإيصال كبيرة؛ أُرسل الطلب برقم العملية فقط.');
+        }
+      } catch (_) {}
+    }
+    send('submit_deposit', {
+      'id': sub.id,
+      'amount': sub.amount,
+      'channel': sub.channel,
+      'receiptLabel': sub.receiptLabel,
+      if (image.isNotEmpty) 'imageBase64': image,
+    });
+  }
+
+  /// يرسل عداداً جديداً أُضيف على الجوال (ومعه قراءته الأولى إن وجدت)
+  void sendNewMeter(MeterRecord m, {String? firstReadingMonth}) {
+    send('create_meter', {
+      'id': m.id,
+      'meterNumber': m.meterNumber,
+      'clientName': m.clientName,
+      'phone': m.phone,
+      'email': m.email,
+      'zoneName': m.zoneName,
+      'squareName': m.squareName,
+      'accountNumber': m.accountNumber,
+      'physicalDeviceSerial': m.physicalDeviceSerial,
+      'createdMonth': m.createdMonth,
+      'openingBalance': m.openingBalance,
+      'password': m.password,
+      'collectorName': m.collectorName,
+      'collectorPhone': m.collectorPhone,
+      'invoiceNote': m.invoiceNote,
+      'disconnectionWarning': m.disconnectionWarning,
+      'previousReading': firstReadingMonth != null
+          ? (m.monthPreviousReadings[firstReadingMonth] ?? m.previousReading)
+          : m.previousReading,
+      if (firstReadingMonth != null) 'readingMonth': firstReadingMonth,
+    }, meterId: m.id);
+    if (firstReadingMonth != null) {
+      final v = m.monthCurrentReadings[firstReadingMonth];
+      if (v != null) {
+        send('record_reading',
+            {'meterId': m.id, 'month': firstReadingMonth, 'reading': v},
+            meterId: m.id);
+      }
+    }
+  }
+}

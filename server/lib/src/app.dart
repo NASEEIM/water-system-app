@@ -541,7 +541,9 @@ class DawadiyaApi {
         _need(c.isAdmin || c.isStaff);
         return _recordReading(tx, c, b);
       case 'pay':
-        _need(c.isAdmin);
+        // العميل يسدد من محفظته لعداده فقط
+        _need(c.isAdmin ||
+            (c.isClient && b['fromWallet'] == true && b['meterId'] == c.meterId));
         return _pay(tx, c, b);
       case 'set_month_fees':
         _need(c.isAdmin);
@@ -636,7 +638,21 @@ class DawadiyaApi {
       ..email = _str(b, 'email', required: false)
       ..physicalDeviceSerial = _str(b, 'physicalDeviceSerial', required: false)
       ..createdMonth = _str(b, 'createdMonth', required: false)
+      ..collectorName = _str(b, 'collectorName', required: false)
+      ..collectorPhone = _str(b, 'collectorPhone', required: false)
+      ..invoiceNote = _str(b, 'invoiceNote', required: false)
+      ..disconnectionWarning = b['disconnectionWarning'] == true
       ..openingBalance = opening;
+    // القراءة الابتدائية للعداد (قبل أول فاتورة)
+    if (b.containsKey('previousReading')) {
+      final prev = _num(b, 'previousReading');
+      if (prev < 0) throw ApiError(400, 'القراءة السابقة لا تكون سالبة.');
+      m.previousReading = prev;
+      final rm = _str(b, 'readingMonth', required: false);
+      if (rm.isNotEmpty && monthSortRank(rm) != null) {
+        m.monthPreviousReadings[rm] = prev;
+      }
+    }
     await tx.execute(
       Sql.named(
           'INSERT INTO meters (id, meter_number, doc) VALUES (@id, @n, @doc::jsonb)'),
@@ -778,7 +794,8 @@ class DawadiyaApi {
     if (newP.length < 4) throw ApiError(400, 'كلمة المرور 4 أحرف على الأقل.');
     if (c.isClient) {
       final m = await _loadMeter(tx, c.meterId!, lock: true);
-      if (!PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
+      // الجلسة مثبتة؛ وإذا أُرسلت الكلمة الحالية يجب أن تطابق
+      if (oldP.isNotEmpty && !PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
         throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
       }
       m.password = PasswordSecurityUtil.hashPassword(newP);
@@ -791,23 +808,23 @@ class DawadiyaApi {
     }
     final store = await _loadStore(tx, lock: true);
     var ok = false;
+    bool match(String stored) =>
+        oldP.isEmpty || PasswordSecurityUtil.verifyPassword(oldP, stored);
     if (c.isOwner) {
-      if (PasswordSecurityUtil.verifyPassword(oldP, store.adminPassword)) {
+      if (match(store.adminPassword)) {
         store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
         ok = true;
       }
     } else if (c.role == 'admin') {
       for (final a in store.adminAccounts) {
-        if (a.username == c.username &&
-            PasswordSecurityUtil.verifyPassword(oldP, a.password)) {
+        if (a.username == c.username && match(a.password)) {
           a.password = PasswordSecurityUtil.hashPassword(newP);
           ok = true;
         }
       }
     } else if (c.isStaff) {
       for (final s in store.staffAccounts) {
-        if (s.username == c.username &&
-            PasswordSecurityUtil.verifyPassword(oldP, s.password)) {
+        if (s.username == c.username && match(s.password)) {
           s.password = PasswordSecurityUtil.hashPassword(newP);
           ok = true;
         }

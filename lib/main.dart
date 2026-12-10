@@ -17,6 +17,7 @@ import 'dawadiya_theme.dart';
 import 'sanaani_backgrounds.dart';
 import 'meter_import.dart';
 import 'secure_store.dart';
+import 'server_sync.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
@@ -879,10 +880,130 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
   String _adminActiveModule = 'dashboard';
 
+  // الربط بالسيرفر (اختياري): null حتى يجهز
+  ServerSync? _sync;
+
+  Future<void> _initServerSync() async {
+    final sync = ServerSync(
+      getStore: () => _store,
+      setStore: (s) => _store = s,
+      persistStore: () => _saveStore(persistOnly: true),
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+      notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
+    );
+    await sync.load();
+    _sync = sync;
+    if (sync.loggedIn) sync.pull();
+  }
+
+  bool get _serverMode => _sync?.enabled == true;
+
+  /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
+  Future<void> _openServerSettings() async {
+    final sync = _sync;
+    if (sync == null) return;
+    final urlCtrl = TextEditingController(text: sync.baseUrl);
+    bool enable = sync.enabled;
+    String? status;
+    bool testing = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('الربط بالسيرفر'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: enable,
+                  onChanged: (v) => setD(() => enable = v),
+                  title: const Text('تفعيل الربط بالسيرفر'),
+                  subtitle: const Text(
+                      'كل الأجهزة تشتغل على نفس البيانات، والعمليات تُحفظ في السيرفر.'),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: urlCtrl,
+                  keyboardType: TextInputType.url,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'عنوان السيرفر',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: testing
+                      ? null
+                      : () async {
+                          setD(() {
+                            testing = true;
+                            status = 'جاري الفحص... (أول مرة قد تأخذ دقيقة)';
+                          });
+                          await sync.configure(enable: sync.enabled, url: urlCtrl.text);
+                          final alive = await sync.testConnection();
+                          setD(() {
+                            testing = false;
+                            status = alive ? 'السيرفر يعمل ✅' : 'تعذّر الوصول للسيرفر ❌';
+                          });
+                        },
+                  icon: const Icon(Icons.wifi_tethering),
+                  label: const Text('فحص الاتصال'),
+                ),
+                if (status != null) ...[
+                  const SizedBox(height: 6),
+                  Text(status!, textAlign: TextAlign.center),
+                ],
+                if (sync.loggedIn) ...[
+                  const Divider(height: 22),
+                  Text('آخر مزامنة: ${sync.lastSyncAt.isEmpty ? '-' : sync.lastSyncAt}'),
+                  Text('عمليات تنتظر الإرسال: ${sync.pending}'),
+                  if (sync.lastError.isNotEmpty) Text(sync.lastError),
+                ],
+                const SizedBox(height: 10),
+                Text(
+                  'تنبيه: عند الربط تُستبدل بيانات هذا الجوال ببيانات السيرفر بعد تسجيل الدخول.',
+                  style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (sync.loggedIn)
+              TextButton(
+                onPressed: () async {
+                  await sync.pull(full: true);
+                  if (ctx.mounted) Navigator.pop(ctx, false);
+                },
+                child: const Text('مزامنة الآن'),
+              ),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إغلاق')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('حفظ')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await sync.configure(enable: enable, url: urlCtrl.text);
+    if (mounted) setState(() {});
+    _showSnack(enable
+        ? 'تم تفعيل الربط بالسيرفر. سجّل الدخول ليتم جلب البيانات.'
+        : 'تم إيقاف الربط بالسيرفر. التطبيق يعمل على بيانات الجوال.');
+  }
+
   @override
   void initState() {
     super.initState();
-    _loadStore();
+    _loadStore().then((_) => _initServerSync());
     _loadRememberedLogin();
     _lockTicker = Timer.periodic(const Duration(seconds: 1), (t) {
       if (mounted && _store.securityLock.isLocked) {
@@ -896,6 +1017,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   @override
   void dispose() {
     _lockTicker?.cancel();
+    _sync?.dispose();
     _clientNameCtrl.dispose();
     _meterNumCtrl.dispose();
     _passCtrl.dispose();
@@ -967,6 +1089,64 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     if (!persistOnly && mounted) {
       setState(() {});
     }
+    // إرسال التعديلات غير المالية للسيرفر (إن كان الربط مفعّلاً)
+    if (!persistOnly) _sync?.afterLocalSave();
+  }
+
+  /// دخول عبر السيرفر. يرجع true إذا يكمل الدخول المحلي بعده
+  /// (نجح السيرفر، أو ما فيه اتصال فنكمل بالبيانات المحفوظة على الجوال).
+  Future<bool> _serverLogin({
+    required String type,
+    required String password,
+    String username = '',
+    String pin = '',
+    String meterNumber = '',
+    String clientName = '',
+    void Function(String msg)? onError,
+  }) async {
+    final sync = _sync;
+    if (sync == null || !sync.enabled) return true;
+    _showSnack('جاري الاتصال بالسيرفر...');
+    final r = await sync.login(
+      type: type,
+      password: password,
+      username: username,
+      pin: pin,
+      meterNumber: meterNumber,
+      clientName: clientName,
+    );
+    if (r.offline) {
+      _showSnack('لا يوجد اتصال بالسيرفر — دخول بالبيانات المحفوظة على الجوال.');
+      return true;
+    }
+    if (r.error != null) {
+      if (onError != null) {
+        onError(r.error!);
+      } else {
+        _showSnack(r.error!, isError: true);
+      }
+      return false;
+    }
+    // نجح السيرفر: نثبّت كلمة المرور محلياً ليكمل الدخول بنفس خطوات التطبيق
+    final hash = PasswordSecurityUtil.hashPassword(password);
+    if (type == 'client') {
+      for (final m in _store.meters) {
+        if (m.meterNumber.trim() == meterNumber) m.password = hash;
+      }
+    } else if (type == 'staff') {
+      for (final st in _store.staffAccounts) {
+        if (st.username.trim().toLowerCase() == username.toLowerCase()) st.password = hash;
+      }
+    } else if (sync.role == 'owner') {
+      _store.adminPassword = hash;
+      if (pin.isNotEmpty) _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
+    } else {
+      for (final a in _store.adminAccounts) {
+        if (a.username.trim().toLowerCase() == username.toLowerCase()) a.password = hash;
+      }
+    }
+    await _saveStore(persistOnly: true);
+    return true;
   }
 
   void _addLog({
@@ -1058,6 +1238,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     final lock = _lockFor('c:$mNum');
     if (lock.isLocked) {
       _showSnack(_lockedMsg(lock), isError: true);
+      return;
+    }
+    if (!await _serverLogin(
+        type: 'client', password: p, meterNumber: mNum, clientName: cName)) {
       return;
     }
 
@@ -1395,6 +1579,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                             });
                             return;
                           }
+                          if (!await _serverLogin(
+                              type: 'staff',
+                              password: p,
+                              username: u,
+                              onError: (m) => setLocal(() {
+                                    submitting = false;
+                                    errorMsg = m;
+                                  }))) {
+                            return;
+                          }
 
                           StaffAccount? matchedStaff;
                           for (final st in _store.staffAccounts) {
@@ -1581,6 +1775,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           setLocal(() => errMsg = _lockedMsg(aLock));
                           return;
                         }
+                        if (!await _serverLogin(
+                            type: 'admin',
+                            password: p,
+                            username: u,
+                            pin: twoFactorCtrl.text.trim(),
+                            onError: (m) => setLocal(() => errMsg = m))) {
+                          return;
+                        }
                         // المالك: الحساب الأساسي. المسؤولون: من قائمة المالك.
                         AdminAccount? matchedAdmin;
                         for (final a in _store.adminAccounts) {
@@ -1704,6 +1906,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   Future<void> _openForgotPasswordEmailDialog() async {
+    if (_serverMode) {
+      _showSnack(
+          'مع ربط السيرفر: تواصل مع إدارة المشروع ليعيّن لك المالك كلمة مرور جديدة.');
+      return;
+    }
     if (_store.securityLock.isLocked) {
       _showSnack(
         'تم حظر جميع محاولات الدخول مؤقتاً. الوقت المتبقي: ${_formatDuration(_store.securityLock.remainingLock)}',
@@ -2225,6 +2432,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       );
       await _saveStore(persistOnly: true);
     }
+    await _sync?.logout();
     if (!mounted) return;
     setState(() {
       _session = null;
@@ -2482,6 +2690,16 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                               label: 'الدعم الفني وواتساب',
                               icon: Icons.support_agent,
                               onPressed: _openSupportDialog,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Center(
+                            child: GlassChipButton(
+                              label: _serverMode
+                                  ? 'مربوط بالسيرفر 🟢'
+                                  : 'الربط بالسيرفر',
+                              icon: Icons.cloud_sync_outlined,
+                              onPressed: _openServerSettings,
                             ),
                           ),
                           const SizedBox(height: 22),
@@ -3424,13 +3642,20 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
     if (ok != true) return;
     try {
+      final preferKey = all ? (meter.dueItems().first['key'] as String) : choice;
       final parts = meter.applyPayment(
         pay,
-        preferKey: all ? (meter.dueItems().first['key'] as String) : choice,
+        preferKey: preferKey,
         method: 'المحفظة',
         by: meter.clientName,
         fromWallet: true,
       );
+      _sync?.send('pay', {
+        'meterId': meter.id,
+        'amount': pay,
+        if (preferKey != MeterRecord.kOpeningKey) 'month': preferKey,
+        'fromWallet': true,
+      }, meterId: meter.id);
       final desc = parts
           .map((p) => '${p['label']}: ${(p['amt'] as double).toStringAsFixed(2)}')
           .join(' • ');
@@ -3625,6 +3850,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       timestamp: formatFullTimestamp(DateTime.now()),
                     );
                     _store.depositSubmissions.insert(0, sub);
+                    _sync?.submitDeposit(sub);
                     _addLog(
                       category: 'general',
                       monthKey: _selectedMonthFilter,
@@ -3864,6 +4090,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           title: 'الخصوصية والأمان',
           subtitle: 'اسم المستخدم، كلمة المرور، الجلسات، النسخ الاحتياطي',
           onTap: _openPrivacySecurityPage,
+        ),
+        SettingsTile(
+          icon: Icons.cloud_sync_outlined,
+          title: 'السيرفر والمزامنة',
+          subtitle: _serverMode
+              ? 'مربوط • تنتظر الإرسال: ${_sync?.pending ?? 0}'
+              : 'غير مربوط — اضغط للإعداد',
+          onTap: _openServerSettings,
         ),
         _darkModeTile(),
         SettingsTile(
@@ -4206,6 +4440,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   Future<void> _applyUnitPrice(double parsed) async {
     final old = _store.defaultUnitPrice;
     _store.defaultUnitPrice = parsed;
+    _sync?.send('set_unit_price', {'price': parsed});
     for (final m in _store.meters) {
       m.tariffPerUnit = parsed;
     }
@@ -4986,7 +5221,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     if (ok != true) return;
     const defaultHash = PasswordSecurityUtil.default1111;
     for (final r in result.ready) {
-      _store.meters.add(_newImportedMeter(
+      final imported = _newImportedMeter(
         defaultPasswordHash: defaultHash,
         name: r.clientName,
         meterNumber: r.meterNumber,
@@ -4997,7 +5232,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         lastReading: r.lastReading,
         openingBalance: r.openingBalance,
         password: r.password,
-      ));
+      );
+      _store.meters.add(imported);
+      _sync?.sendNewMeter(imported);
     }
     _addLog(
       category: 'meter_add',
@@ -5045,7 +5282,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           _showSnack('القراءة والرصيد يجب أن تكون أرقاماً صحيحة.', isError: true);
           return;
         }
-        _store.meters.add(_newImportedMeter(
+        final quick = _newImportedMeter(
           name: name,
           meterNumber: num,
           accountNumber: num,
@@ -5054,7 +5291,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
           phone: phoneCtrl.text.trim(),
           lastReading: reading,
           openingBalance: balance,
-        ));
+        );
+        _store.meters.add(quick);
+        _sync?.sendNewMeter(quick);
         _addLog(
           category: 'meter_add',
           monthKey: _currentMonthLabel,
@@ -6716,6 +6955,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   }
                   st.password = PasswordSecurityUtil.hashPassword(newP);
                 }
+                _sync?.send('change_password',
+                    {'oldPassword': oldP, 'newPassword': newP});
                 _addLog(
                   category: 'password',
                   monthKey: _selectedMonthFilter,
@@ -7063,6 +7304,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         status: 'قيد المراجعة',
                       );
                       _store.depositSubmissions.insert(0, sub);
+                    _sync?.submitDeposit(sub);
                       _addLog(
                         category: 'general',
                         monthKey: _selectedMonthFilter,
@@ -7181,6 +7423,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                       if (np.isNotEmpty) {
                         meter.password = PasswordSecurityUtil.hashPassword(np);
                         meter.passwordChanged = true;
+                        _sync?.send('change_password', {'newPassword': np},
+                            meterId: meter.id);
                       }
                       newPassCtrl.clear();
                       _addLog(
@@ -7626,6 +7870,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     }
     m.password = PasswordSecurityUtil.hashPassword(np);
     m.passwordChanged = false;
+    _sync?.send('patch_meter', {
+      'meterId': m.id,
+      'fields': {'password': m.password}
+    }, meterId: m.id);
     _addLog(
       category: 'password',
       monthKey: _selectedMonthFilter,
@@ -7952,6 +8200,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                           _showSnack(e.message, isError: true);
                           return;
                         }
+                        _sync?.send('set_month_fees', {
+                          'meterId': meter.id,
+                          'month': monthLabel,
+                          'sub': newSub,
+                          'other': newOther,
+                        }, meterId: meter.id);
                         final newTotal = meter.amountForMonth(monthLabel);
                         if (newTotal != oldTotal) {
                           _addLog(
@@ -8151,6 +8405,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     meter.isArchived = true;
     meter.archivedAt = nowStamp;
     meter.archivedBy = _actorLabel(session);
+    _sync?.send('archive_meter', {'meterId': meter.id}, meterId: meter.id);
 
     _addLog(
       category: 'meter_archive',
@@ -8172,6 +8427,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     meter.isArchived = false;
     meter.archivedAt = '';
     meter.archivedBy = '';
+    _sync?.send('restore_meter', {'meterId': meter.id}, meterId: meter.id);
     final targetMonth = meter.billedMonths.isNotEmpty
         ? meter.billedMonths.last
         : 'ديسمبر 2026';
@@ -8792,6 +9048,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                   rec.monthUnitPrices[chosenMonth] = effectivePrice;
 
                   _store.meters.add(rec);
+                  _sync?.sendNewMeter(rec, firstReadingMonth: chosenMonth);
                   _addLog(
                     category: 'meter_add',
                     monthKey: chosenMonth,
@@ -9093,6 +9350,15 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       _showSnack(e.message, isError: true);
       return;
     }
+    _sync?.send('replace_meter', {
+      'meterId': meter.id,
+      'fromMonth': fromMonth,
+      'newDeviceSerial': newDeviceSerial,
+      'startReading': startReading,
+      if (oldFinalReading != null) 'oldFinalReading': oldFinalReading,
+      'oldMeterUnreadable': oldMeterUnreadable,
+      'note': note,
+    }, meterId: meter.id);
     final carried = meter.meterCarryOverConsumption[fromMonth] ?? 0.0;
     _addLog(
       category: 'meter_replace',
@@ -9377,6 +9643,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
 
                   meter.applyMonthAmount(chosenMonth, monthBillAmount);
                   meter.monthUnitPrices[chosenMonth] = tariffRate;
+                  // السيرفر يحسب المبلغ بنفسه بنفس القاعدة (المبلغ اليدوي لا يُرسل)
+                  _sync?.send('record_reading',
+                      {'meterId': meter.id, 'month': chosenMonth, 'reading': currNew},
+                      meterId: meter.id);
                   if (session.role == UserRoleType.admin) {
                     meter.setMonthCollector(chosenMonth, _store.adminDisplayName, '');
                   } else {
@@ -9690,6 +9960,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     _showSnack(e.message, isError: true);
                     return;
                   }
+                  _sync?.send('pay', {
+                    'meterId': meter.id,
+                    'amount': entered,
+                    'month': month,
+                    'method': paymentMethod,
+                    'fromWallet': isWalletMode,
+                  }, meterId: meter.id);
                   final outcomeDesc = parts
                       .map((p) =>
                           '${p['label']}: ${(p['amt'] as double).toStringAsFixed(2)}'
@@ -10049,6 +10326,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     if (reason == null) return;
     sub.status = 'مرفوض';
     sub.reviewNote = reason;
+    _sync?.send('reject_deposit', {'depositId': sub.id, 'note': reason});
     for (final m in _store.meters) {
       if (m.id == sub.clientId || m.meterNumber == sub.meterNumber) {
         m.addNotification(
@@ -10414,6 +10692,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                     return;
                   }
                   _store.defaultUnitPrice = parsed;
+    _sync?.send('set_unit_price', {'price': parsed});
                   for (final m in _store.meters) {
                     m.tariffPerUnit = parsed;
                   }
@@ -10918,6 +11197,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       collectorPhone: session.staffAccount?.phone ?? '',
     );
     if (err != null) return err;
+    _sync?.send('record_reading', {'meterId': meter.id, 'month': month, 'reading': value},
+        meterId: meter.id);
     final double amount = meter.monthConsumptionCost(month);
     setState(() {
       if (addAlert) meter.setAlert(month, true, _actorLabel(session));
