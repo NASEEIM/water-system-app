@@ -188,6 +188,9 @@ class PasswordSecurityUtil {
     return out;
   }
 
+  /// مقارنة بزمن ثابت (ضد تخمين الأسرار بقياس الوقت)
+  static bool constantTimeEquals(String a, String b) => _constantTimeEquals(a, b);
+
   static bool _constantTimeEquals(String a, String b) {
     if (a.length != b.length) return false;
     int r = 0;
@@ -2151,4 +2154,138 @@ class ProjectFinance {
       expenseCount: count,
     );
   }
+}
+
+/// تنبيه للعملاء (عطل، صيانة، إعلان) من المالك أو المسؤول
+class Announcement {
+  final String id;
+  String kind; // outage | maintenance | info
+  String title;
+  String body;
+  String audience; // all | zone | square
+  String zone;
+  String square;
+  bool toStaff;
+  String until; // ISO، فاضي = لين ينشال
+  final String createdAt;
+  String createdBy;
+  String endedAt;
+  String endedBy;
+
+  Announcement({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.body,
+    this.audience = 'all',
+    this.zone = '',
+    this.square = '',
+    this.toStaff = false,
+    this.until = '',
+    required this.createdAt,
+    this.createdBy = '',
+    this.endedAt = '',
+    this.endedBy = '',
+  });
+
+  static const kinds = {'outage', 'maintenance', 'info'};
+  static const kindLabels = {
+    'outage': 'عطل',
+    'maintenance': 'صيانة',
+    'info': 'إعلان',
+  };
+
+  bool isActiveAt(DateTime now) {
+    if (endedAt.isNotEmpty) return false;
+    final u = DateTime.tryParse(until);
+    return u == null || u.isAfter(now);
+  }
+
+  /// هل يخص هذا العداد؟ (الكل، أو منطقته، أو مربعه)
+  bool targetsMeter(MeterRecord m) {
+    String n(String s) => s.trim().toLowerCase();
+    switch (audience) {
+      case 'zone':
+        return n(m.zoneName) == n(zone);
+      case 'square':
+        return n(m.zoneName) == n(zone) && n(m.squareName) == n(square);
+      default:
+        return true;
+    }
+  }
+
+  String get audienceLabel => switch (audience) {
+        'zone' => 'منطقة $zone',
+        'square' => 'مربع $square ($zone)',
+        _ => 'كل العملاء',
+      };
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'title': title,
+        'body': body,
+        'audience': audience,
+        'zone': zone,
+        'square': square,
+        'toStaff': toStaff,
+        'until': until,
+        'createdAt': createdAt,
+        'createdBy': createdBy,
+        'endedAt': endedAt,
+        'endedBy': endedBy,
+      };
+
+  factory Announcement.fromJson(Map<String, dynamic> j) => Announcement(
+        id: (j['id'] ?? '').toString(),
+        kind: (j['kind'] ?? 'info').toString(),
+        title: (j['title'] ?? '').toString(),
+        body: (j['body'] ?? '').toString(),
+        audience: (j['audience'] ?? 'all').toString(),
+        zone: (j['zone'] ?? '').toString(),
+        square: (j['square'] ?? '').toString(),
+        toStaff: j['toStaff'] == true,
+        until: (j['until'] ?? '').toString(),
+        createdAt: (j['createdAt'] ?? '').toString(),
+        createdBy: (j['createdBy'] ?? '').toString(),
+        endedAt: (j['endedAt'] ?? '').toString(),
+        endedBy: (j['endedBy'] ?? '').toString(),
+      );
+}
+
+/// نسخة من التطبيق جاهزة للتحديث
+class AppReleaseInfo {
+  final int versionCode;
+  final String versionName;
+  final String notes;
+  final int size;
+  final String sha256;
+  final bool forced;
+  final int minVersionCode;
+
+  const AppReleaseInfo({
+    required this.versionCode,
+    required this.versionName,
+    this.notes = '',
+    this.size = 0,
+    this.sha256 = '',
+    this.forced = false,
+    this.minVersionCode = 0,
+  });
+
+  factory AppReleaseInfo.fromJson(Map<String, dynamic> j) => AppReleaseInfo(
+        versionCode: (j['versionCode'] as num?)?.toInt() ?? 0,
+        versionName: (j['versionName'] ?? '').toString(),
+        notes: (j['notes'] ?? '').toString(),
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        sha256: (j['sha256'] ?? '').toString(),
+        forced: j['forced'] == true,
+        minVersionCode: (j['minVersionCode'] as num?)?.toInt() ?? 0,
+      );
+
+  /// فيه تحديث لهذي النسخة؟
+  bool isNewerThan(int current) => versionCode > current;
+
+  /// لازم يحدّث قبل ما يستخدم التطبيق
+  bool mustUpdate(int current) => current < minVersionCode;
 }

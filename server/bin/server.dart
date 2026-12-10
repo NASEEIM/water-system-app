@@ -33,7 +33,8 @@ Future<void> main() async {
     stderr.writeln('تحذير: JWT_SECRET غير مضبوط؛ استخدمنا مفتاحاً مؤقتاً (الجلسات تنتهي عند إعادة التشغيل).');
     secret = TokenSigner.randomSecret();
   }
-  final api = DawadiyaApi(pool, TokenSigner(secret));
+  final api = DawadiyaApi(pool, TokenSigner(secret),
+      releaseUploadToken: env['RELEASE_UPLOAD_TOKEN'] ?? '');
   final handler = const Pipeline().addMiddleware(logRequests()).addHandler(api.handler);
   final port = int.tryParse(env['PORT'] ?? '') ?? 8080;
   final server = await io.serve(handler, InternetAddress.anyIPv4, port);

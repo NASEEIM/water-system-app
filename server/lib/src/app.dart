@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:postgres/postgres.dart';
 import 'package:shelf/shelf.dart';
@@ -54,11 +55,15 @@ class DawadiyaApi {
   final Duration staffTokenTtl;
   final Duration clientTokenTtl;
 
+  /// مفتاح رفع نسخ التطبيق من GitHub (فاضي = الرفع مقفل)
+  final String releaseUploadToken;
+
   DawadiyaApi(
     this.pool,
     this.signer, {
     this.staffTokenTtl = const Duration(hours: 12),
     this.clientTokenTtl = const Duration(days: 30),
+    this.releaseUploadToken = '',
   });
 
   // تنبيه الجوالات فوراً بأي تغيير (انتظار طويل بدل السؤال كل 30 ثانية)
@@ -137,6 +142,11 @@ class DawadiyaApi {
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
       ..get('/api/changes', _guard(_changes))
+      ..get('/api/announcements', _guard(_announcements))
+      ..get('/api/app/latest', _appLatest)
+      ..get('/api/app/apk/<code>', _appApk)
+      ..post('/api/releases', _uploadRelease)
+      ..get('/api/releases', _guard(_listReleases))
       ..get('/api/settings', _guard(_settings))
       ..get('/api/meters', _guard(_listMeters))
       ..get('/api/meters/<id>', (Request req, String id) => _guard((rq, c) => _getMeter(rq, c, id))(req))
@@ -490,9 +500,11 @@ class DawadiyaApi {
   Future<Response> _events(Request req, TokenClaims c) async {
     if (!c.isAdmin) throw ApiError(403, 'غير مسموح.');
     final limit = (int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 100).clamp(1, 500);
+    // تحركات المالك ما تظهر في سجلات المسؤولين
     final rows = await pool.execute(
-      Sql.named(
-          'SELECT id, at_text, actor, role, type, meter_id, payload::text FROM events ORDER BY id DESC LIMIT @l'),
+      Sql.named(c.isOwner
+          ? 'SELECT id, at_text, actor, role, type, meter_id, payload::text FROM events ORDER BY id DESC LIMIT @l'
+          : "SELECT id, at_text, actor, role, type, meter_id, payload::text FROM events WHERE role <> 'owner' ORDER BY id DESC LIMIT @l"),
       parameters: {'l': limit},
     );
     return _json({
@@ -656,6 +668,18 @@ class DawadiyaApi {
       case 'upload_expense_image':
         _need(c.isAdmin);
         return _uploadExpenseImage(tx, c, b);
+      case 'save_announcement':
+        _need(c.isAdmin);
+        return _saveAnnouncement(tx, c, b);
+      case 'end_announcement':
+        _need(c.isAdmin);
+        return _endAnnouncement(tx, c, b);
+      case 'publish_release':
+        _need(c.isOwner);
+        return _publishRelease(tx, c, b);
+      case 'unpublish_release':
+        _need(c.isOwner);
+        return _unpublishRelease(tx, c, b);
       case 'save_admin':
         _need(c.isAdmin);
         return _saveAdmin(tx, c, b);
@@ -1240,6 +1264,261 @@ class DawadiyaApi {
     );
     if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
     return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
+  // ------------------------------------------------------- announcements
+
+  Future<Map<String, dynamic>> _saveAnnouncement(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final raw = b['announcement'];
+    if (raw is! Map) throw ApiError(400, 'بيانات التنبيه مطلوبة.');
+    final a = Announcement.fromJson(Map<String, dynamic>.from(raw));
+    if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(a.id)) {
+      throw ApiError(400, 'رقم التنبيه غير صالح.');
+    }
+    if (!Announcement.kinds.contains(a.kind)) throw ApiError(400, 'نوع التنبيه غير صالح.');
+    a.title = a.title.trim();
+    a.body = a.body.trim();
+    if (a.title.isEmpty || a.body.isEmpty) throw ApiError(400, 'اكتب عنوان ونص التنبيه.');
+    if (a.title.length > 120 || a.body.length > 2000) throw ApiError(400, 'التنبيه طويل جداً.');
+    if (!{'all', 'zone', 'square'}.contains(a.audience)) {
+      throw ApiError(400, 'اختر لمين التنبيه.');
+    }
+    if (a.audience != 'all' && a.zone.trim().isEmpty) throw ApiError(400, 'اختر المنطقة.');
+    if (a.audience == 'square' && a.square.trim().isEmpty) throw ApiError(400, 'اختر المربع.');
+    if (a.until.isNotEmpty && DateTime.tryParse(a.until) == null) {
+      throw ApiError(400, 'تاريخ الانتهاء غير صالح.');
+    }
+    final old = await tx.execute(
+      Sql.named('SELECT doc::text FROM announcements WHERE id = @id FOR UPDATE'),
+      parameters: {'id': a.id},
+    );
+    if (old.isNotEmpty) {
+      final prev = Announcement.fromJson(
+          jsonDecode(old.first[0] as String) as Map<String, dynamic>);
+      if (prev.endedAt.isNotEmpty) throw ApiError(409, 'هذا التنبيه منتهي.');
+      a.createdBy = prev.createdBy;
+    } else {
+      a.createdBy = c.actorLabel;
+    }
+    a.endedAt = '';
+    a.endedBy = '';
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO announcements (id, doc) VALUES (@id, @doc::jsonb)
+        ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc
+      '''),
+      parameters: {'id': a.id, 'doc': jsonEncode(a.toJson())},
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'save_announcement',
+        payload: {
+          'id': a.id, 'kind': a.kind, 'title': a.title,
+          'audience': a.audienceLabel, 'toStaff': a.toStaff, 'edit': old.isNotEmpty,
+        });
+    return {'announcement': a.toJson()};
+  }
+
+  Future<Map<String, dynamic>> _endAnnouncement(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    final r = await tx.execute(
+      Sql.named('SELECT doc::text FROM announcements WHERE id = @id FOR UPDATE'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'التنبيه غير موجود.');
+    final a = Announcement.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+    if (a.endedAt.isEmpty) {
+      a.endedAt = DateTime.now().toUtc().toIso8601String();
+      a.endedBy = c.actorLabel;
+      await tx.execute(
+        Sql.named('UPDATE announcements SET doc = @doc::jsonb WHERE id = @id'),
+        parameters: {'id': id, 'doc': jsonEncode(a.toJson())},
+      );
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'end_announcement',
+          payload: {'id': id, 'title': a.title});
+    }
+    return {'announcement': a.toJson()};
+  }
+
+  /// العميل يشوف التنبيهات اللي تخصه، والموظف اللي موجهة للموظفين،
+  /// والمالك والمسؤول يشوفون الكل (آخر 100)
+  Future<Response> _announcements(Request req, TokenClaims c) async {
+    final rows = await pool.execute(
+        'SELECT doc::text FROM announcements ORDER BY created_at DESC LIMIT 100');
+    final all = [
+      for (final r in rows)
+        Announcement.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+    ];
+    final now = DateTime.now().toUtc();
+    List<Announcement> out;
+    if (c.isAdmin) {
+      out = all;
+      if (!c.isOwner) {
+        for (final a in out) {
+          if (a.createdBy == 'المالك') a.createdBy = 'الإدارة';
+          if (a.endedBy == 'المالك') a.endedBy = 'الإدارة';
+        }
+      }
+    } else if (c.isStaff) {
+      out = [for (final a in all) if (a.toStaff && a.isActiveAt(now)) a];
+    } else {
+      final m = await _loadMeter(pool, c.meterId!);
+      out = [for (final a in all) if (a.isActiveAt(now) && a.targetsMeter(m)) a];
+    }
+    return _json({
+      'ok': true,
+      'announcements': [
+        for (final a in out)
+          if (c.isAdmin) a.toJson() else (a.toJson()..remove('createdBy')..remove('endedBy'))
+      ],
+    });
+  }
+
+  // ------------------------------------------------------- app releases
+
+  /// GitHub يرفع النسخة الجديدة بعد البناء (بمفتاح الرفع)، وتبقى «جاهزة»
+  /// لين المالك ينشرها
+  Future<Response> _uploadRelease(Request req) async {
+    final token = req.headers['x-upload-token'] ?? '';
+    if (releaseUploadToken.length < 16 ||
+        !PasswordSecurityUtil.constantTimeEquals(token, releaseUploadToken)) {
+      return _json({'ok': false, 'error': 'غير مسموح.'}, status: 401);
+    }
+    final code = int.tryParse(req.headers['x-version-code'] ?? '') ?? 0;
+    final name = (req.headers['x-version-name'] ?? '').trim();
+    if (code <= 0 || name.isEmpty || name.length > 40) {
+      return _json({'ok': false, 'error': 'رقم النسخة مطلوب.'}, status: 400);
+    }
+    final bytes = <int>[];
+    await for (final chunk in req.read()) {
+      bytes.addAll(chunk);
+      if (bytes.length > 150 * 1024 * 1024) {
+        return _json({'ok': false, 'error': 'الملف كبير جداً.'}, status: 413);
+      }
+    }
+    // ملف APK يبدأ بتوقيع ZIP
+    if (bytes.length < 1024 || bytes[0] != 0x50 || bytes[1] != 0x4B) {
+      return _json({'ok': false, 'error': 'ملف التطبيق غير صالح.'}, status: 400);
+    }
+    final hash = sha256.convert(bytes).toString();
+    await pool.runTx((tx) async {
+      await tx.execute(
+        Sql.named('''
+          INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
+          VALUES (@c, @n, @apk, @h, @s)
+          ON CONFLICT (version_code) DO NOTHING
+        '''),
+        parameters: {
+          'c': code, 'n': name, 'apk': TypedValue(Type.byteArray, bytes),
+          'h': hash, 's': bytes.length,
+        },
+      );
+      // نخلي آخر 4 نسخ بس (والنسخة المنشورة حالياً)
+      await tx.execute('''
+        DELETE FROM app_releases WHERE version_code NOT IN (
+          SELECT version_code FROM app_releases ORDER BY version_code DESC LIMIT 4)
+        AND status <> 'published'
+      ''');
+      await appendEvent(tx,
+          actor: 'GitHub', role: 'system', type: 'upload_release',
+          payload: {'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash});
+    });
+    return _json({'ok': true, 'versionCode': code, 'sha256': hash});
+  }
+
+  Future<Response> _listReleases(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    final r = await pool.execute('''
+      SELECT version_code, version_name, size, sha256, status, forced, notes,
+             uploaded_at::text, COALESCE(published_at::text, '')
+      FROM app_releases ORDER BY version_code DESC
+    ''');
+    return _json({
+      'ok': true,
+      'releases': [
+        for (final x in r)
+          {
+            'versionCode': x[0], 'versionName': x[1], 'size': x[2], 'sha256': x[3],
+            'status': x[4], 'forced': x[5], 'notes': x[6],
+            'uploadedAt': x[7], 'publishedAt': x[8],
+          }
+      ],
+    });
+  }
+
+  Future<Map<String, dynamic>> _publishRelease(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final code = _num(b, 'versionCode').toInt();
+    final forced = b['forced'] == true;
+    final notes = _str(b, 'notes', required: false);
+    if (notes.length > 500) throw ApiError(400, 'الملاحظات طويلة.');
+    final r = await tx.execute(
+      Sql.named('''
+        UPDATE app_releases SET status = 'published', forced = @f, notes = @n,
+          published_at = now()
+        WHERE version_code = @c RETURNING version_name
+      '''),
+      parameters: {'c': code, 'f': forced, 'n': notes},
+    );
+    if (r.isEmpty) throw ApiError(404, 'النسخة غير موجودة.');
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'publish_release',
+        payload: {'versionCode': code, 'forced': forced});
+    return {'versionCode': code, 'forced': forced};
+  }
+
+  Future<Map<String, dynamic>> _unpublishRelease(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final code = _num(b, 'versionCode').toInt();
+    final r = await tx.execute(
+      Sql.named('''
+        UPDATE app_releases SET status = 'ready', forced = false
+        WHERE version_code = @c RETURNING version_code
+      '''),
+      parameters: {'c': code},
+    );
+    if (r.isEmpty) throw ApiError(404, 'النسخة غير موجودة.');
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'unpublish_release',
+        payload: {'versionCode': code});
+    return {'versionCode': code};
+  }
+
+  /// متاحة بدون دخول: حتى شاشة الدخول تعرف إن فيه تحديث
+  Future<Response> _appLatest(Request req) async {
+    final r = await pool.execute('''
+      SELECT version_code, version_name, notes, size, sha256, forced FROM app_releases
+      WHERE status = 'published' ORDER BY version_code DESC LIMIT 1
+    ''');
+    final m = await pool.execute('''
+      SELECT COALESCE(MAX(version_code), 0) FROM app_releases
+      WHERE status = 'published' AND forced
+    ''');
+    if (r.isEmpty) return _json({'ok': true, 'versionCode': 0});
+    final x = r.first;
+    return _json({
+      'ok': true,
+      'versionCode': x[0], 'versionName': x[1], 'notes': x[2], 'size': x[3],
+      'sha256': x[4], 'forced': x[5], 'minVersionCode': m.first[0],
+    });
+  }
+
+  Future<Response> _appApk(Request req, String code) async {
+    final r = await pool.execute(
+      Sql.named('''
+        SELECT apk FROM app_releases WHERE version_code = @c AND status = 'published'
+      '''),
+      parameters: {'c': int.tryParse(code) ?? -1},
+    );
+    if (r.isEmpty) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
+    final apk = r.first[0] as List<int>;
+    return Response.ok(apk, headers: {
+      'content-type': 'application/vnd.android.package-archive',
+      'content-length': '${apk.length}',
+      'content-disposition': 'attachment; filename="dawadiya-$code.apk"',
+    });
   }
 
   Future<Map<String, dynamic>> _deleteExpense(

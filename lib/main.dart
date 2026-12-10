@@ -2476,6 +2476,14 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     );
   }
 
+  /// سجل يخص المالك (دخول، خروج، عمليات): ما يظهر للمسؤولين
+  bool _isOwnerTrace(String actor, String text) {
+    final a = actor.trim();
+    if (a == 'المالك' || a.startsWith('المالك:') || a.startsWith('المالك ')) return true;
+    return text.contains('المالك') &&
+        (text.contains('دخول') || text.contains('خروج') || text.contains('جلسة'));
+  }
+
   String _actorLabel(SessionInfo session) {
     if (session.role == UserRoleType.admin) {
       return session.isOwner ? 'المالك' : 'المسؤول: ${session.displayName}';
@@ -11284,6 +11292,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         // دخول وخروج المسؤول لا يظهران في الرقابة (مكانهما الجلسات)
         .where((e) => !(e.title.startsWith('تسجيل دخول المسؤول') ||
             e.title.startsWith('تسجيل خروج المسؤول')))
+        // تحركات المالك ما تظهر للمسؤولين
+        .where((e) => (_session?.isOwner ?? false) || !_isOwnerTrace(e.actor, e.title))
         .toList();
     final displayed =
         monthScoped.where(_auditSections[_auditSectionFilter]!).toList();
@@ -12589,7 +12599,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     const Divider(height: 18),
                     const Text('الجلسات المسجلة:',
                         style: TextStyle(fontWeight: FontWeight.bold)),
-                    ..._store.adminSessions.take(8).map(
+                    ..._store.adminSessions
+                        .where((r) =>
+                            (_session?.isOwner ?? false) ||
+                            (r.account.isNotEmpty && r.account != _store.adminUsername))
+                        .take(8)
+                        .map(
                           (s) => ListTile(
                             dense: true,
                             title: Text(
@@ -12611,7 +12626,12 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                     const Divider(height: 14),
                     const Text('سجل الأحداث الأمنية:',
                         style: TextStyle(fontWeight: FontWeight.bold)),
-                    ..._store.securityEvents.take(10).map(
+                    ..._store.securityEvents
+                        .where((ev) =>
+                            (_session?.isOwner ?? false) ||
+                            !_isOwnerTrace('', '${ev.eventType} ${ev.description}'))
+                        .take(10)
+                        .map(
                           (ev) => Text(
                             '• [${ev.eventType}] ${ev.description} (${ev.timestamp})',
                             style: const TextStyle(fontSize: 12),

@@ -156,6 +156,29 @@ const List<String> kMigrations = [
   )
   ''',
   'CREATE INDEX IF NOT EXISTS expense_images_expense ON expense_images (expense_id)',
+  // تنبيهات العملاء (عطل، صيانة، إعلان)
+  '''
+  CREATE TABLE IF NOT EXISTS announcements (
+    id TEXT PRIMARY KEY,
+    doc JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  // نسخ التطبيق للتحديث من داخل التطبيق
+  '''
+  CREATE TABLE IF NOT EXISTS app_releases (
+    version_code INTEGER PRIMARY KEY,
+    version_name TEXT NOT NULL,
+    apk BYTEA NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ready',
+    forced BOOLEAN NOT NULL DEFAULT false,
+    notes TEXT NOT NULL DEFAULT '',
+    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at TIMESTAMPTZ
+  )
+  ''',
   '''
   CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
