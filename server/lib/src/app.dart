@@ -712,6 +712,15 @@ class DawadiyaApi {
       case 'unpublish_release':
         _need(c.isOwner);
         return _unpublishRelease(tx, c, b);
+      case 'archive_release':
+        _need(c.isOwner);
+        return _setReleaseArchived(tx, c, b, true);
+      case 'unarchive_release':
+        _need(c.isOwner);
+        return _setReleaseArchived(tx, c, b, false);
+      case 'delete_release':
+        _need(c.isOwner);
+        return _deleteRelease(tx, c, b);
       case 'save_admin':
         _need(c.isAdmin);
         return _saveAdmin(tx, c, b);
@@ -1628,7 +1637,7 @@ class DawadiyaApi {
       await tx.execute('''
         DELETE FROM app_releases WHERE version_code NOT IN (
           SELECT version_code FROM app_releases ORDER BY version_code DESC LIMIT 4)
-        AND status <> 'published'
+        AND status = 'ready'
       ''');
       await appendEvent(tx,
           actor: 'GitHub', role: 'system', type: 'upload_release',
@@ -1693,6 +1702,49 @@ class DawadiyaApi {
         actor: c.actorLabel, role: c.role, type: 'unpublish_release',
         payload: {'versionCode': code});
     return {'versionCode': code};
+  }
+
+  Future<String> _releaseStatus(TxSession tx, int code) async {
+    final r = await tx.execute(
+      Sql.named('SELECT status FROM app_releases WHERE version_code = @c FOR UPDATE'),
+      parameters: {'c': code},
+    );
+    if (r.isEmpty) throw ApiError(404, 'النسخة غير موجودة.');
+    return r.first[0] as String;
+  }
+
+  /// أرشفة نسخة: تختفي من القائمة الرئيسية وما تنتشر، وتقدر ترجعها
+  Future<Map<String, dynamic>> _setReleaseArchived(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, bool archive) async {
+    final code = _num(b, 'versionCode').toInt();
+    final status = await _releaseStatus(tx, code);
+    if (archive && status == 'published') {
+      throw ApiError(409, 'أوقف نشر النسخة أول، وبعدها أرشفها.');
+    }
+    await tx.execute(
+      Sql.named("UPDATE app_releases SET status = @s, forced = false WHERE version_code = @c"),
+      parameters: {'c': code, 's': archive ? 'archived' : 'ready'},
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role,
+        type: archive ? 'archive_release' : 'unarchive_release',
+        payload: {'versionCode': code});
+    return {'versionCode': code};
+  }
+
+  /// حذف نسخة من السيرفر نهائياً (المنشورة ما تنحذف)
+  Future<Map<String, dynamic>> _deleteRelease(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final code = _num(b, 'versionCode').toInt();
+    if (await _releaseStatus(tx, code) == 'published') {
+      throw ApiError(409, 'أوقف نشر النسخة أول، وبعدها احذفها.');
+    }
+    await tx.execute(Sql.named('DELETE FROM app_releases WHERE version_code = @c'),
+        parameters: {'c': code});
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'delete_release',
+        payload: {'versionCode': code});
+    return {'deleted': code};
   }
 
   /// متاحة بدون دخول: حتى شاشة الدخول تعرف إن فيه تحديث

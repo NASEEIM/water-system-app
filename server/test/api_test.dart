@@ -580,6 +580,21 @@ void main() {
     await cmd(owner, 'unpublish_release', {'versionCode': 51});
     (s, j) = await call('GET', '/api/app/latest');
     expect(j['versionCode'], 50);
+
+    // أرشفة وحذف: المنشورة ما تنأرشف ولا تنحذف
+    await cmd(owner, 'archive_release', {'versionCode': 50}, expectStatus: 409);
+    await cmd(owner, 'delete_release', {'versionCode': 50}, expectStatus: 409);
+    await cmd(admin, 'archive_release', {'versionCode': 51}, expectStatus: 403);
+    await cmd(owner, 'archive_release', {'versionCode': 51});
+    var (_, rl) = await call('GET', '/api/releases', token: owner);
+    expect((rl['releases'] as List).cast<Map>().firstWhere((r) => r['versionCode'] == 51)['status'],
+        'archived');
+    await cmd(owner, 'publish_release', {'versionCode': 51}, expectStatus: 200);
+    await cmd(owner, 'unpublish_release', {'versionCode': 51});
+    await cmd(owner, 'delete_release', {'versionCode': 51});
+    (_, rl) = await call('GET', '/api/releases', token: owner);
+    expect((rl['releases'] as List).length, 1);
+    expect((await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/51')))).statusCode, 404);
   });
 
   test('الأرشيف للمالك بس، والحذف النهائي بتأكيد، ومسح بيانات التجربة', () async {
