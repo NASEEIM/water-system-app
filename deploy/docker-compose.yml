@@ -10,14 +10,14 @@ name: dawadiya
 
 services:
   dawadiya-db:
-    image: postgres:17
+    image: postgres:18
     restart: unless-stopped
     environment:
       POSTGRES_USER: dawadiya
       POSTGRES_PASSWORD: ${DB_PASSWORD:?اكتب DB_PASSWORD في .env}
       POSTGRES_DB: dawadiya
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dawadiya"]
       interval: 10s
@@ -65,7 +65,7 @@ services:
 
   # نسخة احتياطية كل يوم الساعة 3 الفجر (بتوقيت السيرفر)، ونحتفظ بآخر 30 نسخة
   dawadiya-backup:
-    image: postgres:17
+    image: postgres:18
     restart: unless-stopped
     depends_on:
       dawadiya-db:

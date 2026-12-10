@@ -161,6 +161,8 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             subtitle: '${_store.adminAccounts.length} مسؤول — إضافة وتعديل وإيقاف وإقالة',
             onTap: _openAdminsManagementPage,
           ),
+          // طلبات قديمة بس (إلغاء السداد صار مباشر للمسؤول)
+          if (_pendingApprovals > 0)
           SettingsTile(
             icon: Icons.approval,
             title: 'طلبات الموافقة',

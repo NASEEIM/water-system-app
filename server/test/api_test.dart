@@ -371,8 +371,8 @@ void main() {
     await cmd(admin, 'reject_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 409);
   });
 
-  test('إلغاء دفعات شهر للمالك فقط، والاستعادة من الأرشيف', () async {
-    await cmd(admin, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan}, expectStatus: 403);
+  test('إلغاء دفعات شهر للمالك والمسؤول (مو الموظف)، والاستعادة من الأرشيف', () async {
+    await cmd(staff, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan}, expectStatus: 403);
     final c = await cmd(owner, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan});
     final m = MeterRecord.fromJson({...(c['meter']['doc'] as Map<String, dynamic>), 'password': ''});
     expect(m.paidForMonth(jan), 0);
@@ -777,8 +777,8 @@ void main() {
     await cmd(admin, 'record_reading', {'meterId': 'M-apr-1', 'month': jan, 'reading': 4});
     await cmd(admin, 'pay', {'meterId': 'M-apr-1', 'amount': 100, 'month': jan});
 
-    // المسؤول ما يلغي مباشرة، يطلب
-    await cmd(admin, 'cancel_month_payments', {'meterId': 'M-apr-1', 'month': jan},
+    // الموظف ما يلغي (نظام الطلبات يبقى شغّال للعمليات الحساسة)
+    await cmd(staff, 'cancel_month_payments', {'meterId': 'M-apr-1', 'month': jan},
         expectStatus: 403);
     final req = {
       'id': 'REQ-apr-1', 'type': 'cancel_month_payments', 'title': 'إلغاء دفعات يناير',

@@ -449,10 +449,12 @@ void main() {
         wcH += hh(g('wc'));
       }
       if (wcH > hh(rec.walletBalance)) continue; // استخدم الزيادة: الإلغاء مرفوض
-      (s, j) = await cmd(admin, 'cancel_month_payments', {'meterId': m.id, 'month': month});
-      check(s == 403, 'المسؤول ممنوع من إلغاء السداد', 'status $s');
-      (s, j) = await cmd(owner, 'cancel_month_payments', {'meterId': m.id, 'month': month});
-      check(s == 200, 'المالك يلغي سداد شهر', '$s $j');
+      (s, j) = await cmd(staff, 'cancel_month_payments', {'meterId': m.id, 'month': month});
+      check(s == 403, 'الموظف ممنوع من إلغاء السداد', 'status $s');
+      // المسؤول والمالك يلغون مباشرة (بالتناوب)
+      (s, j) = await cmd(cancelledH.isEven ? admin : owner, 'cancel_month_payments',
+          {'meterId': m.id, 'month': month});
+      check(s == 200, 'إلغاء سداد شهر', '$s $j');
       if (s == 200) {
         cancelledH += cash;
         stat('إلغاء سداد');
