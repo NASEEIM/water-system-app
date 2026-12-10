@@ -889,6 +889,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       setStore: (s) => _store = s,
       persistStore: () => _saveStore(persistOnly: true),
       onChanged: () {
+        _refreshSyncedReferences();
         if (mounted) setState(() {});
       },
       notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
@@ -899,6 +900,47 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
   }
 
   bool get _serverMode => _sync?.enabled == true;
+
+  /// بعد جلب بيانات السيرفر تُستبدل كائنات العدادات والحسابات بنسخ جديدة،
+  /// فنربط الجلسة والعداد المفتوح بالنسخ الجديدة حتى تظهر التحديثات.
+  void _refreshSyncedReferences() {
+    final s = _session;
+    if (s != null) {
+      MeterRecord? meter;
+      if (s.clientMeter != null) {
+        for (final m in _store.meters) {
+          if (m.id == s.clientMeter!.id) meter = m;
+        }
+      }
+      StaffAccount? staff;
+      if (s.staffAccount != null) {
+        for (final st in _store.staffAccounts) {
+          if (st.username == s.staffAccount!.username) staff = st;
+        }
+      }
+      AdminAccount? admin;
+      if (s.adminAccount != null) {
+        for (final a in _store.adminAccounts) {
+          if (a.id == s.adminAccount!.id) admin = a;
+        }
+      }
+      _session = SessionInfo(
+        role: s.role,
+        displayName: s.displayName,
+        username: s.username,
+        sessionId: s.sessionId,
+        staffAccount: staff ?? s.staffAccount,
+        clientMeter: meter ?? s.clientMeter,
+        adminAccount: admin ?? s.adminAccount,
+      );
+    }
+    final f = _focusedMeter;
+    if (f != null) {
+      for (final m in _store.meters) {
+        if (m.id == f.id) _focusedMeter = m;
+      }
+    }
+  }
 
   /// إعداد الربط بالسيرفر (من شاشة الدخول أو الإعدادات)
   Future<void> _openServerSettings() async {
