@@ -60,6 +60,8 @@ class ServerSync {
   Map<String, Map<String, dynamic>> _staffSnap = {};
   Map<String, Map<String, dynamic>> _adminSnap = {};
   Map<String, Map<String, dynamic>> _expenseSnap = {};
+  // صور الصيانة: مسار الصورة على هذا الجوال ← رقمها في السيرفر
+  Map<String, String> imageIds = {};
 
   Timer? _timer;
   bool _flushing = false;
@@ -84,6 +86,10 @@ class ServerSync {
         meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
         lastSyncAt = (j['lastSyncAt'] ?? '').toString();
         outbox = SyncOutbox.fromJson(j['outbox']);
+        if (j['imageIds'] is Map) {
+          imageIds = (j['imageIds'] as Map)
+              .map((k, v) => MapEntry(k.toString(), v.toString()));
+        }
         api = DawadiyaApiClient(baseUrl, token: j['token'] as String?);
       }
       final snap = await SecureDataStore.read(_snapshotKey);
@@ -119,6 +125,7 @@ class ServerSync {
         'meterRev': meterRev,
         'lastSyncAt': lastSyncAt,
         'outbox': outbox.toJson(),
+        'imageIds': imageIds,
       }),
     );
   }
@@ -357,8 +364,14 @@ class ServerSync {
       // مصروفات الصيانة: كل مصروف يُرسل لحاله حتى ما يمسح جوال مصروفات جوال ثاني
       final expNow = {for (final e in store.maintenanceExpenses) e.id: e.toJson()};
       for (final e in expNow.entries) {
-        if (jsonEncode(_expenseSnap[e.key]) != jsonEncode(e.value)) {
-          outbox.add('save_expense', {'expense': e.value});
+        if (jsonEncode(_expenseSnap[e.key]) != jsonEncode(e.value) ||
+            _hasUnsentImages(e.value)) {
+          final uploads = <Map<String, dynamic>>[];
+          outbox.add('save_expense', {'expense': _expenseForServer(e.value, uploads)});
+          // الصور بعد المصروف (السيرفر يربطها فيه)
+          for (final u in uploads) {
+            outbox.add('upload_expense_image', u);
+          }
           queued = true;
         }
       }
@@ -373,6 +386,93 @@ class ServerSync {
       _saveConfig();
       _saveSnapshots();
       scheduleMicrotask(flush);
+    }
+  }
+
+  /// نسخة المصروف للسيرفر: مسارات الصور على الجوال تصير أرقام صور في السيرفر،
+  /// والصور الجديدة تنضاف لطابور الرفع.
+  Map<String, dynamic> _expenseForServer(
+      Map<String, dynamic> json, List<Map<String, dynamic>> uploads) {
+    final out = Map<String, dynamic>.from(json);
+    final expenseId = (json['id'] ?? '').toString();
+    for (final key in ['replacedPartsImages', 'maintenanceInvoiceImages']) {
+      final list = (json[key] as List?) ?? const [];
+      out[key] = list
+          .map((raw) => _imageRef(raw.toString(), expenseId, uploads))
+          .whereType<String>()
+          .toList();
+    }
+    return out;
+  }
+
+  /// صور قديمة على هذا الجوال ما انرفعت للسيرفر بعد
+  bool _hasUnsentImages(Map<String, dynamic> json) {
+    for (final key in ['replacedPartsImages', 'maintenanceInvoiceImages']) {
+      for (final raw in (json[key] as List?) ?? const []) {
+        final p = raw.toString();
+        if (p.startsWith('srv:') || imageIds.containsKey(p)) continue;
+        try {
+          if (File(p).existsSync()) return true;
+        } catch (_) {}
+      }
+    }
+    return false;
+  }
+
+  String? _imageRef(String path, String expenseId, List<Map<String, dynamic>> uploads) {
+    if (path.startsWith('srv:')) return path;
+    final known = imageIds[path];
+    if (known == '-') return null; // كبيرة: تبقى على هذا الجوال
+    if (known != null) return 'srv:$known';
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      final bytes = f.readAsBytesSync();
+      if (bytes.length > 850 * 1024) {
+        imageIds[path] = '-';
+        notify('صورة صيانة كبيرة جداً، ما انرفعت للسيرفر (تبقى على هذا الجوال).',
+            isError: true);
+        return null;
+      }
+      final id = 'IMG${DateTime.now().microsecondsSinceEpoch}${uploads.length}';
+      imageIds[path] = id;
+      uploads.add({'id': id, 'expenseId': expenseId, 'imageBase64': base64Encode(bytes)});
+      return 'srv:$id';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// صور الصيانة من السيرفر: تنزل مرة وحدة وتنحفظ على الجوال
+  Future<void> _resolveExpenseImages(DawadiyaStore store) async {
+    final byId = {for (final e in imageIds.entries) e.value: e.key};
+    Directory? dir;
+    Future<String> resolve(String p) async {
+      if (!p.startsWith('srv:')) return p;
+      final id = p.substring(4);
+      final local = byId[id];
+      if (local != null && File(local).existsSync()) return local;
+      try {
+        dir ??= Directory('${(await getApplicationDocumentsDirectory()).path}/expense_images');
+        if (!dir!.existsSync()) dir!.createSync(recursive: true);
+        final f = File('${dir!.path}/$id.jpg');
+        if (!f.existsSync()) {
+          final bytes = await api.expenseImage(id);
+          if (bytes == null) return p;
+          await f.writeAsBytes(bytes, flush: true);
+        }
+        imageIds[f.path] = id;
+        return f.path;
+      } catch (_) {
+        return p;
+      }
+    }
+
+    for (final e in store.maintenanceExpenses) {
+      e.replacedPartsImages = [for (final p in e.replacedPartsImages) await resolve(p)];
+      e.maintenanceInvoiceImages = [
+        for (final p in e.maintenanceInvoiceImages) await resolve(p)
+      ];
     }
   }
 
@@ -412,6 +512,7 @@ class ServerSync {
         final localExpenses = List<MaintenanceExpense>.from(store.maintenanceExpenses);
         store = ServerMerge.applySettings(store, settings);
         _keepPendingExpenses(store, localExpenses);
+        if (isAdminRole) await _resolveExpenseImages(store);
         setStore(store);
         _takeSettingsSnapshot(store);
         changed = true;

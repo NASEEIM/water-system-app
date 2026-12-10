@@ -116,6 +116,8 @@ class DawadiyaApi {
       ..get('/api/meters', _guard(_listMeters))
       ..get('/api/meters/<id>', (Request req, String id) => _guard((rq, c) => _getMeter(rq, c, id))(req))
       ..get('/api/deposits', _guard(_listDeposits))
+      ..get('/api/expense-images/<id>',
+          (Request req, String id) => _guard((rq, c) => _expenseImage(rq, c, id))(req))
       ..get('/api/deposits/<id>/image',
           (Request req, String id) => _guard((rq, c) => _depositImage(rq, c, id))(req))
       ..get('/api/events', _guard(_events))
@@ -625,6 +627,9 @@ class DawadiyaApi {
       case 'delete_expense':
         _need(c.isAdmin);
         return _deleteExpense(tx, c, b);
+      case 'upload_expense_image':
+        _need(c.isAdmin);
+        return _uploadExpenseImage(tx, c, b);
       case 'save_admin':
         _need(c.isAdmin);
         return _saveAdmin(tx, c, b);
@@ -1134,6 +1139,13 @@ class DawadiyaApi {
       store.maintenanceExpenses.insert(0, e);
     }
     await _saveStore(tx, store);
+    // صور انشالت من المصروف تنحذف من السيرفر
+    final keep = _imageIds(e);
+    await tx.execute(
+      Sql.named(
+          'DELETE FROM expense_images WHERE expense_id = @e AND NOT (id = ANY(@keep))'),
+      parameters: {'e': e.id, 'keep': TypedValue(Type.textArray, keep)},
+    );
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'save_expense',
         payload: {
@@ -1147,6 +1159,54 @@ class DawadiyaApi {
     return {'expense': e.toJson()};
   }
 
+  static List<String> _imageIds(MaintenanceExpense e) => [
+        for (final p in [...e.replacedPartsImages, ...e.maintenanceInvoiceImages])
+          if (p.startsWith('srv:')) p.substring(4),
+      ];
+
+  /// صورة صيانة مضغوطة (قطعة غيار أو فاتورة) مربوطة بمصروفها
+  Future<Map<String, dynamic>> _uploadExpenseImage(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'id');
+    if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(id)) {
+      throw ApiError(400, 'معرّف الصورة غير صالح.');
+    }
+    final expenseId = _str(b, 'expenseId');
+    final store = await _loadStore(tx);
+    if (!store.maintenanceExpenses.any((x) => x.id == expenseId)) {
+      throw ApiError(404, 'المصروف غير موجود.');
+    }
+    final List<int> image;
+    try {
+      image = base64Decode((b['imageBase64'] ?? '').toString());
+    } catch (_) {
+      throw ApiError(400, 'الصورة غير صالحة.');
+    }
+    if (image.isEmpty) throw ApiError(400, 'الصورة فاضية.');
+    if (image.length > 900 * 1024) throw ApiError(413, 'الصورة كبيرة جداً.');
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO expense_images (id, expense_id, image) VALUES (@id, @e, @img)
+        ON CONFLICT (id) DO NOTHING
+      '''),
+      parameters: {'id': id, 'e': expenseId, 'img': TypedValue(Type.byteArray, image)},
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'upload_expense_image',
+        payload: {'id': id, 'expenseId': expenseId, 'bytes': image.length});
+    return {'id': id};
+  }
+
+  Future<Response> _expenseImage(Request req, TokenClaims c, String id) async {
+    if (!c.isAdmin) throw ApiError(403, 'غير مسموح.');
+    final r = await pool.execute(
+      Sql.named('SELECT image FROM expense_images WHERE id = @id'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'لا توجد صورة.');
+    return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
+  }
+
   Future<Map<String, dynamic>> _deleteExpense(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final id = _str(b, 'id');
@@ -1155,6 +1215,8 @@ class DawadiyaApi {
     if (i < 0) throw ApiError(404, 'المصروف غير موجود.');
     final e = store.maintenanceExpenses.removeAt(i);
     await _saveStore(tx, store);
+    await tx.execute(Sql.named('DELETE FROM expense_images WHERE expense_id = @e'),
+        parameters: {'e': id});
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'delete_expense',
         payload: {'id': id, 'itemName': e.itemName, 'amount': e.amount, 'monthKey': e.monthKey});

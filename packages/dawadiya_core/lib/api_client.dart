@@ -136,6 +136,17 @@ class DawadiyaApiClient {
     }
   }
 
+  Future<List<int>?> expenseImage(String id) async {
+    try {
+      final res = await _http
+          .get(_uri('/api/expense-images/${Uri.encodeComponent(id)}'), headers: _headers)
+          .timeout(timeout);
+      return res.statusCode == 200 ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<ApiResponse> command(String type, Map<String, dynamic> body,
           {required String opId}) =>
       _send('POST', '/api/commands/$type', body: {...body, 'opId': opId});

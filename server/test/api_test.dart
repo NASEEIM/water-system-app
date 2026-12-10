@@ -399,4 +399,45 @@ void main() {
     expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.default1234), isTrue);
     expect(DawadiyaStore.isKnownDefault(PasswordSecurityUtil.hashPassword('x-9-q')), isFalse);
   });
+
+  test('صور الصيانة: ترتفع مع المصروف، والمسؤول والمالك يشوفونها من أي جوال', () async {
+    Future<(int, List<int>)> img(String id, String token) async {
+      final res = await handler(Request('GET', Uri.parse('http://localhost/api/expense-images/$id'),
+          headers: {'authorization': 'Bearer $token'}));
+      return (res.statusCode, await res.read().expand((x) => x).toList());
+    }
+
+    final exp = {
+      'id': 'EXP-img-1', 'itemName': 'مضخة', 'amount': 950.5, 'monthKey': jan, 'createdAt': '',
+      'replacedPartsImages': ['srv:IMG-part-1'], 'maintenanceInvoiceImages': ['srv:IMG-inv-1'],
+    };
+    await cmd(admin, 'save_expense', {'expense': exp});
+    final part = List<int>.generate(3000, (i) => i % 251);
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-part-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode(part)});
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-inv-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode([9, 9, 9])});
+    // المالك يفتحها من جواله
+    var (s, bytes) = await img('IMG-part-1', owner);
+    expect(s, 200);
+    expect(bytes, part);
+    expect((await img('IMG-part-1', staff)).$1, 403);
+    // لمصروف غير موجود أو كبيرة جداً: مرفوض
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-x-1', 'expenseId': 'EXP-none', 'imageBase64': base64Encode([1])},
+        expectStatus: 404);
+    await cmd(admin, 'upload_expense_image',
+        {'id': 'IMG-big-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode(List.filled(950 * 1024, 1))},
+        expectStatus: 413);
+    await cmd(staff, 'upload_expense_image',
+        {'id': 'IMG-st-1', 'expenseId': 'EXP-img-1', 'imageBase64': base64Encode([1])},
+        expectStatus: 403);
+    // نشيل صورة الفاتورة من المصروف: تنحذف من السيرفر
+    await cmd(admin, 'save_expense', {'expense': {...exp, 'maintenanceInvoiceImages': []}});
+    expect((await img('IMG-inv-1', owner)).$1, 404);
+    expect((await img('IMG-part-1', owner)).$1, 200);
+    // حذف المصروف يحذف صوره
+    await cmd(owner, 'delete_expense', {'id': 'EXP-img-1'});
+    expect((await img('IMG-part-1', owner)).$1, 404);
+  });
 }

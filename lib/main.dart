@@ -2307,7 +2307,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     try {
       final XFile? picked = await _imagePicker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 82,
+        // ضغط الصورة: واضحة للقراءة وخفيفة للرفع للسيرفر
+        imageQuality: 75,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (picked == null) return null;
       return picked.path;
