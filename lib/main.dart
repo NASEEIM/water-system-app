@@ -1741,6 +1741,88 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
         _showSnack('تم نشر النسخة ✅');
       }
 
+      Future<void> confirmDelete(Map<String, dynamic> r) async {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text('حذف نسخة ${r['versionName']}'),
+            content: const Text('تنحذف من السيرفر نهائياً، وما تقدر تنشرها بعدين.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('حذف'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await act('delete_release', {'versionCode': (r['versionCode'] as num).toInt()});
+          _showSnack('انحذفت النسخة.');
+        }
+      }
+
+      Widget releaseCard(Map<String, dynamic> r) {
+        final code = (r['versionCode'] as num).toInt();
+        final status = r['status'];
+        final published = status == 'published';
+        final archived = status == 'archived';
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'نسخة ${r['versionName']}${code == u.currentVersionCode ? ' (اللي عندك)' : ''}',
+                style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text),
+              ),
+              Text(
+                published
+                    ? (r['forced'] == true ? 'منشورة — إجباري 🔴' : 'منشورة — عادي 🟢')
+                    : archived
+                        ? 'مؤرشفة 📦'
+                        : 'جاهزة، ما انتشرت',
+                style: TextStyle(color: DawadiyaColors.muted),
+              ),
+              Text('الحجم: ${((r['size'] as num) / (1024 * 1024)).toStringAsFixed(1)} ميجا',
+                  style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+              Wrap(
+                spacing: 6,
+                children: [
+                  if (!archived && (!published || r['forced'] == true))
+                    TextButton(onPressed: () => publish(code, false), child: const Text('نشر عادي')),
+                  if (!archived && r['forced'] != true)
+                    TextButton(onPressed: () => publish(code, true), child: const Text('نشر إجباري')),
+                  if (published)
+                    TextButton(
+                        onPressed: () => act('unpublish_release', {'versionCode': code}),
+                        child: const Text('إيقاف النشر')),
+                  if (!published && !archived)
+                    TextButton.icon(
+                        onPressed: () => act('archive_release', {'versionCode': code}),
+                        icon: const Icon(Icons.archive_outlined, size: 18),
+                        label: const Text('أرشفة')),
+                  if (archived)
+                    TextButton.icon(
+                        onPressed: () => act('unarchive_release', {'versionCode': code}),
+                        icon: const Icon(Icons.unarchive_outlined, size: 18),
+                        label: const Text('إرجاع')),
+                  if (!published)
+                    TextButton.icon(
+                        onPressed: () => confirmDelete(r),
+                        icon: const Icon(Icons.delete_outline,
+                            size: 18, color: DawadiyaColors.danger),
+                        label: const Text('حذف',
+                            style: TextStyle(color: DawadiyaColors.danger))),
+                ],
+              ),
+            ],
+          ),
+        );
+      }
+
+      final current = [for (final r in releases) if (r['status'] != 'archived') r];
+      final archivedList = [for (final r in releases) if (r['status'] == 'archived') r];
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
         children: [
@@ -1752,45 +1834,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
                 style: TextStyle(color: DawadiyaColors.text),
               ),
             ),
-          for (final r in releases)
-            GlassCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'نسخة ${r['versionName']}'
-                    '${(r['versionCode'] as num).toInt() == u.currentVersionCode ? ' (اللي عندك)' : ''}',
-                    style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text),
-                  ),
-                  Text(
-                    r['status'] == 'published'
-                        ? (r['forced'] == true ? 'منشورة — إجباري 🔴' : 'منشورة — عادي 🟢')
-                        : 'جاهزة، ما انتشرت',
-                    style: TextStyle(color: DawadiyaColors.muted),
-                  ),
-                  Text('الحجم: ${((r['size'] as num) / (1024 * 1024)).toStringAsFixed(1)} ميجا',
-                      style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      if (r['status'] != 'published' || r['forced'] == true)
-                        TextButton(
-                            onPressed: () => publish((r['versionCode'] as num).toInt(), false),
-                            child: const Text('نشر عادي')),
-                      if (r['forced'] != true)
-                        TextButton(
-                            onPressed: () => publish((r['versionCode'] as num).toInt(), true),
-                            child: const Text('نشر إجباري')),
-                      if (r['status'] == 'published')
-                        TextButton(
-                            onPressed: () => act('unpublish_release',
-                                {'versionCode': (r['versionCode'] as num).toInt()}),
-                            child: const Text('إيقاف النشر')),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+          for (final r in current) releaseCard(r),
+          if (archivedList.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('الأرشيف (${archivedList.length})',
+                style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.bold)),
+            for (final r in archivedList) releaseCard(r),
+          ],
         ],
       );
     });
