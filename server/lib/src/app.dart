@@ -100,6 +100,9 @@ class DawadiyaApi {
       ..get('/api/settings', _guard(_settings))
       ..get('/api/meters', _guard(_listMeters))
       ..get('/api/meters/<id>', (Request req, String id) => _guard((rq, c) => _getMeter(rq, c, id))(req))
+      ..get('/api/deposits', _guard(_listDeposits))
+      ..get('/api/deposits/<id>/image',
+          (Request req, String id) => _guard((rq, c) => _depositImage(rq, c, id))(req))
       ..get('/api/events', _guard(_events))
       ..get('/api/events/verify', _guard(_verify))
       ..post('/api/commands/<type>', (Request req, String type) => _guard((rq, c) => _command(rq, c, type))(req));
@@ -551,6 +554,38 @@ class DawadiyaApi {
         return _archive(tx, c, b);
       case 'change_password':
         return _changePassword(tx, c, b);
+      case 'replace_meter':
+        _need(c.isAdmin);
+        return _replaceMeter(tx, c, b);
+      case 'restore_meter':
+        _need(c.isOwner);
+        return _restore(tx, c, b);
+      case 'cancel_month_payments':
+        _need(c.isOwner);
+        return _cancelPayments(tx, c, b);
+      case 'patch_meter':
+        return _patchMeter(tx, c, b);
+      case 'patch_settings':
+        _need(c.isAdmin);
+        return _patchSettings(tx, c, b);
+      case 'save_staff':
+        _need(c.isAdmin);
+        return _saveStaff(tx, c, b);
+      case 'delete_staff':
+        _need(c.isOwner);
+        return _deleteStaff(tx, c, b);
+      case 'save_admin':
+        _need(c.isAdmin);
+        return _saveAdmin(tx, c, b);
+      case 'submit_deposit':
+        _need(c.isClient);
+        return _submitDeposit(tx, c, b);
+      case 'confirm_deposit':
+        _need(c.isAdmin);
+        return _decideDeposit(tx, c, b, true);
+      case 'reject_deposit':
+        _need(c.isAdmin);
+        return _decideDeposit(tx, c, b, false);
       default:
         throw ApiError(404, 'عملية غير معروفة: $type');
     }
@@ -572,8 +607,17 @@ class DawadiyaApi {
     final opening = b.containsKey('openingBalance') ? _num(b, 'openingBalance') : 0.0;
     if (opening < 0) throw ApiError(400, 'الرصيد السابق لا يكون سالباً.');
     final pass = _str(b, 'password', required: false);
+    final wantedId = _str(b, 'id', required: false);
+    if (wantedId.isNotEmpty) {
+      if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(wantedId)) {
+        throw ApiError(400, 'معرّف العداد غير صالح.');
+      }
+      final dup = await tx.execute(Sql.named('SELECT 1 FROM meters WHERE id = @id'),
+          parameters: {'id': wantedId});
+      if (dup.isNotEmpty) throw ApiError(409, 'معرّف العداد موجود مسبقاً.');
+    }
     final m = MeterRecord(
-      id: newId('MTR'),
+      id: wantedId.isNotEmpty ? wantedId : newId('MTR'),
       clientName: name,
       meterUsername: number,
       meterNumber: number,
@@ -586,6 +630,10 @@ class DawadiyaApi {
     )
       ..zoneName = _str(b, 'zoneName', required: false)
       ..squareName = _str(b, 'squareName', required: false)
+      ..accountNumber = _str(b, 'accountNumber', required: false)
+      ..email = _str(b, 'email', required: false)
+      ..physicalDeviceSerial = _str(b, 'physicalDeviceSerial', required: false)
+      ..createdMonth = _str(b, 'createdMonth', required: false)
       ..openingBalance = opening;
     await tx.execute(
       Sql.named(
@@ -768,5 +816,377 @@ class DawadiyaApi {
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'change_password', payload: {});
     return {'changed': true};
+  }
+
+  // ------------------------------------------------- more commands
+
+  Future<Map<String, dynamic>> _replaceMeter(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    final m = await _loadMeter(tx, id, lock: true);
+    final fromMonth = _month(b, 'fromMonth');
+    final unreadable = b['oldMeterUnreadable'] == true;
+    final oldFinal = b['oldFinalReading'] == null ? null : _num(b, 'oldFinalReading');
+    try {
+      m.replaceMeterDevice(
+        newDeviceSerial: _str(b, 'newDeviceSerial'),
+        startReading: _num(b, 'startReading'),
+        fromMonth: fromMonth,
+        by: c.actorLabel,
+        oldFinalReading: oldFinal,
+        oldMeterUnreadable: unreadable,
+        note: _str(b, 'note', required: false),
+      );
+    } on StateError catch (e) {
+      throw ApiError(409, e.message);
+    }
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'replace_meter', meterId: id,
+        payload: {
+          'fromMonth': fromMonth,
+          'oldFinalReading': oldFinal,
+          'oldMeterUnreadable': unreadable,
+          'startReading': b['startReading'],
+          'newDeviceSerial': b['newDeviceSerial'],
+        });
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
+  Future<Map<String, dynamic>> _restore(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    final m = await _loadMeter(tx, id, lock: true);
+    m.isArchived = false;
+    m.archivedAt = '';
+    m.archivedBy = '';
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'restore_meter', meterId: id,
+        payload: {'meterNumber': m.meterNumber});
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
+  Future<Map<String, dynamic>> _cancelPayments(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    final month = _month(b, 'month');
+    final m = await _loadMeter(tx, id, lock: true);
+    final amount = m.paidForMonth(month);
+    final err = m.cancelMonthPayments(month);
+    if (err != null) throw ApiError(409, err);
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'cancel_month_payments',
+        meterId: id, payload: {'month': month, 'amount': amount});
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
+  // حقول العداد التي ليست مالية (المال لا يتغير إلا بالعمليات المخصصة)
+  static const _adminMeterKeys = {
+    'clientName', 'meterUsername', 'phone', 'email', 'invoiceNote',
+    'monthNotes', 'notifications', 'avatarPreset', 'monthAlerts',
+    'accountNumber', 'zoneName', 'squareName', 'collectorName',
+    'collectorPhone', 'disconnectionWarning', 'physicalDeviceSerial',
+    'receiptSerial',
+  };
+  static const _clientMeterKeys = {'phone', 'email', 'avatarPreset', 'notifications'};
+
+  Future<Map<String, dynamic>> _patchMeter(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    if (c.isClient && c.meterId != id) throw ApiError(403, 'غير مسموح.');
+    if (c.isStaff) throw ApiError(403, 'لا تملك صلاحية هذه العملية.');
+    final fields = b['fields'];
+    if (fields is! Map) throw ApiError(400, 'الحقول مطلوبة.');
+    final allowed = c.isClient ? _clientMeterKeys : _adminMeterKeys;
+    final m = await _loadMeter(tx, id, lock: true);
+    final doc = m.toJson();
+    final changed = <String>[];
+    for (final e in fields.entries) {
+      final k = e.key.toString();
+      if (k == 'password' && c.isOwner) {
+        final v = (e.value ?? '').toString();
+        if (PasswordSecurityUtil.isHashed(v)) {
+          doc['password'] = v;
+        } else if (v.length >= 4) {
+          doc['password'] = PasswordSecurityUtil.hashPassword(v);
+        } else {
+          throw ApiError(400, 'كلمة المرور 4 أحرف على الأقل.');
+        }
+        doc['passwordChanged'] = false;
+        changed.add(k);
+        continue;
+      }
+      if (!allowed.contains(k)) {
+        throw ApiError(403, 'لا يمكن تعديل الحقل "$k" بهذه الطريقة.');
+      }
+      if (k == 'meterUsername' || k == 'clientName') {
+        if ((e.value ?? '').toString().trim().isEmpty) {
+          throw ApiError(400, 'الحقل $k لا يكون فارغاً.');
+        }
+      }
+      doc[k] = e.value;
+      changed.add(k);
+    }
+    final MeterRecord updated;
+    try {
+      updated = MeterRecord.fromJson(doc);
+    } catch (_) {
+      throw ApiError(400, 'بيانات غير صالحة.');
+    }
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'patch_meter', meterId: id,
+        payload: {'fields': changed});
+    return {'meter': await _saveMeter(tx, updated, ev)};
+  }
+
+  static const _adminSettingKeys = {
+    'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
+    'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
+    'customPaymentAccount', 'supportConfig', 'maintenanceExpenses',
+  };
+  static const _ownerSettingKeys = {
+    'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
+  };
+
+  Future<Map<String, dynamic>> _patchSettings(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final fields = b['fields'];
+    if (fields is! Map) throw ApiError(400, 'الحقول مطلوبة.');
+    final store = await _loadStore(tx, lock: true);
+    final doc = _storeDoc(store);
+    final changed = <String>[];
+    for (final e in fields.entries) {
+      final k = e.key.toString();
+      final ok = _adminSettingKeys.contains(k) ||
+          (c.isOwner && _ownerSettingKeys.contains(k));
+      if (!ok) throw ApiError(403, 'لا يمكن تعديل "$k" بهذه الطريقة.');
+      doc[k] = e.value;
+      changed.add(k);
+    }
+    final DawadiyaStore updated;
+    try {
+      updated = DawadiyaStore.fromJson(doc);
+    } catch (_) {
+      throw ApiError(400, 'بيانات غير صالحة.');
+    }
+    await _saveStore(tx, updated);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'patch_settings',
+        payload: {'fields': changed});
+    return {'changed': changed};
+  }
+
+  static String _acceptPassword(String v, String current) {
+    if (v.isEmpty) return current;
+    if (PasswordSecurityUtil.isHashed(v)) return v;
+    if (v.length < 4) throw ApiError(400, 'كلمة المرور 4 أحرف على الأقل.');
+    return PasswordSecurityUtil.hashPassword(v);
+  }
+
+  Future<Map<String, dynamic>> _saveStaff(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final raw = b['staff'];
+    if (raw is! Map) throw ApiError(400, 'بيانات الموظف مطلوبة.');
+    final incoming = StaffAccount.fromJson(Map<String, dynamic>.from(raw));
+    final username = incoming.username.trim();
+    if (username.isEmpty || incoming.name.trim().isEmpty) {
+      throw ApiError(400, 'اسم الموظف واسم المستخدم مطلوبان.');
+    }
+    final store = await _loadStore(tx, lock: true);
+    final i = store.staffAccounts
+        .indexWhere((s) => s.username.trim().toLowerCase() == username.toLowerCase());
+    final current = i >= 0 ? store.staffAccounts[i].password : '';
+    incoming.password = _acceptPassword(incoming.password, current);
+    if (incoming.password.isEmpty) throw ApiError(400, 'كلمة مرور الموظف مطلوبة.');
+    if (i >= 0) {
+      store.staffAccounts[i] = incoming;
+    } else {
+      store.staffAccounts.add(incoming);
+    }
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'save_staff',
+        payload: {'username': username, 'isActive': incoming.isActive, 'new': i < 0});
+    return {'username': username};
+  }
+
+  Future<Map<String, dynamic>> _deleteStaff(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final username = _str(b, 'username');
+    final store = await _loadStore(tx, lock: true);
+    final before = store.staffAccounts.length;
+    store.staffAccounts.removeWhere((s) => s.username == username);
+    if (store.staffAccounts.length == before) throw ApiError(404, 'الموظف غير موجود.');
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'delete_staff',
+        payload: {'username': username});
+    return {'deleted': username};
+  }
+
+  Future<Map<String, dynamic>> _saveAdmin(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final raw = b['admin'];
+    if (raw is! Map) throw ApiError(400, 'بيانات المسؤول مطلوبة.');
+    final incoming = AdminAccount.fromJson(Map<String, dynamic>.from(raw));
+    final store = await _loadStore(tx, lock: true);
+    final i = store.adminAccounts.indexWhere((a) => a.id == incoming.id);
+    if (!c.isOwner) {
+      // المسؤول يعدّل اسمه وجواله وبريده فقط
+      if (i < 0 || store.adminAccounts[i].username != c.username) {
+        throw ApiError(403, 'لا تملك صلاحية هذه العملية.');
+      }
+      final a = store.adminAccounts[i];
+      a.name = incoming.name.trim().isEmpty ? a.name : incoming.name.trim();
+      a.phone = incoming.phone;
+      a.email = incoming.email;
+    } else {
+      if (incoming.username.trim().isEmpty || incoming.name.trim().isEmpty) {
+        throw ApiError(400, 'الاسم واسم المستخدم مطلوبان.');
+      }
+      final clash = store.adminAccounts.any((a) =>
+              a.id != incoming.id &&
+              a.username.toLowerCase() == incoming.username.toLowerCase()) ||
+          incoming.username.toLowerCase() == store.adminUsername.toLowerCase();
+      if (clash) throw ApiError(409, 'اسم المستخدم مستخدم مسبقاً.');
+      final current = i >= 0 ? store.adminAccounts[i].password : '';
+      incoming.password = _acceptPassword(incoming.password, current);
+      if (incoming.password.isEmpty) throw ApiError(400, 'كلمة المرور مطلوبة.');
+      if (i >= 0) {
+        store.adminAccounts[i] = incoming;
+      } else {
+        store.adminAccounts.add(incoming);
+      }
+    }
+    await _saveStore(tx, store);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'save_admin',
+        payload: {'id': incoming.id, 'username': incoming.username});
+    return {'id': incoming.id};
+  }
+
+  // ------------------------------------------------------- deposits
+
+  Future<Map<String, dynamic>> _submitDeposit(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final m = await _loadMeter(tx, c.meterId!);
+    final amount = _num(b, 'amount');
+    if (amount <= 0) throw ApiError(400, 'المبلغ يجب أن يكون أكبر من صفر.');
+    final id = _str(b, 'id', required: false).isEmpty ? newId('DEP') : _str(b, 'id');
+    if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(id)) {
+      throw ApiError(400, 'معرّف الطلب غير صالح.');
+    }
+    List<int>? image;
+    final img = (b['imageBase64'] ?? '').toString();
+    if (img.isNotEmpty) {
+      try {
+        image = base64Decode(img);
+      } catch (_) {
+        throw ApiError(400, 'صورة الإيصال غير صالحة.');
+      }
+      if (image.length > 400 * 1024) throw ApiError(413, 'صورة الإيصال كبيرة جداً.');
+    }
+    final sub = DepositReceiptSubmission(
+      id: id,
+      clientId: m.id,
+      clientName: m.clientName,
+      meterNumber: m.meterNumber,
+      phone: m.phone,
+      channel: _str(b, 'channel'),
+      amount: amount,
+      receiptLabel: _str(b, 'receiptLabel'),
+      timestamp: formatFullTimestamp(DateTime.now()),
+    );
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO deposits (id, meter_id, doc, image) VALUES (@id, @m, @doc::jsonb, @img)
+        ON CONFLICT (id) DO NOTHING
+      '''),
+      parameters: {
+        'id': id,
+        'm': m.id,
+        'doc': jsonEncode(sub.toJson()),
+        'img': image == null ? null : TypedValue(Type.byteArray, image),
+      },
+    );
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'submit_deposit', meterId: m.id,
+        payload: {'id': id, 'amount': amount, 'channel': sub.channel});
+    return {'deposit': sub.toJson()};
+  }
+
+  Future<Map<String, dynamic>> _decideDeposit(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, bool approve) async {
+    final id = _str(b, 'depositId');
+    final r = await tx.execute(
+      Sql.named('SELECT doc::text, meter_id, status FROM deposits WHERE id = @id FOR UPDATE'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'الطلب غير موجود.');
+    if (r.first[2] != 'pending') throw ApiError(409, 'تمت معالجة هذا الطلب مسبقاً.');
+    final sub = DepositReceiptSubmission.fromJson(
+        jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+    final meterId = r.first[1] as String;
+    Map<String, dynamic>? meterOut;
+    final note = _str(b, 'note', required: false);
+    if (approve) {
+      final m = await _loadMeter(tx, meterId, lock: true);
+      m.creditWallet(sub.amount, channel: sub.channel, receipt: sub.receiptLabel);
+      sub.status = 'مؤكد';
+      final ev = await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'confirm_deposit', meterId: meterId,
+          payload: {'id': id, 'amount': sub.amount, 'walletAfter': m.walletBalance});
+      meterOut = await _saveMeter(tx, m, ev);
+    } else {
+      sub.status = 'مرفوض';
+      sub.reviewNote = note;
+      final m = await _loadMeter(tx, meterId, lock: true);
+      m.addNotification('تم رفض طلب الشحن',
+          'طلب شحن ${sub.amount.toStringAsFixed(2)} ر.ي (${sub.receiptLabel}) مرفوض${note.isEmpty ? '' : ': $note'}.');
+      final ev = await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'reject_deposit', meterId: meterId,
+          payload: {'id': id, 'note': note});
+      meterOut = await _saveMeter(tx, m, ev);
+    }
+    await tx.execute(
+      Sql.named('''
+        UPDATE deposits SET doc = @doc::jsonb, status = @st, rev = nextval('meter_rev_seq')
+        WHERE id = @id
+      '''),
+      parameters: {
+        'doc': jsonEncode(sub.toJson()),
+        'st': approve ? 'confirmed' : 'rejected',
+        'id': id,
+      },
+    );
+    return {'deposit': sub.toJson(), 'meter': meterOut};
+  }
+
+  Future<Response> _listDeposits(Request req, TokenClaims c) async {
+    if (c.isStaff) throw ApiError(403, 'غير مسموح.');
+    final rows = await pool.execute(
+      Sql.named(c.isClient
+          ? 'SELECT doc::text, image IS NOT NULL FROM deposits WHERE meter_id = @m ORDER BY created_at DESC'
+          : 'SELECT doc::text, image IS NOT NULL FROM deposits ORDER BY created_at DESC LIMIT 500'),
+      parameters: c.isClient ? {'m': c.meterId} : {},
+    );
+    return _json({
+      'ok': true,
+      'deposits': [
+        for (final r in rows)
+          {...(jsonDecode(r[0] as String) as Map<String, dynamic>), 'hasImage': r[1]}
+      ],
+    });
+  }
+
+  Future<Response> _depositImage(Request req, TokenClaims c, String id) async {
+    final r = await pool.execute(
+      Sql.named('SELECT image, meter_id FROM deposits WHERE id = @id'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty || r.first[0] == null) throw ApiError(404, 'لا توجد صورة.');
+    if (c.isStaff || (c.isClient && c.meterId != r.first[1])) {
+      throw ApiError(403, 'غير مسموح.');
+    }
+    return Response.ok(r.first[0] as List<int>, headers: {'content-type': 'image/jpeg'});
   }
 }

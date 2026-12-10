@@ -219,6 +219,106 @@ void main() {
     expect((await call('GET', '/api/me', token: t)).$1, 401);
   });
 
+  test('تعديل بيانات العداد: الحقول المالية ممنوعة، والعميل يعدّل جواله فقط', () async {
+    await cmd(admin, 'patch_meter', {
+      'meterId': meterId,
+      'fields': {'phone': '777123456', 'zoneName': 'الشمالية'}
+    });
+    await cmd(admin, 'patch_meter',
+        {'meterId': meterId, 'fields': {'walletBalance': 99999}}, expectStatus: 403);
+    await cmd(admin, 'patch_meter',
+        {'meterId': meterId, 'fields': {'monthPayments': {}}}, expectStatus: 403);
+    await cmd(staff, 'patch_meter',
+        {'meterId': meterId, 'fields': {'phone': '1'}}, expectStatus: 403);
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    await cmd(client, 'patch_meter', {'meterId': meterId, 'fields': {'email': 'm@x.com'}});
+    await cmd(client, 'patch_meter',
+        {'meterId': meterId, 'fields': {'zoneName': 'x'}}, expectStatus: 403);
+    final (_, j) = await call('GET', '/api/meters/$meterId', token: admin);
+    final doc = j['meter'] as Map<String, dynamic>;
+    expect(doc['phone'], '777123456');
+    expect(doc['email'], 'm@x.com');
+    expect(doc['walletBalance'], 250.55);
+  });
+
+  test('إعدادات المشروع والموظفين والمسؤولين بالصلاحيات', () async {
+    await cmd(admin, 'patch_settings', {
+      'fields': {'debtAlertEnabled': true, 'debtAlertThreshold': 20000}
+    });
+    await cmd(admin, 'patch_settings',
+        {'fields': {'adminPassword': 'x'}}, expectStatus: 403);
+    await cmd(admin, 'patch_settings',
+        {'fields': {'defaultUnitPrice': 1}}, expectStatus: 403);
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'سعيد', 'employeeNumber': '2', 'username': 'saeed', 'password': '7777', 'phone': '', 'isActive': true}
+    });
+    await login({'type': 'staff', 'username': 'saeed', 'password': '7777'});
+    await cmd(admin, 'delete_staff', {'username': 'saeed'}, expectStatus: 403);
+    await cmd(owner, 'delete_staff', {'username': 'saeed'});
+    final (s, _) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'saeed', 'password': '7777'});
+    expect(s, 401);
+    await cmd(owner, 'save_admin', {
+      'admin': {'id': 'ADM2', 'name': 'خالد', 'username': 'khaled', 'password': '8888', 'phone': '', 'isActive': true}
+    });
+    final k = await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    await cmd(k, 'save_admin', {
+      'admin': {'id': 'ADM2', 'name': 'خالد علي', 'username': 'hacker', 'password': '1', 'phone': '7', 'isActive': true}
+    });
+    await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    final (_, st) = await call('GET', '/api/settings', token: owner);
+    final set = st['settings'] as Map<String, dynamic>;
+    expect(set['debtAlertThreshold'], 20000);
+    expect((set['adminAccounts'] as List).any((a) => a['name'] == 'خالد علي'), isTrue);
+    expect(set.containsKey('adminPassword'), isFalse);
+  });
+
+  test('طلب شحن المحفظة: العميل يرسل، والمسؤول يعتمد مرة وحدة بس', () async {
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    final before = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter']['walletBalance'] as num;
+    final r = await cmd(client, 'submit_deposit', {
+      'id': 'DEP-test-1',
+      'amount': 500.25,
+      'channel': 'الكريمي',
+      'receiptLabel': 'TX-991',
+      'imageBase64': base64Encode([1, 2, 3, 4]),
+    });
+    expect(r['deposit']['status'], 'قيد المراجعة');
+    final (_, list) = await call('GET', '/api/deposits', token: admin);
+    expect((list['deposits'] as List).first['hasImage'], isTrue);
+    expect((await call('GET', '/api/deposits', token: staff)).$1, 403);
+    await cmd(client, 'confirm_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 403);
+    final ok = await cmd(admin, 'confirm_deposit', {'depositId': 'DEP-test-1'});
+    expect(h(ok['meter']['doc']['walletBalance'] as num), h(before + 500.25));
+    await cmd(admin, 'confirm_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 409);
+    await cmd(admin, 'reject_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 409);
+  });
+
+  test('إلغاء دفعات شهر للمالك فقط، والاستعادة من الأرشيف', () async {
+    await cmd(admin, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan}, expectStatus: 403);
+    final c = await cmd(owner, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan});
+    final m = MeterRecord.fromJson({...(c['meter']['doc'] as Map<String, dynamic>), 'password': ''});
+    expect(m.paidForMonth(jan), 0);
+    expect(m.remainingFor(jan), 15000);
+    await cmd(owner, 'restore_meter', {'meterId': meter2Id});
+    await cmd(staff, 'record_reading', {'meterId': meter2Id, 'month': 'مارس 2026', 'reading': 130});
+  });
+
+  test('تبديل العداد عبر السيرفر بنفس قواعد التطبيق', () async {
+    await cmd(admin, 'replace_meter', {
+      'meterId': meterId, 'fromMonth': feb, 'newDeviceSerial': 'SN-2',
+      'startReading': 0, 'oldMeterUnreadable': true, 'note': 'قصير'
+    }, expectStatus: 409);
+    final r = await cmd(admin, 'replace_meter', {
+      'meterId': meterId, 'fromMonth': feb, 'newDeviceSerial': 'SN-2',
+      'startReading': 0, 'oldFinalReading': 14
+    });
+    expect((r['meter']['doc']['meterCarryOverConsumption'] as Map)[feb], 4);
+    final rr = await cmd(staff, 'record_reading', {'meterId': meterId, 'month': feb, 'reading': 6});
+    // (14-10) + (6-0) = 10 وحدات × 150
+    expect((rr['meter']['doc']['customMonthAmounts'] as Map)[feb], 1500);
+  });
+
   test('السجل: سليم، ولا يقبل التعديل، وأي تلاعب مباشر يُكشف', () async {
     final (s, v) = await call('GET', '/api/events/verify', token: owner);
     expect(s, 200);

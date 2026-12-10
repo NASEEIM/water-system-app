@@ -134,6 +134,18 @@ const List<String> kMigrations = [
     at TIMESTAMPTZ NOT NULL DEFAULT now()
   )
   ''',
+  // طلبات شحن المحفظة (مع صورة الإيصال)
+  '''
+  CREATE TABLE IF NOT EXISTS deposits (
+    id TEXT PRIMARY KEY,
+    meter_id TEXT NOT NULL,
+    doc JSONB NOT NULL,
+    image BYTEA,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rev BIGINT NOT NULL DEFAULT nextval('meter_rev_seq')
+  )
+  ''',
   '''
   CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,

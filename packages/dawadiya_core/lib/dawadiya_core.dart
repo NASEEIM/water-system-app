@@ -622,6 +622,41 @@ class MeterRecord {
 
   /// سعر الوحدة الظاهر في فاتورة [month]: المحفوظ مع الشهر، وإلا يُستنتج
   /// من قيمة الاستهلاك الفعلية، وإلا السعر الحالي.
+  /// إلغاء كل دفعات شهر (للمالك) مع عكس أثرها على المحفظة.
+  /// يرجع رسالة خطأ، أو null إذا تم الإلغاء.
+  String? cancelMonthPayments(String month) {
+    final payments = monthPayments[month] ?? const <Map<String, dynamic>>[];
+    if (payments.isEmpty) return 'لا توجد دفعات على شهر $month.';
+    int walletHalalas = riyalsToHalalas(walletBalance);
+    for (final p in payments) {
+      final wd = p['wd'];
+      final wc = p['wc'];
+      walletHalalas += riyalsToHalalas((wd is num) ? wd.toDouble() : 0.0);
+      walletHalalas -= riyalsToHalalas((wc is num) ? wc.toDouble() : 0.0);
+    }
+    if (walletHalalas < 0) {
+      return 'لا يمكن الإلغاء: العميل استخدم الزيادة التي أُضيفت سابقاً إلى محفظته.';
+    }
+    walletBalance = double.parse(halalasToRiyalsText(walletHalalas));
+    monthPayments.remove(month);
+    paidMonths.remove(month);
+    return null;
+  }
+
+  /// إضافة مبلغ للمحفظة (اعتماد طلب شحن) بالهللة بدون أي فقد.
+  void creditWallet(double amount, {required String channel, required String receipt}) {
+    if (amount <= 0 || amount.isNaN || amount.isInfinite) {
+      throw StateError('مبلغ الشحن غير صالح.');
+    }
+    walletBalance = double.parse(halalasToRiyalsText(
+        riyalsToHalalas(walletBalance) + riyalsToHalalas(amount)));
+    addNotification(
+      'تم شحن محفظتك ✅',
+      'تمت إضافة ${amount.toStringAsFixed(2)} ر.ي إلى محفظتك عبر $channel '
+          '(رقم العملية: $receipt). رصيدك الآن ${walletBalance.toStringAsFixed(2)} ر.ي.',
+    );
+  }
+
   /// تسجيل قراءة شهر بنفس القواعد في التطبيق والسيرفر.
   /// يرجع رسالة الخطأ، أو null إذا نجح التسجيل.
   String? recordReading(

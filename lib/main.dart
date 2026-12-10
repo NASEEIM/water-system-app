@@ -9429,21 +9429,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
         {'meterId': meter.id, 'month': month})) {
       return;
     }
-    final payments = meter.monthPayments[month] ?? <Map<String, dynamic>>[];
-    int walletHalalas = riyalsToHalalas(meter.walletBalance);
-    for (final p in payments) {
-      final wd = p['wd'];
-      final wc = p['wc'];
-      walletHalalas +=
-          riyalsToHalalas((wd is num) ? wd.toDouble() : 0.0);
-      walletHalalas -=
-          riyalsToHalalas((wc is num) ? wc.toDouble() : 0.0);
-    }
-    if (walletHalalas < 0) {
-      _showSnack(
-        'لا يمكن الإلغاء: العميل استخدم الزيادة التي أُضيفت سابقاً إلى محفظته.',
-        isError: true,
-      );
+    // فحص مسبق بنسخة تجريبية (القاعدة نفسها في النواة والسيرفر)
+    final probe = MeterRecord.fromJson(meter.toJson());
+    final probeErr = probe.cancelMonthPayments(month);
+    if (probeErr != null) {
+      _showSnack(probeErr, isError: true);
       return;
     }
     final double cancelledAmt = meter.paidForMonth(month);
@@ -9468,9 +9458,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
     );
     if (ok != true || !mounted) return;
 
-    meter.walletBalance = double.parse(halalasToRiyalsText(walletHalalas));
-    meter.monthPayments.remove(month);
-    meter.paidMonths.remove(month);
+    meter.cancelMonthPayments(month);
+    _sync?.send('cancel_month_payments', {'meterId': meter.id, 'month': month},
+        meterId: meter.id);
     _addLog(
       category: 'payment',
       monthKey: month,
@@ -10007,17 +9997,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
       }
     }
     if (targetMeter != null) {
-      final int currentWalletHalalas = riyalsToHalalas(targetMeter.walletBalance);
-      final int addedHalalas = riyalsToHalalas(sub.amount);
-      targetMeter.walletBalance = double.parse(
-        halalasToRiyalsText(currentWalletHalalas + addedHalalas),
-      );
-      targetMeter.addNotification(
-        'تم شحن محفظتك ✅',
-        'تمت إضافة ${sub.amount.toStringAsFixed(2)} ر.ي إلى محفظتك عبر ${sub.channel} '
-            '(رقم العملية: ${sub.receiptLabel}). رصيدك الآن ${targetMeter.walletBalance.toStringAsFixed(2)} ر.ي.',
-      );
+      targetMeter.creditWallet(sub.amount,
+          channel: sub.channel, receipt: sub.receiptLabel);
     }
+    _sync?.send('confirm_deposit', {'depositId': sub.id},
+        meterId: targetMeter?.id);
     sub.status = 'مؤكد';
     _addLog(
       category: 'wallet_recharge',
