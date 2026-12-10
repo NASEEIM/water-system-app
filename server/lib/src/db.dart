@@ -12,6 +12,8 @@ class DbConfig {
   final String database;
   final String username;
   final String password;
+  // اتصال مشفّر بقاعدة البيانات (مطلوب في الخدمات السحابية مثل Neon)
+  final bool ssl;
 
   const DbConfig({
     required this.host,
@@ -19,16 +21,39 @@ class DbConfig {
     required this.database,
     required this.username,
     required this.password,
+    this.ssl = false,
   });
+
+  /// من رابط اتصال كامل، مثل الذي تعطيه Neon:
+  /// postgresql://user:pass@host/dbname?sslmode=require
+  factory DbConfig.fromUrl(String url) {
+    final u = Uri.parse(url.trim());
+    if (u.scheme != 'postgres' && u.scheme != 'postgresql') {
+      throw FormatException('DATABASE_URL غير صالح: $url');
+    }
+    final info = u.userInfo.split(':');
+    final mode = u.queryParameters['sslmode'] ?? 'disable';
+    return DbConfig(
+      host: u.host,
+      port: u.hasPort ? u.port : 5432,
+      database: u.pathSegments.isEmpty ? 'postgres' : u.pathSegments.first,
+      username: Uri.decodeComponent(info.first),
+      password: info.length > 1 ? Uri.decodeComponent(info.sublist(1).join(':')) : '',
+      ssl: mode != 'disable',
+    );
+  }
 
   factory DbConfig.fromEnv([Map<String, String>? env]) {
     final e = env ?? Platform.environment;
+    final url = e['DATABASE_URL'] ?? '';
+    if (url.trim().isNotEmpty) return DbConfig.fromUrl(url);
     return DbConfig(
       host: e['DB_HOST'] ?? 'localhost',
       port: int.tryParse(e['DB_PORT'] ?? '') ?? 5432,
       database: e['DB_NAME'] ?? 'dawadiya',
       username: e['DB_USER'] ?? 'dawadiya',
       password: e['DB_PASSWORD'] ?? '',
+      ssl: (e['DB_SSL'] ?? '') == 'require',
     );
   }
 
@@ -46,7 +71,7 @@ Pool<void> openPool(DbConfig cfg, {int maxConnections = 8}) {
     [cfg.endpoint],
     settings: PoolSettings(
       maxConnectionCount: maxConnections,
-      sslMode: SslMode.disable,
+      sslMode: cfg.ssl ? SslMode.require : SslMode.disable,
     ),
   );
 }

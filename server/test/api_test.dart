@@ -74,6 +74,20 @@ void main() {
 
   tearDownAll(() async => pool.close());
 
+  test('رابط قاعدة البيانات السحابية (Neon) يُقرأ صحيحاً', () {
+    final c = DbConfig.fromUrl(
+        'postgresql://neondb_owner:p%40ss:w0rd@ep-cool-1.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require');
+    expect(c.host, 'ep-cool-1.eu-central-1.aws.neon.tech');
+    expect(c.port, 5432);
+    expect(c.database, 'neondb');
+    expect(c.username, 'neondb_owner');
+    expect(c.password, 'p@ss:w0rd');
+    expect(c.ssl, isTrue);
+    final env = DbConfig.fromEnv({'DATABASE_URL': 'postgres://a:b@h:6543/d'});
+    expect(env.port, 6543);
+    expect(env.ssl, isFalse);
+  });
+
   test('الدخول: المالك والمسؤول والموظف، والكلمة الخاطئة ترفض', () async {
     owner = await login({'type': 'admin', 'username': 'owner', 'password': 'owner-pass'});
     admin = await login({'type': 'admin', 'username': 'admin', 'password': '1234'});
