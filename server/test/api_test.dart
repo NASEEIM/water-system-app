@@ -530,7 +530,7 @@ void main() {
             releaseUploadToken: key)
         .handler;
     final apk = [0x50, 0x4B, 3, 4, ...List<int>.generate(5000, (i) => i % 256)];
-    Future<Response> upload(int code, {String? k, List<int>? body}) => h2(Request(
+    Future<Response> upload(int code, {String? k, List<int>? body}) async => h2(Request(
           'POST', Uri.parse('http://localhost/api/releases'),
           body: body ?? apk,
           headers: {
