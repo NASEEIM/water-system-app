@@ -1,0 +1,33 @@
+name: Live server check (read-only)
+on:
+  push:
+    branches: [test/live-check]
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read-only checks against the live server
+        env:
+          API: https://dawadiya-api.onrender.com
+        run: |
+          set -e
+          echo "== health (may take ~60s if asleep)"
+          curl -sS -m 120 "$API/health"; echo
+          echo "== login admin"
+          RES=$(curl -sS -m 60 -H 'content-type: application/json' \
+            -d '{"type":"admin","username":"admin","password":"1234"}' "$API/api/auth/login")
+          TOKEN=$(echo "$RES" | jq -r '.token // empty')
+          if [ -z "$TOKEN" ]; then echo "login failed: $(echo "$RES" | jq -c 'del(.token)')"; exit 1; fi
+          echo "login ok, role=$(echo "$RES" | jq -r '.role // .user.role // "?"')"
+          echo "== meters"
+          M=$(curl -sS -m 60 -H "authorization: Bearer $TOKEN" "$API/api/meters")
+          echo "count=$(echo "$M" | jq '.meters | length') rev=$(echo "$M" | jq '.rev')"
+          echo "$M" | jq -r '.meters[] | "- \(.meterNumber // "?") | \(.clientName // .name // "?") | archived=\(.archived // false)"'
+          echo "== first meter fields"
+          echo "$M" | jq -c '.meters[0] | keys' || true
+          echo "== settings"
+          curl -sS -m 60 -H "authorization: Bearer $TOKEN" "$API/api/settings" | jq -c '{unitPrice: (.settings.unitPrice // .unitPrice // null), projectName: (.settings.projectName // .projectName // null)}' || true
+          echo "== events (latest 5)"
+          curl -sS -m 60 -H "authorization: Bearer $TOKEN" "$API/api/events" | jq -c '(.events // .)[-5:][]? | {type, at: (.at // .atText // null), by: (.actor // .by // null)}' || true
+          curl -sS -m 30 -X POST -H "authorization: Bearer $TOKEN" "$API/api/auth/logout" >/dev/null || true
