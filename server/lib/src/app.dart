@@ -485,8 +485,8 @@ class DawadiyaApi {
       final rev = r[1] as int;
       if (rev > maxRev) maxRev = rev;
       final doc = jsonDecode(r[2] as String) as Map<String, dynamic>;
-      // الأرشيف للمالك بس: غيره يوصله إن العداد انشال من قائمته
-      if (tombstones && !c.isOwner && doc['isArchived'] == true) {
+      // الأرشيف للمالك والمسؤول: الموظف يوصله إن العداد انشال من قائمته
+      if (tombstones && !c.isAdmin && doc['isArchived'] == true) {
         list.add({'id': r[0], 'rev': rev, 'removed': true});
         continue;
       }
@@ -509,7 +509,7 @@ class DawadiyaApi {
   Future<Response> _getMeter(Request req, TokenClaims c, String id) async {
     if (c.isClient && c.meterId != id) throw ApiError(403, 'غير مسموح.');
     final m = await _loadMeter(pool, id);
-    if (m.isArchived && !c.isOwner && !c.isClient) {
+    if (m.isArchived && c.isStaff) {
       throw ApiError(404, 'العداد غير موجود.');
     }
     return _json({'ok': true, 'meter': _publicMeter(m.toJson())});
@@ -653,7 +653,8 @@ class DawadiyaApi {
         _need(c.isAdmin);
         return _setUnitPrice(tx, c, b);
       case 'archive_meter':
-        _need(c.isOwner);
+        // المالك والمسؤول يأرشفون ويسترجعون؛ الحذف النهائي للمالك بس
+        _need(c.isAdmin);
         return _archive(tx, c, b);
       case 'change_password':
         return _changePassword(tx, c, b);
@@ -661,7 +662,7 @@ class DawadiyaApi {
         _need(c.isAdmin);
         return _replaceMeter(tx, c, b);
       case 'restore_meter':
-        _need(c.isOwner);
+        _need(c.isAdmin);
         return _restore(tx, c, b);
       case 'cancel_month_payments':
         _need(c.isOwner);

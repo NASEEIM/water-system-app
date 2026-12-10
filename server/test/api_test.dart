@@ -214,8 +214,8 @@ void main() {
   });
 
   test('الأرشفة للمالك فقط، والخروج يلغي الجلسة', () async {
-    await cmd(admin, 'archive_meter', {'meterId': meter2Id}, expectStatus: 403);
-    await cmd(owner, 'archive_meter', {'meterId': meter2Id});
+    await cmd(staff, 'archive_meter', {'meterId': meter2Id}, expectStatus: 403);
+    await cmd(admin, 'archive_meter', {'meterId': meter2Id});
     await cmd(staff, 'record_reading', {'meterId': meter2Id, 'month': 'مارس 2026', 'reading': 130},
         expectStatus: 409);
     final t = await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
@@ -594,15 +594,18 @@ void main() {
         {'meterId': 'M-del-1', 'meterNumber': '8001', 'password': 'owner-pass'}, expectStatus: 409);
     await cmd(owner, 'archive_meter', {'meterId': 'M-del-1'});
 
-    // المسؤول ما يشوف المؤرشف: يوصله «انشال»، والتفاصيل ممنوعة
+    // المسؤول يشوف الأرشيف، والموظف لا
     (_, list) = await call('GET', '/api/meters?since=$rev0&v=2', token: admin);
+    expect((list['meters'] as List).cast<Map>().firstWhere((m) => m['id'] == 'M-del-1')['doc'],
+        isNotNull);
+    (_, list) = await call('GET', '/api/meters?since=$rev0&v=2', token: staff);
     final row = (list['meters'] as List).cast<Map>().firstWhere((m) => m['id'] == 'M-del-1');
     expect(row['removed'], isTrue);
     expect(row.containsKey('doc'), isFalse);
-    expect((await call('GET', '/api/meters/M-del-1', token: admin)).$1, 404);
-    expect((await call('GET', '/api/meters/M-del-1', token: owner)).$1, 200);
+    expect((await call('GET', '/api/meters/M-del-1', token: staff)).$1, 404);
+    expect((await call('GET', '/api/meters/M-del-1', token: admin)).$1, 200);
     // النسخ القديمة من التطبيق تستلم مثل قبل
-    (_, list) = await call('GET', '/api/meters?since=$rev0', token: admin);
+    (_, list) = await call('GET', '/api/meters?since=$rev0', token: staff);
     expect((list['meters'] as List).cast<Map>().firstWhere((m) => m['id'] == 'M-del-1')['doc'],
         isNotNull);
 
