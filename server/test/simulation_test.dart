@@ -386,7 +386,7 @@ void main() {
       (s, _) = await cmd(client, 'submit_deposit',
           {'id': 'DEP-early-$i', 'amount': 10, 'channel': 'x', 'receiptLabel': 'x'});
       check(s == 403, 'الكلمة المؤقتة تمنع العمليات لين تتغير', 'status $s');
-      (s, j) = await cmd(client, 'change_password', {'oldPassword': '4321', 'newPassword': 'c$i-9x'});
+      (s, j) = await cmd(client, 'change_password', {'oldPassword': '4321', 'newPassword': 'cl$i-9x7'});
       check(s == 200, 'العميل يغيّر كلمته المؤقتة', '$s $j');
       final amtH = 20000 + rnd.nextInt(30000);
       (s, j) = await cmd(client, 'submit_deposit', {

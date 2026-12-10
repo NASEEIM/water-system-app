@@ -164,6 +164,17 @@ const List<String> kMigrations = [
     deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )
   ''',
+  // بلاغات العملاء (انقطاع، تسريب، عطل عداد، اعتراض فاتورة، نسيت كلمة المرور)
+  '''
+  CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY,
+    meter_id TEXT NOT NULL,
+    doc JSONB NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new',
+    image BYTEA,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
   // طلبات موافقة المالك (المسؤول يطلب، المالك يوافق من جواله)
   '''
   CREATE TABLE IF NOT EXISTS approval_requests (

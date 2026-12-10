@@ -200,8 +200,8 @@ void main() {
     expect((st['settings'] as Map).containsKey('staffAccounts'), isFalse);
     expect((st['settings'] as Map)['defaultUnitPrice'], 150);
     // تغيير كلمة المرور
-    await cmd(client, 'change_password', {'oldPassword': '1111', 'newPassword': '2468'});
-    await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    await cmd(client, 'change_password', {'oldPassword': '1111', 'newPassword': '258036'});
+    await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
   });
 
   test('المزامنة: يرجع فقط العدادات المتغيرة بعد آخر رقم', () async {
@@ -236,7 +236,7 @@ void main() {
         {'meterId': meterId, 'fields': {'monthPayments': {}}}, expectStatus: 403);
     await cmd(staff, 'patch_meter',
         {'meterId': meterId, 'fields': {'phone': '1'}}, expectStatus: 403);
-    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
     await cmd(client, 'patch_meter', {'meterId': meterId, 'fields': {'email': 'm@x.com'}});
     await cmd(client, 'patch_meter',
         {'meterId': meterId, 'fields': {'zoneName': 'x'}}, expectStatus: 403);
@@ -285,7 +285,7 @@ void main() {
   });
 
   test('طلب شحن المحفظة: العميل يرسل، والمسؤول يعتمد مرة وحدة بس', () async {
-    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
     final before = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter']['walletBalance'] as num;
     final r = await cmd(client, 'submit_deposit', {
       'id': 'DEP-test-1',
@@ -502,7 +502,7 @@ void main() {
     final north = await login(
         {'type': 'client', 'meterNumber': '7002', 'clientName': 'شمالي', 'password': '5813'});
     final other = await login(
-        {'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '2468'});
+        {'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
     expect(await ids(north), unorderedEquals(['ANN-all', 'ANN-zone']));
     expect(await ids(other), ['ANN-all']);
     expect(await ids(staff), ['ANN-all']);
@@ -720,12 +720,18 @@ void main() {
       final last = msgs.last as Map;
       final hasToolResult = last['content'] is List &&
           (last['content'] as List).any((c) => (c as Map)['type'] == 'tool_result');
-      if (body['tools'] != null && !hasToolResult) {
+      final toolNames = [for (final t in (body['tools'] as List? ?? const [])) (t as Map)['name']];
+      if (toolNames.isNotEmpty && !hasToolResult) {
+        final client = toolNames.contains('create_report');
         return Response.ok(jsonEncode({
           'stop_reason': 'tool_use',
           'content': [
-            {'type': 'text', 'text': 'أبحث...'},
-            {'type': 'tool_use', 'id': 'tu1', 'name': 'find_customer', 'input': {'query': '9201'}},
+            {'type': 'text', 'text': 'لحظة...'},
+            client
+                ? {'type': 'tool_use', 'id': 'tu1', 'name': 'create_report',
+                   'input': {'kind': 'outage', 'text': 'ما فيه موية من أمس'}}
+                : {'type': 'tool_use', 'id': 'tu1', 'name': 'find_customer',
+                   'input': {'query': '9201'}},
           ],
         }));
       }
@@ -777,15 +783,23 @@ void main() {
     expect(j['answer'], 'جواب: لقيته');
     expect(seen.first['tools'], isNotNull);
 
-    // العميل: بدون أدوات، وما فيه بيانات أي عميل ثاني
+    // العميل: أداة البلاغ بس، وما فيه بيانات أي عميل ثاني
     seen.clear();
-    (s, j) = await ask(cl, 'كم عليّ؟');
+    (s, j) = await ask(cl, 'ما فيه موية، أبي أبلغ');
     expect(s, 200, reason: '$j');
-    expect(seen.single['tools'], isNull);
-    final sys = seen.single['system'] as String;
+    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']], ['create_report']);
+    final sys = seen.first['system'] as String;
     expect(sys.contains('مساعد1'), isTrue);
     expect(sys.contains('سري2'), isFalse);
     expect(sys.contains('9202'), isFalse);
+
+    // البلاغ انرفع من المساعد ووصل الإدارة
+    final (_, rep) = await call('GET', '/api/reports', token: admin);
+    final r = (rep['reports'] as List).cast<Map>().firstWhere((x) => x['meterNumber'] == '9201');
+    expect(r['kind'], 'outage');
+    expect(r['source'], 'assistant');
+    final (_, mine) = await call('GET', '/api/reports', token: cl);
+    expect((mine['reports'] as List).length, 1);
 
     // الموظف ممنوع، والحد اليومي
     expect((await ask(staff, 'x')).$1, 403);
@@ -793,5 +807,201 @@ void main() {
     expect((await ask(cl, 'ثالث')).$1, 200);
     expect((await ask(cl, 'رابع')).$1, 429);
     await fake.close(force: true);
+  });
+
+  test('رقم الفاتورة: عدّاد واحد يتصاعد مع كل فاتورة، وما يتكرر', () async {
+    await cmd(owner, 'set_invoice_start', {'start': 0}, expectStatus: 400);
+    await cmd(admin, 'set_invoice_start', {'start': 5000}, expectStatus: 403);
+    await cmd(owner, 'set_invoice_start', {'start': 5000});
+    final a = await cmd(admin, 'create_meter',
+        {'id': 'M-inv-a', 'meterNumber': '9301', 'clientName': 'أ', 'password': '5813'});
+    final b = await cmd(admin, 'create_meter',
+        {'id': 'M-inv-b', 'meterNumber': '9302', 'clientName': 'ب', 'password': '5813'});
+    expect(a['meter']['id'], 'M-inv-a');
+    expect(b['meter']['id'], 'M-inv-b');
+    final r1 = await cmd(admin, 'record_reading', {'meterId': 'M-inv-a', 'month': jan, 'reading': 5});
+    final r2 = await cmd(staff, 'record_reading', {'meterId': 'M-inv-b', 'month': jan, 'reading': 5});
+    final r3 = await cmd(admin, 'record_reading', {'meterId': 'M-inv-a', 'month': feb, 'reading': 9});
+    expect((r1['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5000');
+    expect((r2['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5001');
+    expect((r3['meter']['doc']['monthInvoiceNumbers'] as Map)[feb], '5002');
+    // الرسوم على نفس الشهر ما تغيّر رقمه
+    final f = await cmd(admin, 'set_month_fees',
+        {'meterId': 'M-inv-a', 'month': jan, 'sub': 100, 'other': 0});
+    expect((f['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5000');
+    // ما يرجع لرقم مستخدم
+    await cmd(owner, 'set_invoice_start', {'start': 5001}, expectStatus: 409);
+    // متزامن: 10 قراءات بنفس اللحظة تاخذ أرقام مختلفة
+    for (var i = 0; i < 10; i++) {
+      await cmd(admin, 'create_meter',
+          {'id': 'M-inv-p$i', 'meterNumber': '94$i', 'clientName': 'ج$i', 'password': '5813'});
+    }
+    final par = await Future.wait([
+      for (var i = 0; i < 10; i++)
+        cmd(admin, 'record_reading', {'meterId': 'M-inv-p$i', 'month': jan, 'reading': 3})
+    ]);
+    final nums = {for (final p in par) (p['meter']['doc']['monthInvoiceNumbers'] as Map)[jan]};
+    expect(nums.length, 10);
+  });
+
+  test('نسيت كلمة المرور: رمز الاستعادة، وطلب للمسؤول، وقواعد الكلمات', () async {
+    await cmd(admin, 'create_meter', {
+      'id': 'M-rec-1', 'meterNumber': '9501', 'clientName': 'مستعيد', 'password': '5813',
+      'phone': '777123456',
+    });
+    final cl = await login(
+        {'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد', 'password': '5813'});
+    // كلمات العميل السهلة مرفوضة
+    for (final bad in ['1234', '12345', '111111', '123456', '9501', '123456789', '777123456']) {
+      await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': bad},
+          expectStatus: 400);
+    }
+    await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': '582047'});
+    // رمز الاستعادة
+    await cmd(cl, 'set_recovery_code', {'code': '123456', 'password': '582047'}, expectStatus: 400);
+    await cmd(cl, 'set_recovery_code', {'code': '730519', 'password': 'wrong'}, expectStatus: 403);
+    final rc = await cmd(cl, 'set_recovery_code', {'code': '730519', 'password': '582047'});
+    expect(rc['meter']['doc']['recoveryCode'], 'SET', reason: 'الرمز نفسه ما يطلع');
+
+    // الاستعادة بالرمز
+    var (s, j) = await call('POST', '/api/auth/recover', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+      'code': '000000', 'newPassword': '640281'
+    });
+    expect(s, 401);
+    (s, j) = await call('POST', '/api/auth/recover', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+      'code': '730519', 'newPassword': '111111'
+    });
+    expect(s, 400, reason: 'الكلمة الجديدة لازم تكون قوية');
+    (s, j) = await call('POST', '/api/auth/recover', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+      'code': '730519', 'newPassword': '640281'
+    });
+    expect(s, 200, reason: '$j');
+    final cl2 = await login(
+        {'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد', 'password': '640281'});
+    // الجلسة القديمة انتهت، والرمز انستخدم
+    expect((await call('GET', '/api/me', token: cl)).$1, 401);
+    (s, j) = await call('POST', '/api/auth/recover', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+      'code': '730519', 'newPassword': '640282'
+    });
+    expect(s, 401);
+    // 5 محاولات غلط: ينقفل
+    for (var i = 0; i < 4; i++) {
+      await call('POST', '/api/auth/recover', body: {
+        'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+        'code': '00000$i', 'newPassword': '640283'
+      });
+    }
+    (s, j) = await call('POST', '/api/auth/recover', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد',
+      'code': '111112', 'newPassword': '640283'
+    });
+    expect(s, 429);
+
+    // طلب للمسؤول: يرد «تم» دايماً، ويسوي بلاغ لو البيانات صح
+    expect((await call('POST', '/api/auth/forgot',
+            body: {'meterNumber': '99999', 'clientName': 'غلط'})).$1, 200);
+    expect((await call('POST', '/api/auth/forgot',
+            body: {'meterNumber': '9501', 'clientName': 'مستعيد', 'phone': '777123456'})).$1, 200);
+    var (_, rp) = await call('GET', '/api/reports', token: admin);
+    final pr = (rp['reports'] as List).cast<Map>()
+        .where((x) => x['kind'] == 'password' && x['meterNumber'] == '9501').toList();
+    expect(pr.length, 1);
+    // المسؤول يعطيه كلمة مؤقتة، والبلاغ ينقفل، والعميل لازم يغيّرها
+    await cmd(staff, 'reset_client_password', {'meterId': 'M-rec-1', 'tempPassword': '4455'},
+        expectStatus: 403);
+    await cmd(admin, 'reset_client_password', {'meterId': 'M-rec-1', 'tempPassword': '4455'});
+    expect((await call('GET', '/api/me', token: cl2)).$1, 401);
+    (rp) = (await call('GET', '/api/reports', token: admin)).$2;
+    expect((rp['reports'] as List).cast<Map>()
+        .firstWhere((x) => x['id'] == pr.first['id'])['status'], 'resolved');
+    final (ls, lj) = await call('POST', '/api/auth/login', body: {
+      'type': 'client', 'meterNumber': '9501', 'clientName': 'مستعيد', 'password': '4455'});
+    expect(ls, 200);
+    expect(lj['mustChangePassword'], isTrue);
+
+    // الإدارة: كلمة قوية من السيرفر
+    await cmd(admin, 'change_password', {'oldPassword': '1234', 'newPassword': 'abcdef'},
+        expectStatus: 400);
+    await cmd(admin, 'change_password', {'oldPassword': '1234', 'newPassword': '12345678'},
+        expectStatus: 400);
+  });
+
+  test('البلاغات: العميل يرفع، والإدارة تتابع، والعميل يوصله إشعار', () async {
+    await cmd(admin, 'create_meter', {
+      'id': 'M-rp-1', 'meterNumber': '9601', 'clientName': 'مبلّغ', 'password': '5813',
+      'zoneName': 'الغربية'});
+    final cl = await login(
+        {'type': 'client', 'meterNumber': '9601', 'clientName': 'مبلّغ', 'password': '5813'});
+    await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': '582047'});
+    await cmd(cl, 'create_report', {'id': 'RPT-t-1', 'kind': 'bogus', 'text': 'x'},
+        expectStatus: 400);
+    await cmd(cl, 'create_report', {'id': 'RPT-t-1', 'kind': 'leak', 'text': ''},
+        expectStatus: 400);
+    await cmd(cl, 'create_report', {
+      'id': 'RPT-t-1', 'kind': 'leak', 'text': 'تسريب جنب العداد',
+      'imageBase64': base64Encode([1, 2, 3]),
+    });
+    await cmd(admin, 'create_report', {'id': 'RPT-t-2', 'kind': 'leak', 'text': 'x'},
+        expectStatus: 403);
+    final (_, al) = await call('GET', '/api/reports', token: admin);
+    final r = (al['reports'] as List).cast<Map>().firstWhere((x) => x['id'] == 'RPT-t-1');
+    expect(r['zone'], 'الغربية');
+    expect(r['hasImage'], isTrue);
+    expect((await call('GET', '/api/reports', token: staff)).$1, 403);
+
+    await cmd(staff, 'update_report', {'id': 'RPT-t-1', 'status': 'resolved'}, expectStatus: 403);
+    final u = await cmd(admin, 'update_report',
+        {'id': 'RPT-t-1', 'status': 'in_progress', 'reply': 'الفني بيجيك العصر'});
+    final notes = (u['meter']['doc']['notifications'] as List).cast<Map>();
+    expect(notes.any((n) => '${n['body']}'.contains('الفني بيجيك العصر')), isTrue);
+    final (_, ml) = await call('GET', '/api/reports', token: cl);
+    expect((ml['reports'] as List).single['status'], 'in_progress');
+    // الصورة: الإدارة وصاحب البلاغ بس
+    Future<int> img(String t) async => (await handler(Request(
+            'GET', Uri.parse('http://localhost/api/reports/RPT-t-1/image'),
+            headers: {'authorization': 'Bearer $t'})))
+        .statusCode;
+    expect(await img(admin), 200);
+    expect(await img(cl), 200);
+    expect(await img(staff), 403);
+  });
+
+  test('الإقالة: الحساب ينتقل للمُقالين، ويطلع من كل الجوالات، ويرجع', () async {
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'مقال', 'username': 'gone', 'password': 'temp-9', 'employeeNumber': '9'}
+    });
+    final g = await login({'type': 'staff', 'username': 'gone', 'password': 'temp-9'});
+    await cmd(owner, 'save_admin', {
+      'admin': {'id': 'ADM-gone', 'name': 'مسؤول مقال', 'username': 'gone2', 'password': 'temp-99'}
+    });
+    // المسؤول يقيل موظف، بس ما يقيل مسؤول
+    await cmd(admin, 'dismiss_account', {'kind': 'admin', 'username': 'gone2'}, expectStatus: 403);
+    await cmd(staff, 'dismiss_account', {'kind': 'staff', 'username': 'gone'}, expectStatus: 403);
+    await cmd(admin, 'dismiss_account', {'kind': 'staff', 'username': 'gone'});
+    expect((await call('GET', '/api/me', token: g)).$1, 401, reason: 'طلع من جواله');
+    expect((await call('POST', '/api/auth/login',
+            body: {'type': 'staff', 'username': 'gone', 'password': 'temp-9'})).$1, 401);
+    var (_, st) = await call('GET', '/api/settings', token: owner);
+    final gone = ((st['settings'] as Map)['staffAccounts'] as List).cast<Map>()
+        .firstWhere((x) => x['username'] == 'gone');
+    expect('${gone['dismissedAt']}', isNotEmpty);
+    // ما يتعدّل وهو مُقال، والاسم محجوز
+    await cmd(admin, 'save_staff', {
+      'staff': {'name': 'جديد', 'username': 'gone', 'password': 'temp-10'}
+    }, expectStatus: 409);
+    // المسؤول يرجّعه
+    await cmd(admin, 'restore_account', {'kind': 'staff', 'username': 'gone'});
+    await login({'type': 'staff', 'username': 'gone', 'password': 'temp-9'});
+    // المالك يقيل المسؤول ويرجّعه
+    await cmd(owner, 'dismiss_account', {'kind': 'admin', 'username': 'gone2'});
+    expect((await call('POST', '/api/auth/login',
+            body: {'type': 'admin', 'username': 'gone2', 'password': 'temp-99'})).$1, 401);
+    await cmd(admin, 'restore_account', {'kind': 'admin', 'username': 'gone2'}, expectStatus: 403);
+    await cmd(owner, 'restore_account', {'kind': 'admin', 'username': 'gone2'});
+    await login({'type': 'admin', 'username': 'gone2', 'password': 'temp-99'});
   });
 }

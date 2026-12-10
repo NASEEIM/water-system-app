@@ -221,6 +221,36 @@ class AssistantData {
     }
   }
 
+  static const clientTools = [
+    {
+      'name': 'create_report',
+      'description':
+          'يسجّل بلاغ للعميل الحالي. استخدمه بس بعد ما تفهم المشكلة وتأكد مع العميل إنه يبي يرفع بلاغ. '
+              'kind واحد من: outage (انقطاع الموية)، leak (تسريب)، meter (عطل في العداد)، bill (اعتراض على فاتورة)، other. '
+              'text: وصف واضح للمشكلة بكلام العميل (وين، من متى، تفاصيل).',
+      'input_schema': {
+        'type': 'object',
+        'properties': {
+          'kind': {
+            'type': 'string',
+            'enum': ['outage', 'leak', 'meter', 'bill', 'other']
+          },
+          'text': {'type': 'string'},
+        },
+        'required': ['kind', 'text'],
+      },
+    },
+  ];
+
+  static const adminExtraTools = [
+    {
+      'name': 'open_reports',
+      'description':
+          'بلاغات العملاء المفتوحة (جديد أو قيد العمل) مع عددها لكل منطقة ونوع، وتنبيه لو فيه بلاغات انقطاع كثيرة من نفس المنطقة.',
+      'input_schema': {'type': 'object', 'properties': {}},
+    },
+  ];
+
   static const tools = [
     {
       'name': 'project_summary',
@@ -332,7 +362,12 @@ class Assistant {
     if (role == 'client') {
       b
         ..writeln('تتكلم مع عميل. هذي بياناته هو بس (لا تتكلم عن أي عميل ثاني أبداً):')
-        ..writeln(jsonEncode(clientData));
+        ..writeln(jsonEncode(clientData))
+        ..writeln('لو العميل عنده مشكلة (انقطاع، تسريب، عطل عداد، اعتراض على فاتورة): اسأله سؤال أو سؤالين '
+            'عشان تفهم التفاصيل، وبعدها اقترح ترفع له بلاغ، ولما يوافق استخدم create_report، '
+            'وقل له إن البلاغ وصل الإدارة ويقدر يتابعه من «بلاغاتي».')
+        ..writeln('لو قال نسيت كلمة المرور: ما تقدر تغيّرها. قل له يطلع من التطبيق ويضغط «نسيت كلمة المرور» '
+            'في شاشة الدخول، ويستخدم رمز الاستعادة أو يرسل طلب للمسؤول.');
     } else {
       b.writeln('تتكلم مع ${role == 'owner' ? 'المالك' : 'المسؤول'}. استخدم الأدوات لتجيب عن العملاء والفلوس والمناطق. '
           'لما تعرض قائمة طويلة اختصر وأعط أهم الأسماء والمجموع.');
@@ -344,7 +379,8 @@ class Assistant {
   Future<String> ask({
     required String system,
     required List<Map<String, dynamic>> messages,
-    AssistantData? data,
+    List<Map<String, dynamic>>? tools,
+    Future<Map<String, dynamic>> Function(String name, Map<String, dynamic> input)? runTool,
   }) async {
     final convo = [for (final m in messages) Map<String, dynamic>.from(m)];
     for (var round = 0; round < 6; round++) {
@@ -353,7 +389,7 @@ class Assistant {
         'max_tokens': 900,
         'system': system,
         'messages': convo,
-        if (data != null) 'tools': AssistantData.tools,
+        if (tools != null && tools.isNotEmpty) 'tools': tools,
       };
       final http.Response res;
       try {
@@ -383,20 +419,24 @@ class Assistant {
       final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       final content = (j['content'] as List).cast<Map<String, dynamic>>();
       final toolUses = content.where((c) => c['type'] == 'tool_use').toList();
-      if (j['stop_reason'] == 'tool_use' && toolUses.isNotEmpty && data != null) {
+      if (j['stop_reason'] == 'tool_use' && toolUses.isNotEmpty && runTool != null) {
         convo.add({'role': 'assistant', 'content': content});
-        convo.add({
-          'role': 'user',
-          'content': [
-            for (final t in toolUses)
-              {
-                'type': 'tool_result',
-                'tool_use_id': t['id'],
-                'content': jsonEncode(data.runTool(
-                    t['name'] as String, Map<String, dynamic>.from((t['input'] as Map?) ?? {}))),
-              }
-          ],
-        });
+        final results = <Map<String, dynamic>>[];
+        for (final t in toolUses) {
+          Map<String, dynamic> out;
+          try {
+            out = await runTool(
+                t['name'] as String, Map<String, dynamic>.from((t['input'] as Map?) ?? {}));
+          } catch (e) {
+            out = {'error': e is AssistantError ? e.message : 'تعذّر تنفيذ الأداة'};
+          }
+          results.add({
+            'type': 'tool_result',
+            'tool_use_id': t['id'],
+            'content': jsonEncode(out),
+          });
+        }
+        convo.add({'role': 'user', 'content': results});
         continue;
       }
       final text = content
