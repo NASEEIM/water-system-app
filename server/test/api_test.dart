@@ -109,15 +109,76 @@ void main() {
   });
 
   test('قفل الحساب بعد 5 محاولات خاطئة لا يؤثر على غيره', () async {
-    for (var i = 0; i < 5; i++) {
-      await call('POST', '/api/auth/login',
-          body: {'type': 'staff', 'username': 'ghost', 'password': 'x$i'});
+    // اسم غير موجود: ما ينحفظ له قفل، والقفل على الجهاز بعد 10 محاولات بأي أسماء
+    for (var i = 0; i < 9; i++) {
+      final (s, j) = await call('POST', '/api/auth/login', body: {
+        'type': 'staff', 'username': 'ghost$i', 'password': 'x$i', 'deviceId': 'dev-bad',
+        'deviceLabel': 'Test Phone',
+      });
+      expect(s, 401);
+      expect(j['error'], contains('متبقي ${9 - i}'));
     }
-    final (s, j) = await call('POST', '/api/auth/login',
-        body: {'type': 'staff', 'username': 'ghost', 'password': 'x'});
+    var (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'ghost', 'password': 'x', 'deviceId': 'dev-bad'});
     expect(s, 429, reason: '$j');
-    // الموظف الحقيقي يدخل عادي
-    await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
+    expect(j['error'], contains('من هذا الجوال'));
+    // حتى بكلمة صحيحة: الجهاز مقفل
+    (s, j) = await call('POST', '/api/auth/login',
+        body: {'type': 'staff', 'username': 'ali', 'password': '5555', 'deviceId': 'dev-bad'});
+    expect(s, 429);
+    final lr = await pool.execute("SELECT doc->'accountLocks' FROM store_settings WHERE id = 1");
+    final locks = (lr.first[0] ?? {}) as Map;
+    expect(locks.keys.any((k) => '$k'.startsWith('s:ghost')), isFalse);
+    expect(locks.containsKey('d:dev-bad'), isTrue);
+
+    // حساب موجود: يبيّن كم باقي قبل قفل الحساب (5)
+    for (var i = 0; i < 2; i++) {
+      (s, j) = await call('POST', '/api/auth/login',
+          body: {'type': 'staff', 'username': 'ali', 'password': 'x$i', 'deviceId': 'dev-$i'});
+      expect(j['error'], contains('متبقي ${4 - i}'), reason: '$j');
+    }
+    // الموظف الحقيقي يدخل عادي من جوال ثاني
+    await login({'type': 'staff', 'username': 'ali', 'password': '5555', 'deviceId': 'dev-good'});
+  });
+
+  test('الجلسات: نفس الجوال ما يتكرر، والمالك ينهي جلسة، وإنهاء الجلسات الثانية', () async {
+    final a1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+        'deviceId': 'phone-A', 'deviceLabel': 'Samsung A54'});
+    final a2 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+        'deviceId': 'phone-A', 'deviceLabel': 'Samsung A54'});
+    // الدخول الثاني من نفس الجوال يقفل الأول
+    expect((await call('GET', '/api/me', token: a1)).$1, 401);
+    expect((await call('GET', '/api/me', token: a2)).$1, 200);
+    final b1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555',
+        'deviceId': 'phone-B', 'deviceLabel': 'Redmi 12'});
+
+    var (s, j) = await call('GET', '/api/sessions', token: owner);
+    expect(s, 200, reason: '$j');
+    final ali = (j['sessions'] as List).cast<Map>().where((x) => x['username'] == 'ali').toList();
+    expect(ali.where((x) => x['deviceId'] == 'phone-A').length, 1);
+    expect(ali.any((x) => x['device'] == 'Redmi 12'), isTrue);
+    expect((j['failures'] as List).isNotEmpty, isTrue);
+    expect((j['sessions'] as List).cast<Map>().where((x) => x['current'] == true).length, 1);
+
+    // العميل ما يشوف الجلسات
+    final cl = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد',
+        'password': '1111'}).catchError((_) => '');
+    if (cl.isNotEmpty) expect((await call('GET', '/api/sessions', token: cl)).$1, 403);
+
+    // الموظف ما ينهي جلسة المالك، والمالك ينهي جلسة الموظف
+    final ownerSid = (j['sessions'] as List).cast<Map>().firstWhere((x) => x['current'] == true)['id'];
+    expect((await call('POST', '/api/sessions/revoke', token: b1, body: {'id': ownerSid})).$1, 403);
+    final bId = ali.firstWhere((x) => x['deviceId'] == 'phone-B')['id'];
+    expect((await call('POST', '/api/sessions/revoke', token: owner, body: {'id': bId})).$1, 200);
+    expect((await call('GET', '/api/me', token: b1)).$1, 401);
+
+    // إنهاء كل الجلسات الثانية لنفس الحساب
+    final c1 = await login({'type': 'staff', 'username': 'ali', 'password': '5555', 'deviceId': 'phone-C'});
+    (s, j) = await call('POST', '/api/sessions/revoke-others', token: c1, body: {});
+    expect(s, 200);
+    expect(j['revoked'], greaterThanOrEqualTo(1));
+    expect((await call('GET', '/api/me', token: a2)).$1, 401);
+    expect((await call('GET', '/api/me', token: c1)).$1, 200);
   });
 
   test('إضافة عداد: أرقام فقط، ولا تكرار، والموظف ممنوع', () async {
@@ -597,6 +658,47 @@ void main() {
     (_, rl) = await call('GET', '/api/releases', token: owner);
     expect((rl['releases'] as List).length, 1);
     expect((await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/51')))).statusCode, 404);
+  });
+
+  test('تحديث التطبيق: نسخة لكل نوع معالج، والجوال ياخذ نسخته', () async {
+    final key = 'release-key-0123456789';
+    final h2 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
+            releaseUploadToken: key)
+        .handler;
+    List<int> apkOf(int seed) => [0x50, 0x4B, 3, 4, ...List<int>.generate(3000, (i) => (i + seed) % 256)];
+    final a64 = apkOf(1), a32 = apkOf(2);
+    Future<Response> upload(String abi, List<int> body) async => h2(Request(
+          'POST', Uri.parse('http://localhost/api/releases'),
+          body: body,
+          headers: {
+            'x-upload-token': key, 'x-version-code': '60', 'x-version-name': '1.0.60', 'x-abi': abi,
+          },
+        ));
+    expect((await upload('mips', a64)).statusCode, 400);
+    expect((await upload('armeabi-v7a', a32)).statusCode, 200);
+    expect((await upload('arm64-v8a', a64)).statusCode, 200);
+    await cmd(owner, 'publish_release', {'versionCode': 60});
+
+    Future<List<int>> get(String q) async {
+      final r = await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/60$q')));
+      expect(r.statusCode, 200);
+      return r.read().expand((x) => x).toList();
+    }
+
+    expect(await get('?abi=armeabi-v7a'), a32);
+    expect(await get('?abi=arm64-v8a'), a64);
+    expect(await get(''), a64, reason: 'النسخ القديمة بدون نوع: 64 بت');
+    var (_, j) = await call('GET', '/api/app/latest?abi=armeabi-v7a');
+    expect(j['versionCode'], 60);
+    expect(j['sha256'], sha256.convert(a32).toString());
+    expect(j['size'], a32.length);
+    (_, j) = await call('GET', '/api/app/latest');
+    expect(j['sha256'], sha256.convert(a64).toString());
+    final (_, rl) = await call('GET', '/api/releases', token: owner);
+    expect((rl['releases'] as List).cast<Map>().firstWhere((r) => r['versionCode'] == 60)['size'],
+        a64.length);
+    await cmd(owner, 'unpublish_release', {'versionCode': 60});
+    await cmd(owner, 'delete_release', {'versionCode': 60});
   });
 
   test('الأرشيف للمالك بس، والحذف النهائي بتأكيد، ومسح بيانات التجربة', () async {

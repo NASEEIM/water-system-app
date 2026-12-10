@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpConnectionInfo;
 
 import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
@@ -70,7 +71,28 @@ class DawadiyaApi {
     this.clientTokenTtl = const Duration(days: 30),
     this.releaseUploadToken = '',
     this.assistant,
+    this.deviceFailLimit = 10,
+    this.ipFailLimit = 20,
   });
+
+  /// محاولات فاشلة من نفس الجوال (بأي اسم مستخدم) قبل القفل المؤقت
+  final int deviceFailLimit;
+
+  /// محاولات فاشلة من نفس الشبكة خلال ساعة قبل القفل
+  final int ipFailLimit;
+
+  static String _clientIp(Request req) {
+    final fwd = req.headers['x-forwarded-for'] ?? '';
+    if (fwd.trim().isNotEmpty) return fwd.split(',').first.trim();
+    final info = req.context['shelf.io.connection_info'];
+    if (info is HttpConnectionInfo) return info.remoteAddress.address;
+    return '';
+  }
+
+  static String _clip(Object? v, int max) {
+    final t = (v ?? '').toString().trim();
+    return t.length > max ? t.substring(0, max) : t;
+  }
 
   // تنبيه الجوالات فوراً بأي تغيير (انتظار طويل بدل السؤال كل 30 ثانية)
   final String _bootId = newId('B');
@@ -149,6 +171,9 @@ class DawadiyaApi {
       ..post('/api/auth/forgot', _forgot)
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
+      ..get('/api/sessions', _guard(_listSessions))
+      ..post('/api/sessions/revoke', _guard(_revokeSession))
+      ..post('/api/sessions/revoke-others', _guard(_revokeOtherSessions))
       ..get('/api/changes', _guard(_changes))
       ..get('/api/announcements', _guard(_announcements))
       ..get('/api/approvals', _guard(_approvals))
@@ -192,11 +217,19 @@ class DawadiyaApi {
       final claims = signer.verify(auth.substring(7).trim());
       if (claims == null) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
       final s = await pool.execute(
-        Sql.named(
-            'SELECT 1 FROM sessions WHERE id = @id AND NOT revoked AND expires_at > now()'),
+        Sql.named('''
+          SELECT last_seen < now() - interval '1 minute' FROM sessions
+          WHERE id = @id AND NOT revoked AND expires_at > now()
+        '''),
         parameters: {'id': claims.sessionId},
       );
       if (s.isEmpty) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
+      if (s.first[0] == true) {
+        await pool.execute(
+          Sql.named('UPDATE sessions SET last_seen = now() WHERE id = @id'),
+          parameters: {'id': claims.sessionId},
+        );
+      }
       return h(req, claims);
     };
   }
@@ -287,8 +320,30 @@ class DawadiyaApi {
     final password = (b['password'] ?? '').toString();
     if (password.isEmpty) throw ApiError(400, 'أدخل كلمة المرور.');
 
+    final deviceId = _clip(b['deviceId'], 64);
+    final deviceLabel = _clip(b['deviceLabel'], 60);
+    final ip = _clientIp(req);
     final result = await pool.runTx((tx) async {
       final store = await _loadStore(tx, lock: true);
+      // قفل على الجهاز: يغلط كثير بأي أسماء
+      final deviceKey = deviceId.isEmpty ? '' : 'd:$deviceId';
+      if (deviceKey.isNotEmpty) {
+        final dl = store.accountLocks[deviceKey];
+        if (dl != null && dl.isLocked) {
+          return {'locked': true, 'minutes': dl.remainingLock.inMinutes + 1, 'device': true};
+        }
+      }
+      // قفل على الشبكة: محاولات كثيرة خلال ساعة
+      if (ip.isNotEmpty) {
+        final n = await tx.execute(
+          Sql.named("SELECT count(*) FROM login_failures WHERE ip = @ip AND at > now() - interval '1 hour'"),
+          parameters: {'ip': ip},
+        );
+        if ((n.first[0] as int) >= ipFailLimit) {
+          return {'locked': true, 'minutes': 60, 'network': true};
+        }
+      }
+      var known = false;
       String lockKey;
       String? role;
       String displayName = '';
@@ -304,6 +359,9 @@ class DawadiyaApi {
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
+        known = username == store.adminUsername.trim() ||
+            store.adminAccounts.any(
+                (a) => !a.isDismissed && a.username.trim().toLowerCase() == username.toLowerCase());
         if (username == store.adminUsername.trim() &&
             PasswordSecurityUtil.verifyPassword(password, store.adminPassword)) {
           final pinOk = !store.adminTwoFactorEnabled ||
@@ -340,6 +398,8 @@ class DawadiyaApi {
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
+        known = store.staffAccounts.any(
+            (st) => !st.isDismissed && st.username.trim().toLowerCase() == username.toLowerCase());
         for (final st in store.staffAccounts) {
           if (st.isActive &&
               st.username.trim().toLowerCase() == username.toLowerCase() &&
@@ -367,6 +427,7 @@ class DawadiyaApi {
           Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n FOR UPDATE'),
           parameters: {'n': number},
         );
+        known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(
               jsonDecode(r.first[0] as String) as Map<String, dynamic>);
@@ -383,24 +444,61 @@ class DawadiyaApi {
         throw ApiError(400, 'نوع الدخول غير معروف.');
       }
 
-      final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
       if (role == null) {
-        lock.failedAttempts += 1;
-        if (lock.failedAttempts >= 5) {
-          lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
-          lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
-          lock.failedAttempts = 0;
+        // الأسماء غير الموجودة ما تنحفظ في الأقفال (القفل عليها بالجهاز والشبكة)
+        int? left;
+        var lockedNow = false;
+        if (known) {
+          final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
+          lock.failedAttempts += 1;
+          if (lock.failedAttempts >= 5) {
+            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+            lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+            lock.failedAttempts = 0;
+            lockedNow = true;
+          } else {
+            left = 5 - lock.failedAttempts;
+          }
+        }
+        if (deviceKey.isNotEmpty) {
+          final dl = store.accountLocks.putIfAbsent(deviceKey, () => SecurityLockState());
+          dl.failedAttempts += 1;
+          if (dl.failedAttempts >= deviceFailLimit) {
+            dl.escalationLevel = (dl.escalationLevel + 1).clamp(1, 4);
+            dl.lockedUntil = DateTime.now().add(_lockDuration(dl.escalationLevel));
+            dl.failedAttempts = 0;
+            lockedNow = true;
+          } else {
+            final dLeft = deviceFailLimit - dl.failedAttempts;
+            if (left == null || dLeft < left) left = dLeft;
+          }
         }
         await _saveStore(tx, store);
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO login_failures (kind, account, known, device_id, device_label, ip)
+            VALUES (@k, @a, @kn, @d, @dl, @ip)
+          '''),
+          parameters: {
+            'k': type, 'a': _clip(username, 80), 'kn': known,
+            'd': deviceId, 'dl': deviceLabel, 'ip': ip,
+          },
+        );
+        await tx.execute("DELETE FROM login_failures WHERE at < now() - interval '30 days'");
         await appendEvent(tx,
-            actor: username.isEmpty ? '-' : username,
+            actor: username.isEmpty ? '-' : _clip(username, 80),
             role: type,
             type: 'login_failed',
-            payload: {'account': lockKey});
-        return {'failed': true, 'left': 5 - lock.failedAttempts};
+            payload: {
+              'account': known ? lockKey : '(غير موجود)',
+              if (deviceLabel.isNotEmpty) 'device': deviceLabel,
+            });
+        if (lockedNow) return {'locked': true, 'minutes': 30};
+        return {'failed': true, 'left': left};
       }
 
       store.accountLocks.remove(lockKey);
+      if (deviceKey.isNotEmpty) store.accountLocks.remove(deviceKey);
       await _saveStore(tx, store);
       if (meter != null && PasswordSecurityUtil.needsUpgrade(meter.password)) {
         meter.password = PasswordSecurityUtil.hashPassword(password);
@@ -412,10 +510,25 @@ class DawadiyaApi {
       final sid = newId('S');
       final ttl = role == 'client' ? clientTokenTtl : staffTokenTtl;
       final exp = DateTime.now().toUtc().add(ttl);
+      // نفس الجوال يدخل مرة ثانية: الجلسة القديمة منه تنقفل (ما تتكرر في القائمة)
+      if (deviceId.isNotEmpty) {
+        await tx.execute(
+          Sql.named('''
+            UPDATE sessions SET revoked = true
+            WHERE username = @u AND role = @r AND device_id = @d AND NOT revoked
+          '''),
+          parameters: {'u': username, 'r': role, 'd': deviceId},
+        );
+      }
       await tx.execute(
-        Sql.named(
-            'INSERT INTO sessions (id, username, role, expires_at) VALUES (@id, @u, @r, @e::timestamptz)'),
-        parameters: {'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String()},
+        Sql.named('''
+          INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip)
+          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip)
+        '''),
+        parameters: {
+          'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String(),
+          'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
+        },
       );
       final claims = TokenClaims(
         sessionId: sid,
@@ -435,11 +548,21 @@ class DawadiyaApi {
     });
 
     if (result['locked'] == true) {
+      final where = result['network'] == true
+          ? 'من هذي الشبكة'
+          : result['device'] == true
+              ? 'من هذا الجوال'
+              : 'لهذا الحساب';
       throw ApiError(429,
-          'تم إيقاف الدخول لهذا الحساب مؤقتاً. حاول بعد ${result['minutes']} دقيقة.');
+          'تم إيقاف الدخول $where مؤقتاً بسبب محاولات خاطئة كثيرة. حاول بعد ${result['minutes']} دقيقة.');
     }
     if (result['failed'] == true) {
-      throw ApiError(401, 'بيانات الدخول غير صحيحة.');
+      final left = result['left'] as int?;
+      throw ApiError(
+          401,
+          left == null
+              ? 'بيانات الدخول غير صحيحة.'
+              : 'بيانات الدخول غير صحيحة. متبقي $left ${left == 1 ? 'محاولة' : 'محاولات'} قبل الإيقاف المؤقت.');
     }
     return _json({'ok': true, ...result});
   }
@@ -450,6 +573,99 @@ class DawadiyaApi {
       parameters: {'id': c.sessionId},
     );
     return _json({'ok': true});
+  }
+
+  // --------------------------------------------------------------- sessions
+
+  /// المالك يشوف جلسات المالك والمسؤولين والموظفين، والمسؤول يشوف جلساته
+  /// وجلسات الموظفين، والموظف جلساته.
+  Future<Response> _listSessions(Request req, TokenClaims c) async {
+    if (c.isClient) throw ApiError(403, 'غير مسموح.');
+    final where = c.isOwner
+        ? "role IN ('owner','admin','staff')"
+        : c.isAdmin
+            ? "((role = 'admin' AND username = @u) OR role = 'staff')"
+            : "(role = 'staff' AND username = @u)";
+    final rows = await pool.execute(
+      Sql.named('''
+        SELECT id, username, role, display_name, device_id, device_label,
+               created_at, last_seen
+        FROM sessions WHERE NOT revoked AND expires_at > now() AND $where
+        ORDER BY last_seen DESC LIMIT 100
+      '''),
+      parameters: {'u': c.username},
+    );
+    final failures = <Map<String, dynamic>>[];
+    if (c.isAdmin) {
+      final fw = c.isOwner ? "kind IN ('admin','staff')" : "kind = 'staff'";
+      final f = await pool.execute('''
+        SELECT at, kind, account, known, device_label FROM login_failures
+        WHERE $fw AND at > now() - interval '7 days' ORDER BY at DESC LIMIT 30
+      ''');
+      for (final x in f) {
+        failures.add({
+          'at': (x[0] as DateTime).toUtc().toIso8601String(),
+          'kind': x[1], 'account': x[2], 'known': x[3], 'device': x[4],
+        });
+      }
+    }
+    return _json({
+      'ok': true,
+      'sessions': [
+        for (final r in rows)
+          {
+            'id': r[0], 'username': r[1], 'role': r[2], 'displayName': r[3],
+            'deviceId': r[4], 'device': r[5],
+            'createdAt': (r[6] as DateTime).toUtc().toIso8601String(),
+            'lastSeen': (r[7] as DateTime).toUtc().toIso8601String(),
+            'current': r[0] == c.sessionId,
+          }
+      ],
+      'failures': failures,
+    });
+  }
+
+  Future<Response> _revokeSession(Request req, TokenClaims c) async {
+    final b = await _body(req);
+    final id = _clip(b['id'], 80);
+    final r = await pool.execute(
+      Sql.named('SELECT username, role FROM sessions WHERE id = @id AND NOT revoked'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'الجلسة منتهية.');
+    final u = r.first[0] as String;
+    final role = r.first[1] as String;
+    final own = u == c.username && role == c.role;
+    final allowed = own ||
+        (c.isOwner && role != 'client') ||
+        (c.isAdmin && role == 'staff');
+    if (!allowed) throw ApiError(403, 'ما تقدر تنهي هذي الجلسة.');
+    await pool.runTx((tx) async {
+      await tx.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+          parameters: {'id': id});
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_session',
+          payload: {'username': u, 'role': role});
+    });
+    return _json({'ok': true});
+  }
+
+  Future<Response> _revokeOtherSessions(Request req, TokenClaims c) async {
+    final n = await pool.runTx((tx) async {
+      final r = await tx.execute(
+        Sql.named('''
+          UPDATE sessions SET revoked = true
+          WHERE username = @u AND role = @r AND id <> @id AND NOT revoked
+          RETURNING id
+        '''),
+        parameters: {'u': c.username, 'r': c.role, 'id': c.sessionId},
+      );
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_other_sessions',
+          payload: {'count': r.length});
+      return r.length;
+    });
+    return _json({'ok': true, 'revoked': n});
   }
 
   // ------------------------------------------------------------------ reads
@@ -2281,18 +2497,51 @@ class DawadiyaApi {
       return _json({'ok': false, 'error': 'ملف التطبيق غير صالح.'}, status: 400);
     }
     final hash = sha256.convert(bytes).toString();
+    final abi = (req.headers['x-abi'] ?? '').trim();
+    if (abi.isNotEmpty && !_knownAbis.contains(abi)) {
+      return _json({'ok': false, 'error': 'نوع المعالج غير معروف.'}, status: 400);
+    }
     await pool.runTx((tx) async {
-      await tx.execute(
-        Sql.named('''
-          INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
-          VALUES (@c, @n, @apk, @h, @s)
-          ON CONFLICT (version_code) DO NOTHING
-        '''),
-        parameters: {
-          'c': code, 'n': name, 'apk': TypedValue(Type.byteArray, bytes),
-          'h': hash, 's': bytes.length,
-        },
-      );
+      if (abi.isEmpty) {
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
+            VALUES (@c, @n, @apk, @h, @s)
+            ON CONFLICT (version_code) DO NOTHING
+          '''),
+          parameters: {
+            'c': code, 'n': name, 'apk': TypedValue(Type.byteArray, bytes),
+            'h': hash, 's': bytes.length,
+          },
+        );
+      } else {
+        // نسخة لنوع معالج: الحجم والبصمة الظاهرة للمالك من نسخة 64 بت
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_releases (version_code, version_name, apk, sha256, size)
+            VALUES (@c, @n, NULL, '', 0)
+            ON CONFLICT (version_code) DO NOTHING
+          '''),
+          parameters: {'c': code, 'n': name},
+        );
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO app_release_files (version_code, abi, apk, sha256, size)
+            VALUES (@c, @a, @apk, @h, @s)
+            ON CONFLICT (version_code, abi) DO NOTHING
+          '''),
+          parameters: {
+            'c': code, 'a': abi, 'apk': TypedValue(Type.byteArray, bytes),
+            'h': hash, 's': bytes.length,
+          },
+        );
+        if (abi == 'arm64-v8a') {
+          await tx.execute(
+            Sql.named('UPDATE app_releases SET sha256 = @h, size = @s WHERE version_code = @c AND apk IS NULL'),
+            parameters: {'c': code, 'h': hash, 's': bytes.length},
+          );
+        }
+      }
       // نخلي آخر 4 نسخ بس (والنسخة المنشورة حالياً)
       await tx.execute('''
         DELETE FROM app_releases WHERE version_code NOT IN (
@@ -2301,7 +2550,10 @@ class DawadiyaApi {
       ''');
       await appendEvent(tx,
           actor: 'GitHub', role: 'system', type: 'upload_release',
-          payload: {'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash});
+          payload: {
+            'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash,
+            if (abi.isNotEmpty) 'abi': abi,
+          });
     });
     return _json({'ok': true, 'versionCode': code, 'sha256': hash});
   }
@@ -2407,6 +2659,28 @@ class DawadiyaApi {
     return {'deleted': code};
   }
 
+  static const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
+
+  /// ملف النسخة المناسب لجوال السائل: نوع معالجه، وإلا 64 بت، وإلا الشاملة
+  Future<({List<int> apk, String sha256, int size})?> _releaseFile(
+      Session s, int code, String abi) async {
+    for (final a in [if (_knownAbis.contains(abi)) abi, 'arm64-v8a']) {
+      final r = await s.execute(
+        Sql.named('SELECT apk, sha256, size FROM app_release_files WHERE version_code = @c AND abi = @a'),
+        parameters: {'c': code, 'a': a},
+      );
+      if (r.isNotEmpty) {
+        return (apk: r.first[0] as List<int>, sha256: r.first[1] as String, size: r.first[2] as int);
+      }
+    }
+    final u = await s.execute(
+      Sql.named('SELECT apk, sha256, size FROM app_releases WHERE version_code = @c AND apk IS NOT NULL'),
+      parameters: {'c': code},
+    );
+    if (u.isEmpty) return null;
+    return (apk: u.first[0] as List<int>, sha256: u.first[1] as String, size: u.first[2] as int);
+  }
+
   /// متاحة بدون دخول: حتى شاشة الدخول تعرف إن فيه تحديث
   Future<Response> _appLatest(Request req) async {
     final r = await pool.execute('''
@@ -2419,22 +2693,24 @@ class DawadiyaApi {
     ''');
     if (r.isEmpty) return _json({'ok': true, 'versionCode': 0});
     final x = r.first;
+    final f = await _releaseFile(pool, x[0] as int, req.url.queryParameters['abi'] ?? '');
     return _json({
       'ok': true,
-      'versionCode': x[0], 'versionName': x[1], 'notes': x[2], 'size': x[3],
-      'sha256': x[4], 'forced': x[5], 'minVersionCode': m.first[0],
+      'versionCode': x[0], 'versionName': x[1], 'notes': x[2],
+      'size': f?.size ?? x[3], 'sha256': f?.sha256 ?? x[4],
+      'forced': x[5], 'minVersionCode': m.first[0],
     });
   }
 
   Future<Response> _appApk(Request req, String code) async {
+    final c = int.tryParse(code) ?? -1;
     final r = await pool.execute(
-      Sql.named('''
-        SELECT apk FROM app_releases WHERE version_code = @c AND status = 'published'
-      '''),
-      parameters: {'c': int.tryParse(code) ?? -1},
+      Sql.named("SELECT 1 FROM app_releases WHERE version_code = @c AND status = 'published'"),
+      parameters: {'c': c},
     );
-    if (r.isEmpty) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
-    final apk = r.first[0] as List<int>;
+    final f = r.isEmpty ? null : await _releaseFile(pool, c, req.url.queryParameters['abi'] ?? '');
+    if (f == null) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
+    final apk = f.apk;
     return Response.ok(apk, headers: {
       'content-type': 'application/vnd.android.package-archive',
       'content-length': '${apk.length}',

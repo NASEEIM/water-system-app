@@ -234,6 +234,38 @@ const List<String> kMigrations = [
   CREATE TRIGGER history_append_only BEFORE UPDATE OR DELETE ON meter_history
   FOR EACH ROW EXECUTE FUNCTION dawadiya_append_only()
   ''',
+  // الجلسات: الجهاز وآخر نشاط (صفحة «الجلسات» تقرأ منها)
+  "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device_label TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ NOT NULL DEFAULT now()',
+  // محاولات الدخول الفاشلة (للقفل على الجهاز والشبكة، وللعرض للمالك)
+  '''
+  CREATE TABLE IF NOT EXISTS login_failures (
+    id BIGSERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    kind TEXT NOT NULL,
+    account TEXT NOT NULL,
+    known BOOLEAN NOT NULL DEFAULT false,
+    device_id TEXT NOT NULL DEFAULT '',
+    device_label TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT ''
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS login_failures_at ON login_failures (at)',
+  // نسخة لكل نوع معالج (أصغر بكثير من النسخة الشاملة)
+  'ALTER TABLE app_releases ALTER COLUMN apk DROP NOT NULL',
+  '''
+  CREATE TABLE IF NOT EXISTS app_release_files (
+    version_code INTEGER NOT NULL REFERENCES app_releases(version_code) ON DELETE CASCADE,
+    abi TEXT NOT NULL,
+    apk BYTEA NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    PRIMARY KEY (version_code, abi)
+  )
+  ''',
 ];
 
 Future<void> migrate(Session db) async {
