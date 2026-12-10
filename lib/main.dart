@@ -12528,6 +12528,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen> {
                         Expanded(
                           child: FilledButton(
                             onPressed: () async {
+                              final pin = pinCtrl.text.trim();
+                              if (twoFaEnabled &&
+                                  pin.isEmpty &&
+                                  _store.adminTwoFactorPin.isEmpty) {
+                                _showSnack('اكتب رمز التحقق (PIN) قبل التفعيل.',
+                                    isError: true);
+                                return;
+                              }
+                              if (pin.isNotEmpty && pin.length < 4) {
+                                _showSnack('رمز التحقق 4 أرقام على الأقل.', isError: true);
+                                return;
+                              }
                               _store.adminTwoFactorEnabled = twoFaEnabled;
                               if (pinCtrl.text.trim().isNotEmpty) {
                                 _store.adminTwoFactorPin =

@@ -1028,6 +1028,7 @@ class DawadiyaApi {
   };
   static const _ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
+    'adminTwoFactorPin',
   };
 
   Future<Map<String, dynamic>> _patchSettings(
@@ -1042,8 +1043,16 @@ class DawadiyaApi {
       final ok = _adminSettingKeys.contains(k) ||
           (c.isOwner && _ownerSettingKeys.contains(k));
       if (!ok) throw ApiError(403, 'لا يمكن تعديل "$k" بهذه الطريقة.');
+      if (k == 'adminTwoFactorPin' &&
+          !PasswordSecurityUtil.isHashed((e.value ?? '').toString())) {
+        throw ApiError(400, 'رمز التحقق يُرسل مشفّراً.');
+      }
       doc[k] = e.value;
       changed.add(k);
+    }
+    if (doc['adminTwoFactorEnabled'] == true &&
+        (doc['adminTwoFactorPin'] ?? '').toString().isEmpty) {
+      throw ApiError(400, 'حط رمز التحقق (PIN) قبل تفعيل التحقق بخطوتين.');
     }
     final DawadiyaStore updated;
     try {

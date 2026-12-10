@@ -850,8 +850,9 @@ void main() {
 
     test('رمز التحقق بخطوتين محفوظ مشفّراً', () {
       final store = DawadiyaStore();
-      expect(PasswordSecurityUtil.isHashed(store.adminTwoFactorPin), isTrue);
-      expect(PasswordSecurityUtil.verifyPassword('2026', store.adminTwoFactorPin), isTrue);
+      // ما فيه رمز جاهز: المالك يحطه لما يفعّل التحقق بخطوتين
+      expect(store.adminTwoFactorPin, isEmpty);
+      expect(PasswordSecurityUtil.verifyPassword('2026', store.adminTwoFactorPin), isFalse);
       final old = store.toJson()..['adminTwoFactorPin'] = '9999';
       final loaded = DawadiyaStore.fromJson(old);
       expect(PasswordSecurityUtil.verifyPassword('9999', loaded.adminTwoFactorPin), isTrue);

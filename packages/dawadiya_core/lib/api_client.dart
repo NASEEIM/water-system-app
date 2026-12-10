@@ -287,6 +287,7 @@ class ServerMerge {
   };
   static const ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
+    'adminTwoFactorPin',
   };
 
   // لا يكتب السيرفر فوقها أبداً (أسرار أو بيانات خاصة بهذا الجهاز)

@@ -265,10 +265,15 @@ void main() {
       'admin': {'id': 'ADM2', 'name': 'خالد', 'username': 'khaled', 'password': '8888', 'phone': '', 'isActive': true}
     });
     final k = await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    // أول دخول: يغيّر كلمته المؤقتة قبل أي تعديل
+    await cmd(k, 'save_admin', {
+      'admin': {'id': 'ADM2', 'name': 'خالد علي', 'username': 'khaled', 'phone': '7'}
+    }, expectStatus: 403);
+    await cmd(k, 'change_password', {'oldPassword': '8888', 'newPassword': 'khaled-8'});
     await cmd(k, 'save_admin', {
       'admin': {'id': 'ADM2', 'name': 'خالد علي', 'username': 'hacker', 'password': '1', 'phone': '7', 'isActive': true}
     });
-    await login({'type': 'admin', 'username': 'khaled', 'password': '8888'});
+    await login({'type': 'admin', 'username': 'khaled', 'password': 'khaled-8'});
     final (_, st) = await call('GET', '/api/settings', token: owner);
     final set = st['settings'] as Map<String, dynamic>;
     expect(set['debtAlertThreshold'], 20000);
@@ -383,10 +388,10 @@ void main() {
 
     // مسؤول جديد من المالك
     await cmd(owner, 'save_admin', {
-      'admin': {'id': 'ADM-2', 'name': 'خالد', 'username': 'khaled', 'password': 'temp-55'},
+      'admin': {'id': 'ADM-3', 'name': 'ناصر', 'username': 'nasser', 'password': 'temp-55'},
     });
     (s, j) = await call('POST', '/api/auth/login',
-        body: {'type': 'admin', 'username': 'khaled', 'password': 'temp-55'});
+        body: {'type': 'admin', 'username': 'nasser', 'password': 'temp-55'});
     expect(j['mustChangePassword'], isTrue);
     await cmd(j['token'] as String, 'set_unit_price', {'price': 150}, expectStatus: 403);
   });

@@ -328,7 +328,9 @@ class ServerSync {
         ...ServerMerge.adminSettingKeys,
         if (role == 'owner') ...ServerMerge.ownerSettingKeys,
       };
-      final sdiff = ServerMerge.changedFields(_settingsSnap, sj, skeys);
+      final sdiff = ServerMerge.changedFields(_settingsSnap, sj, skeys)
+        ..removeWhere((k, v) =>
+            k == 'adminTwoFactorPin' && (v ?? '').toString().isEmpty);
       if (sdiff.isNotEmpty) {
         outbox.add('patch_settings', {'fields': sdiff});
         _settingsSnap.addAll(sdiff);
