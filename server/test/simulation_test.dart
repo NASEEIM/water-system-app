@@ -536,6 +536,15 @@ void main() {
     final (vs, vj) = await call('GET', '/api/events/verify', token: owner);
     check(vs == 200 && vj['ok'] == true, 'سجل العمليات سليم', '$vs $vj');
 
+    // حذف عداد مؤرشف نهائياً ثم مسح بيانات التجربة: السجل يبقى سليم
+    (s, j) = await cmd(owner, 'delete_meter',
+        {'meterId': sims[46].id, 'meterNumber': sims[46].number, 'password': 'owner-pass'});
+    check(s == 200, 'المالك يحذف عداد مؤرشف نهائياً', '$s $j');
+    (s, j) = await cmd(owner, 'wipe_test_data', {'confirm': 'مسح', 'password': 'owner-pass'});
+    check(s == 200 && j['meters'] == 49, 'مسح بيانات التجربة', '$s $j');
+    final (vs2, vj2) = await call('GET', '/api/events/verify', token: owner);
+    check(vs2 == 200 && vj2['ok'] == true, 'السجل سليم بعد الحذف والمسح', '$vs2 $vj2');
+
     // ---------------------------------------------------- التقرير
     final totalChecks = checks.values.fold<int>(0, (a, b) => a + b);
     final buf = StringBuffer()
