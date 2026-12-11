@@ -54,4 +54,13 @@ void main() {
     expect(seen.headers['authorization'], 'Bearer sk-or-v1-test-key');
     expect((jsonDecode(seen.body) as Map)['model'], 'anthropic/claude-haiku-5.5');
   });
+  test('الحد العام: العملاء يوقفون عنده، والإدارة تكمل', () {
+    final a = Assistant(const AssistantConfig(
+        apiKey: 'sk-or-v1-xxxxxxxxxxxx', clientDailyLimit: 5, globalDailyLimit: 3));
+    expect(a.takeQuota('client:1', false), isTrue);
+    expect(a.takeQuota('client:2', false), isTrue);
+    expect(a.takeQuota('client:3', false), isTrue);
+    expect(a.takeQuota('client:4', false), isFalse);
+    expect(a.takeQuota('admin:owner', true), isTrue);
+  });
 }

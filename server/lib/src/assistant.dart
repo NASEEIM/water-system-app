@@ -12,6 +12,8 @@ class AssistantConfig {
   final String baseUrl;
   final int clientDailyLimit;
   final int adminDailyLimit;
+  /// حد كل الأسئلة باليوم (يحمي الرصيد لو عملاء كثير سألوا أو أحد حاول يستنزفه)
+  final int globalDailyLimit;
 
   const AssistantConfig({
     this.apiKey = '',
@@ -19,6 +21,7 @@ class AssistantConfig {
     this.baseUrl = 'https://api.anthropic.com',
     this.clientDailyLimit = 30,
     this.adminDailyLimit = 200,
+    this.globalDailyLimit = 600,
   });
 
   bool get enabled => apiKey.length > 10;
@@ -43,6 +46,7 @@ class AssistantConfig {
         baseUrl: base,
         clientDailyLimit: int.tryParse(env['ASSISTANT_CLIENT_DAILY'] ?? '') ?? 30,
         adminDailyLimit: int.tryParse(env['ASSISTANT_ADMIN_DAILY'] ?? '') ?? 200,
+        globalDailyLimit: int.tryParse(env['ASSISTANT_GLOBAL_DAILY'] ?? '') ?? 600,
       );
   }
 }
@@ -323,6 +327,7 @@ class Assistant {
   final AssistantConfig config;
   final http.Client _http;
   final Map<String, int> _usage = {};
+  int _usageTotal = 0;
   String _usageDay = '';
 
   /// يحجز سؤال من الحد اليومي، ويرجع false لو خلص الحد
@@ -330,12 +335,16 @@ class Assistant {
     final today = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     if (today != _usageDay) {
       _usage.clear();
+      _usageTotal = 0;
       _usageDay = today;
     }
     final limit = isAdmin ? config.adminDailyLimit : config.clientDailyLimit;
     final used = _usage[key] ?? 0;
     if (used >= limit) return false;
+    // الحد العام للعملاء بس: الإدارة تظل تقدر تسأل
+    if (!isAdmin && _usageTotal >= config.globalDailyLimit) return false;
     _usage[key] = used + 1;
+    _usageTotal++;
     return true;
   }
 
@@ -424,6 +433,9 @@ class Assistant {
       }
       if (res.statusCode == 401 || res.statusCode == 403) {
         throw AssistantError(503, 'مفتاح المساعد غير صحيح. المالك يراجع الإعدادات.');
+      }
+      if (res.statusCode == 402) {
+        throw AssistantError(503, 'رصيد المساعد خلص. المالك يشحن الرصيد.');
       }
       if (res.statusCode == 429 || res.statusCode == 529) {
         throw AssistantError(503, 'المساعد مشغول الحين، جرّب بعد دقيقة.');
