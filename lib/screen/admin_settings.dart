@@ -566,6 +566,17 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             onTap: _openExcelImportPage,
           ),
           SettingsTile(
+            icon: Icons.inventory_2_outlined,
+            title: 'أرشيف العدادات ($_archivedCount)',
+            subtitle: _isOwnerSession
+                ? 'استعادة العدادات المؤرشفة أو حذفها نهائياً'
+                : 'استعادة العدادات المؤرشفة',
+            onTap: () async {
+              await _openArchivedMetersPage();
+              setLocal(() {});
+            },
+          ),
+          SettingsTile(
             icon: Icons.account_balance,
             title: 'حسابات الدفع والتحويل',
             subtitle: 'الكريمي، جيب، وحساب آخر — تظهر للعميل عند الشحن والسداد',

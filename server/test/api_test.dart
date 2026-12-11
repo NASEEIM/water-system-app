@@ -1214,4 +1214,48 @@ void main() {
         expectStatus: 401);
     expect((await call('GET', '/api/me', token: k3)).$1, 401);
   });
+  test('الأرشيف: العميل يطلع، ما فيه قراءة ولا أرشفة مرتين، والاستعادة ترجعه', () async {
+    await cmd(owner, 'create_meter',
+        {'id': 'M-arc-1', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    expect((await call('GET', '/api/me', token: cl)).$1, 200);
+
+    await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'});
+    // جلسة العميل انقفلت، وما يقدر يدخل من جديد
+    expect((await call('GET', '/api/me', token: cl)).$1, 401);
+    final (ls, lj) = await call('POST', '/api/auth/login',
+        body: {'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    expect(ls == 200 && lj['token'] != null, isFalse);
+    await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'}, expectStatus: 409);
+    await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10},
+        expectStatus: 409);
+
+    await cmd(admin, 'restore_meter', {'meterId': 'M-arc-1'});
+    await cmd(admin, 'restore_meter', {'meterId': 'M-arc-1'}, expectStatus: 409);
+    await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10});
+  });
+
+  test('التنبيه المجدول ما يطلع للعميل قبل وقته', () async {
+    final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    final later = DateTime.now().toUtc().add(const Duration(hours: 3)).toIso8601String();
+    await cmd(admin, 'save_announcement', {
+      'announcement': {
+        'id': 'sched-1', 'kind': 'info', 'title': 'مجدول', 'body': 'بعدين',
+        'audience': 'all', 'startsAt': later,
+      }
+    });
+    var (_, j) = await call('GET', '/api/announcements', token: cl);
+    expect((j['announcements'] as List).any((a) => a['id'] == 'sched-1'), isFalse);
+    (_, j) = await call('GET', '/api/announcements', token: admin);
+    expect((j['announcements'] as List).any((a) => a['id'] == 'sched-1'), isTrue);
+    // بعيد جداً: مرفوض
+    final far = DateTime.now().toUtc().add(const Duration(days: 90)).toIso8601String();
+    await cmd(admin, 'save_announcement', {
+      'announcement': {
+        'id': 'sched-2', 'kind': 'info', 'title': 'بعيد', 'body': 'x',
+        'audience': 'all', 'startsAt': far,
+      }
+    }, expectStatus: 400);
+  });
 }

@@ -439,7 +439,6 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
 
   Widget _buildRevenueArchiveTab(SessionInfo session) {
     final isAdmin = session.role == UserRoleType.admin;
-    final archivedMeters = _store.meters.where((m) => m.isArchived).toList();
     final year = _revYear, month = _revMonth;
     final period = _periodLabel(year, month);
     final r = RevenueSummary.compute(_store.meters, _store.maintenanceExpenses,
@@ -602,77 +601,6 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
             onPressed: _openMaintenanceExpensesDialog,
             icon: const Icon(Icons.build_circle_outlined),
             label: const Text('قائمة مصروفات الصيانة'),
-          ),
-        ],
-        // الأرشيف للمالك والمسؤول (الحذف النهائي للمالك بس)
-        if (isAdmin && archivedMeters.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Card(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'أرشيف العدادات المحفوظة (${archivedMeters.length})',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: DawadiyaColors.text,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...archivedMeters.map(
-                    (am) => Card(
-                      color: DawadiyaColors.tint(const Color(0xFFF7FAFD)),
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        title: Text(
-                          '${am.clientName} — عداد رقم ${am.meterNumber}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          'مؤرشف منذ: ${am.archivedAt.isEmpty ? '-' : am.archivedAt} | بواسطة: ${am.archivedBy.isEmpty ? 'المسؤول' : am.archivedBy} | المتبقي: ${am.totalUnpaidAmount.toStringAsFixed(2)} ر.ي',
-                        ),
-                        trailing: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            InkWell(
-                              onTap: () => _restoreArchivedMeter(session, am),
-                              child: const Padding(
-                                padding: EdgeInsets.all(2),
-                                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                  Icon(Icons.unarchive, size: 18),
-                                  SizedBox(width: 4),
-                                  Text('استعادة'),
-                                ]),
-                              ),
-                            ),
-                            if (session.isOwner) const SizedBox(height: 6),
-                            if (session.isOwner)
-                            InkWell(
-                              onTap: () => _deleteMeterForever(am),
-                              child: const Padding(
-                                padding: EdgeInsets.all(2),
-                                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                  Icon(Icons.delete_forever,
-                                      size: 18, color: DawadiyaColors.danger),
-                                  SizedBox(width: 4),
-                                  Text('حذف نهائي',
-                                      style: TextStyle(color: DawadiyaColors.danger)),
-                                ]),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
         ],
       ],

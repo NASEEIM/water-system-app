@@ -157,8 +157,20 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
     await _pushThemedPage('تنبيه العملاء', 'يظهر لكل عميل يفتح التطبيق', (setLocal) {
       final now = DateTime.now().toUtc();
       final active = [for (final a in sync.announcements) if (a.isActiveAt(now)) a];
-      final ended = [for (final a in sync.announcements) if (!a.isActiveAt(now)) a];
-      Widget card(Announcement a, bool isActive) => GlassCard(
+      final scheduled = [
+        for (final a in sync.announcements)
+          if (a.endedAt.isEmpty && a.isScheduledAt(now)) a
+      ]..sort((x, y) => x.startsAt.compareTo(y.startsAt));
+      final ended = [
+        for (final a in sync.announcements)
+          if (!a.isActiveAt(now) && !(a.endedAt.isEmpty && a.isScheduledAt(now))) a
+      ];
+      String startsLabel(Announcement a) {
+        final d = DateTime.tryParse(a.startsAt);
+        return d == null ? '-' : formatFullTimestamp(d.toLocal());
+      }
+
+      Widget card(Announcement a, bool isActive, {bool isScheduled = false}) => GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -178,25 +190,42 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
                 const SizedBox(height: 6),
                 Text(
                   '${a.audienceLabel}${a.toStaff ? ' + الموظفين' : ''} • '
-                  '${a.createdBy}${isActive ? '' : ' • انتهى'}',
+                  '${a.createdBy}${isActive || isScheduled ? '' : ' • انتهى'}',
                   style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
                 ),
-                if (isActive)
+                if (isScheduled) ...[
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    const Icon(Icons.schedule_send, size: 16, color: DawadiyaColors.bright),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text('يطلع للعملاء: ${startsLabel(a)}',
+                          style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: DawadiyaColors.bright)),
+                    ),
+                  ]),
+                ],
+                if (isActive || isScheduled)
                   Wrap(
                     spacing: 6,
                     children: [
-                      TextButton.icon(
-                        onPressed: () => Share.share(_announcementShareText(a)),
-                        icon: const Icon(Icons.share),
-                        label: const Text('مشاركة عبر واتساب'),
-                      ),
+                      if (isActive)
+                        TextButton.icon(
+                          onPressed: () => Share.share(_announcementShareText(a)),
+                          icon: const Icon(Icons.share),
+                          label: const Text('مشاركة عبر واتساب'),
+                        ),
                       TextButton.icon(
                         onPressed: () async {
                           final ok = await showDialog<bool>(
                             context: context,
                             builder: (c) => AlertDialog(
-                              title: const Text('إنهاء التنبيه'),
-                              content: Text('يختفي "${a.title}" من عند العملاء الحين.'),
+                              title: Text(isScheduled ? 'إلغاء التنبيه المجدول' : 'إنهاء التنبيه'),
+                              content: Text(isScheduled
+                                  ? '"${a.title}" ما راح يطلع للعملاء.'
+                                  : 'يختفي "${a.title}" من عند العملاء الحين.'),
                               actions: [
                                 TextButton(
                                     onPressed: () => Navigator.pop(c, false),
@@ -213,7 +242,7 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
                           setLocal(() {});
                         },
                         icon: const Icon(Icons.stop_circle_outlined, color: DawadiyaColors.danger),
-                        label: const Text('إنهاء'),
+                        label: Text(isScheduled ? 'إلغاء' : 'إنهاء'),
                       ),
                     ],
                   ),
@@ -230,6 +259,10 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
               sync.announcements.insert(0, a);
               sync.send('save_announcement', {'announcement': a.toJson()});
               setLocal(() {});
+              if (a.isScheduledAt(DateTime.now().toUtc())) {
+                _showSnack('تمت جدولة التنبيه ⏰ يطلع للعملاء: ${startsLabel(a)}');
+                return;
+              }
               _showSnack('تم نشر التنبيه ✅');
               if (!mounted) return;
               final share = await showDialog<bool>(
@@ -260,6 +293,12 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
                   textAlign: TextAlign.center, style: TextStyle(color: DawadiyaColors.muted)),
             ),
           for (final a in active) card(a, true),
+          if (scheduled.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('مجدولة (${scheduled.length})',
+                style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.w800)),
+            for (final a in scheduled) card(a, false, isScheduled: true),
+          ],
           if (ended.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text('تنبيهات منتهية', style: TextStyle(color: DawadiyaColors.muted)),
@@ -268,152 +307,6 @@ extension _AnnouncementsPart on _DawadiyaControllerScreenState {
         ],
       );
     });
-  }
-
-  Future<Announcement?> _editAnnouncement() async {
-    final titleCtrl = TextEditingController();
-    final bodyCtrl = TextEditingController();
-    var kind = 'outage';
-    var audience = 'all';
-    String? zone;
-    String? square;
-    var toStaff = false;
-    String? err;
-    final zones = _knownZones();
-    return showDialog<Announcement>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) {
-          final squares = zone == null ? <String>[] : _knownSquares(zone!);
-          return AlertDialog(
-            title: const Text('تنبيه جديد للعملاء'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'outage', label: Text('عطل')),
-                      ButtonSegment(value: 'maintenance', label: Text('صيانة')),
-                      ButtonSegment(value: 'info', label: Text('إعلان')),
-                    ],
-                    selected: {kind},
-                    onSelectionChanged: (v) => setD(() => kind = v.first),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: titleCtrl,
-                    maxLength: 120,
-                    decoration: const InputDecoration(
-                        labelText: 'العنوان', hintText: 'انقطاع المياه', border: OutlineInputBorder()),
-                  ),
-                  TextField(
-                    controller: bodyCtrl,
-                    maxLines: 4,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                        labelText: 'التفاصيل',
-                        hintText: 'عطل في المضخة، والإصلاح المتوقع الساعة 6 مساءً',
-                        border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text('لمين التنبيه؟', style: TextStyle(fontWeight: FontWeight.bold)),
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'all', label: Text('الكل')),
-                      ButtonSegment(value: 'zone', label: Text('منطقة')),
-                      ButtonSegment(value: 'square', label: Text('مربع')),
-                    ],
-                    selected: {audience},
-                    onSelectionChanged: (v) => setD(() => audience = v.first),
-                  ),
-                  if (audience != 'all') ...[
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      value: zone,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'المنطقة', border: OutlineInputBorder()),
-                      items: [
-                        for (final z in zones) DropdownMenuItem(value: z, child: Text(z))
-                      ],
-                      onChanged: (v) => setD(() {
-                        zone = v;
-                        square = null;
-                      }),
-                    ),
-                  ],
-                  if (audience == 'square') ...[
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      value: square,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'المربع', border: OutlineInputBorder()),
-                      items: [
-                        for (final q in squares) DropdownMenuItem(value: q, child: Text(q))
-                      ],
-                      onChanged: (v) => setD(() => square = v),
-                    ),
-                  ],
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: toStaff,
-                    onChanged: (v) => setD(() => toStaff = v ?? false),
-                    title: const Text('يظهر للموظفين بعد'),
-                  ),
-                  Text(
-                    'التنبيه يطلع لكل عميل كل مرة يفتح التطبيق، لين تضغط «إنهاء».',
-                    style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
-                  ),
-                  if (err != null)
-                    Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-              FilledButton(
-                onPressed: () {
-                  final t = titleCtrl.text.trim();
-                  final b = bodyCtrl.text.trim();
-                  if (t.isEmpty || b.isEmpty) {
-                    setD(() => err = 'اكتب العنوان والتفاصيل.');
-                    return;
-                  }
-                  if (audience != 'all' && zone == null) {
-                    setD(() => err = 'اختر المنطقة.');
-                    return;
-                  }
-                  if (audience == 'square' && square == null) {
-                    setD(() => err = 'اختر المربع.');
-                    return;
-                  }
-                  Navigator.pop(
-                    ctx,
-                    Announcement(
-                      id: 'ANN${DateTime.now().microsecondsSinceEpoch}',
-                      kind: kind,
-                      title: t,
-                      body: b,
-                      audience: audience,
-                      zone: audience == 'all' ? '' : zone!,
-                      square: audience == 'square' ? square! : '',
-                      toStaff: toStaff,
-                      until: '',
-                      createdAt: DateTime.now().toUtc().toIso8601String(),
-                      createdBy: _actorLabel(_session!),
-                    ),
-                  );
-                },
-                child: const Text('نشر'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
   }
 
   // ======================================================== تحديث التطبيق

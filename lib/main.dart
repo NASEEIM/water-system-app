@@ -62,6 +62,7 @@ part 'screen/shells.dart';
 part 'screen/staff_management.dart';
 part 'screen/staff_workspace.dart';
 part 'screen/store_core.dart';
+part 'screen/archive_page.dart';
 
 class DawadiyaServices {
   static final BillingLedgerService billing = BillingLedgerService();
