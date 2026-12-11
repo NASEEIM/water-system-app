@@ -1183,6 +1183,7 @@ class DawadiyaApi {
     // الإعدادات أول ثم العداد (نفس الترتيب في كل مكان حتى ما تتعارض العمليات)
     final store = await _loadStore(tx, lock: true);
     final m = await _loadMeter(tx, id, lock: true);
+    if (m.isArchived) throw ApiError(409, 'العداد مؤرشف. استعِده أول من أرشيف العدادات.');
     final oldReading = m.monthCurrentReadings[month];
     // القراءة بعد الحفظ = فاتورة طلعت للعميل: ما تتعدل من أي أحد. الجديد للشهور الجديدة بس
     if (oldReading != null) {
@@ -1293,15 +1294,18 @@ class DawadiyaApi {
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final id = _str(b, 'meterId');
     final m = await _loadMeter(tx, id, lock: true);
+    if (m.isArchived) throw ApiError(409, 'العداد مؤرشف من قبل.');
     m.isArchived = true;
     m.archivedAt = DateTime.now().toUtc().toIso8601String();
     m.archivedBy = c.actorLabel;
+    // العميل المؤرشف يطلع من التطبيق (ما يقدر يدخل ولا يرسل طلبات بجلسته القديمة)
+    await _revokeAll(tx, 'client', m.meterNumber);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
         type: 'archive_meter',
         meterId: id,
-        payload: {'meterNumber': m.meterNumber});
+        payload: {'meterNumber': m.meterNumber, 'clientName': m.clientName});
     return {'meter': await _saveMeter(tx, m, ev)};
   }
 
@@ -1422,12 +1426,13 @@ class DawadiyaApi {
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final id = _str(b, 'meterId');
     final m = await _loadMeter(tx, id, lock: true);
+    if (!m.isArchived) throw ApiError(409, 'العداد مو مؤرشف.');
     m.isArchived = false;
     m.archivedAt = '';
     m.archivedBy = '';
     final ev = await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'restore_meter', meterId: id,
-        payload: {'meterNumber': m.meterNumber});
+        payload: {'meterNumber': m.meterNumber, 'clientName': m.clientName});
     return {'meter': await _saveMeter(tx, m, ev)};
   }
 
@@ -2544,6 +2549,13 @@ class DawadiyaApi {
     if (a.until.isNotEmpty && DateTime.tryParse(a.until) == null) {
       throw ApiError(400, 'تاريخ الانتهاء غير صالح.');
     }
+    if (a.startsAt.isNotEmpty) {
+      final st = DateTime.tryParse(a.startsAt);
+      if (st == null) throw ApiError(400, 'وقت ظهور التنبيه غير صالح.');
+      if (st.isAfter(DateTime.now().add(const Duration(days: 62)))) {
+        throw ApiError(400, 'وقت ظهور التنبيه بعيد جداً (الحد شهرين).');
+      }
+    }
     final old = await tx.execute(
       Sql.named('SELECT doc::text FROM announcements WHERE id = @id FOR UPDATE'),
       parameters: {'id': a.id},
@@ -2570,6 +2582,7 @@ class DawadiyaApi {
         payload: {
           'id': a.id, 'kind': a.kind, 'title': a.title,
           'audience': a.audienceLabel, 'toStaff': a.toStaff, 'edit': old.isNotEmpty,
+          if (a.startsAt.isNotEmpty) 'startsAt': a.startsAt,
         });
     return {'announcement': a.toJson()};
   }

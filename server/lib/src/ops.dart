@@ -89,6 +89,8 @@ const securityEventTypes = {
   'save_staff',
   'delete_staff',
   'delete_meter',
+  'archive_meter',
+  'restore_meter',
   'wipe_test_data',
   'reset_client_password',
   'set_invoice_start',
@@ -139,8 +141,10 @@ String? securityText({
       ];
       msg = '⚙️ تغيير إعدادات حساسة\n${lines.join('\n')}';
     case 'save_announcement':
+      final starts = DateTime.tryParse('${payload['startsAt'] ?? ''}');
       msg = '📢 ${payload['edit'] == true ? 'تعديل' : 'نشر'} تنبيه للعملاء: ${payload['title']}\n'
-          'لمين: ${payload['audience']}';
+          'لمين: ${payload['audience']}'
+          '${starts == null ? '' : '\nيطلع للعملاء: ${riyadhStamp(starts)}'}';
     case 'dismiss_account':
       msg = '⛔ إقالة ${payload['kind'] == 'admin' ? 'مسؤول' : 'محصّل'}: ${payload['name']} (${payload['username']})';
     case 'restore_account':
@@ -162,6 +166,10 @@ String? securityText({
           : '👤 تعديل محصّل: ${payload['username']}${active ? '' : ' (موقوف)'}';
     case 'delete_staff':
       msg = '🗑️ حذف محصّل: ${payload['username']}';
+    case 'archive_meter':
+      msg = '📦 أرشفة عداد\nالعداد: ${payload['meterNumber']} — ${payload['clientName'] ?? ''}';
+    case 'restore_meter':
+      msg = '♻️ استعادة عداد من الأرشيف\nالعداد: ${payload['meterNumber']} — ${payload['clientName'] ?? ''}';
     case 'delete_meter':
       msg = '🗑️ حذف عداد نهائياً\nالعداد: ${payload['meterNumber']} — ${payload['clientName']}';
     case 'wipe_test_data':

@@ -2409,6 +2409,7 @@ class Announcement {
   String square;
   bool toStaff;
   String until; // ISO، فاضي = لين ينشال
+  String startsAt; // ISO، فاضي = يطلع على طول (نشر مجدول)
   final String createdAt;
   String createdBy;
   String endedAt;
@@ -2424,6 +2425,7 @@ class Announcement {
     this.square = '',
     this.toStaff = false,
     this.until = '',
+    this.startsAt = '',
     required this.createdAt,
     this.createdBy = '',
     this.endedAt = '',
@@ -2439,8 +2441,16 @@ class Announcement {
 
   bool isActiveAt(DateTime now) {
     if (endedAt.isNotEmpty) return false;
+    if (isScheduledAt(now)) return false;
     final u = DateTime.tryParse(until);
     return u == null || u.isAfter(now);
+  }
+
+  /// منشور بس وقته ما جا (يطلع للعملاء في [startsAt])
+  bool isScheduledAt(DateTime now) {
+    if (endedAt.isNotEmpty) return false;
+    final s = DateTime.tryParse(startsAt);
+    return s != null && s.isAfter(now);
   }
 
   /// هل يخص هذا العداد؟ (الكل، أو منطقته، أو مربعه)
@@ -2472,6 +2482,7 @@ class Announcement {
         'square': square,
         'toStaff': toStaff,
         'until': until,
+        if (startsAt.isNotEmpty) 'startsAt': startsAt,
         'createdAt': createdAt,
         'createdBy': createdBy,
         'endedAt': endedAt,
@@ -2488,6 +2499,7 @@ class Announcement {
         square: (j['square'] ?? '').toString(),
         toStaff: j['toStaff'] == true,
         until: (j['until'] ?? '').toString(),
+        startsAt: (j['startsAt'] ?? '').toString(),
         createdAt: (j['createdAt'] ?? '').toString(),
         createdBy: (j['createdBy'] ?? '').toString(),
         endedAt: (j['endedAt'] ?? '').toString(),
