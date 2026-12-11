@@ -333,6 +333,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                 );
                 await _saveStore();
                 changed = true;
+                _sync?.mustChangePassword = false;
                 _lastLoginPassword = newP;
                 await BiometricLogin.passwordUsed(_bioKey(s), newP);
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -349,6 +350,8 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
 
   /// هل الحساب الحالي لسا على كلمة مؤقتة؟
   bool _mustChangePassword(SessionInfo s) {
+    // السيرفر قال الكلمة ضعيفة أو مؤقتة
+    if (_sync?.mustChangePassword == true && _sync?.loggedIn == true) return true;
     switch (s.role) {
       case UserRoleType.client:
         return !(s.clientMeter?.passwordChanged ?? true);
@@ -382,13 +385,133 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
 
   Future<void> _enforcePasswordChangeOnly() async {
     final s = _session;
-    if (s == null || !_mustChangePassword(s)) return;
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    if (!mounted || _session != s) return;
-    final ok = await _openChangeOwnPasswordDialog(s, forced: true);
-    if (!ok && mounted) {
-      _showSnack('لازم تغيّر كلمة المرور المؤقتة قبل استخدام التطبيق.', isError: true);
-      await _logout();
+    if (s == null) return;
+    if (_mustChangePassword(s)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (!mounted || _session != s) return;
+      final ok = await _openChangeOwnPasswordDialog(s, forced: true);
+      if (!ok && mounted) {
+        _showSnack('لازم تغيّر كلمة المرور قبل استخدام التطبيق.', isError: true);
+        await _logout();
+        return;
+      }
     }
+    // رمز التحقق (PIN) إجباري للمالك والمسؤول
+    if (s.role == UserRoleType.admin && _sync?.mustSetPin == true && mounted && _session == s) {
+      final ok = await _openSetPinDialog(s, forced: true);
+      if (!ok && mounted) {
+        _showSnack('لازم تحط رمز التحقق قبل استخدام التطبيق.', isError: true);
+        await _logout();
+      }
+    }
+  }
+
+  /// يحط رمز التحقق (PIN) للمالك أو المسؤول: 4 إلى 6 أرقام + كلمة المرور الحالية
+  Future<bool> _openSetPinDialog(SessionInfo s, {bool forced = false}) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('رمز التحقق يحتاج اتصال بالسيرفر.', isError: true);
+      return false;
+    }
+    final pinCtrl = TextEditingController();
+    final pin2Ctrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    String? error;
+    var busy = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: !forced,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          icon: const Icon(Icons.phonelink_lock, size: 38, color: DawadiyaColors.blue),
+          title: const Text('رمز التحقق (PIN)'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text(
+                'رمز من 4 إلى 6 أرقام يطلبه التطبيق مع كلمة المرور في كل دخول. '
+                'حتى لو أحد عرف كلمة مرورك، ما يقدر يدخل بدونه.',
+                style: TextStyle(fontSize: 13.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: pinCtrl,
+                obscureText: true,
+                maxLength: 6,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                    labelText: 'الرمز الجديد', counterText: '', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pin2Ctrl,
+                obscureText: true,
+                maxLength: 6,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                    labelText: 'تأكيد الرمز', counterText: '', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الحالية', border: OutlineInputBorder()),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: const TextStyle(color: DawadiyaColors.danger)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx, false),
+                child: Text(forced ? 'خروج' : 'إلغاء')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final pin = pinCtrl.text.trim();
+                      if (!RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) {
+                        setLocal(() => error = 'الرمز 4 إلى 6 أرقام.');
+                        return;
+                      }
+                      if (pin != pin2Ctrl.text.trim()) {
+                        setLocal(() => error = 'الرمزين غير متطابقين.');
+                        return;
+                      }
+                      setLocal(() {
+                        busy = true;
+                        error = null;
+                      });
+                      final r = await sync.api.command(
+                          'set_my_pin', {'pin': pin, 'password': passCtrl.text},
+                          opId: 'pin-${DateTime.now().microsecondsSinceEpoch}');
+                      if (!ctx.mounted) return;
+                      if (!r.ok) {
+                        setLocal(() {
+                          busy = false;
+                          error = r.isNetworkError ? 'ما فيه اتصال، جرّب مرة ثانية.' : r.error;
+                        });
+                        return;
+                      }
+                      sync.mustSetPin = false;
+                      if (s.isOwner) {
+                        _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
+                        _store.adminTwoFactorEnabled = true;
+                        await _saveStore(persistOnly: true);
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                      _showSnack('تم حفظ رمز التحقق ✅ بيطلبه التطبيق في كل دخول.');
+                    },
+              child: const Text('حفظ الرمز'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
   }
 }

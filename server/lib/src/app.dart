@@ -614,7 +614,8 @@ class DawadiyaApi {
         return {'failed': true, 'left': left};
       }
 
-      store.accountLocks.remove(lockKey);
+      // دخول صاحب الحساب من جهازه الموثوق ما يفك القفل عن المهاجم
+      if (!trusted) store.accountLocks.remove(lockKey);
       _ghostLocks.remove(lockKey);
       if (deviceKey.isNotEmpty) store.accountLocks.remove(deviceKey);
       // كلمة مرور قديمة ضعيفة (قبل سياسة الكلمات القوية): لازم يغيّرها الحين
@@ -3160,7 +3161,8 @@ class DawadiyaApi {
       incoming.pin = i >= 0 ? store.adminAccounts[i].pin : '';
       incoming.password = _acceptPassword(incoming.password, current);
       if (incoming.password.isEmpty) throw ApiError(400, 'كلمة المرور مطلوبة.');
-      if (!PasswordSecurityUtil.isHashed((raw['password'] ?? '').toString()) &&
+      if (strictAuth &&
+          !PasswordSecurityUtil.isHashed((raw['password'] ?? '').toString()) &&
           (raw['password'] ?? '').toString().trim().length < 6 &&
           (raw['password'] ?? '').toString().trim().isNotEmpty) {
         throw ApiError(400, 'الكلمة المؤقتة 6 أحرف على الأقل.');

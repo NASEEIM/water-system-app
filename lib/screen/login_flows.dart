@@ -492,7 +492,8 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  if (_store.adminTwoFactorEnabled) ...[
+                  // رمز التحقق (PIN) إجباري للمالك والمسؤول: الخانة تطلع دايماً
+                  if (true) ...[
                     const SizedBox(height: 10),
                     TextField(
                       controller: twoFactorCtrl,
@@ -500,7 +501,8 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                       obscureText: true,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
-                        labelText: 'رمز التحقق بخطوتين (2FA)',
+                        labelText: 'رمز التحقق (PIN)',
+                        helperText: 'أول مرة؟ اتركه فاضي وبتحطه بعد الدخول',
                         prefixIcon: Icon(Icons.phonelink_lock),
                         border: OutlineInputBorder(),
                       ),
@@ -562,7 +564,10 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                                 p, _store.adminPassword);
                         final usernameMatch = ownerUser || matchedAdmin != null;
                         final passwordMatch = ownerPass || matchedAdmin != null;
+                        // السيرفر تحقق من الرمز (لو مربوط وشغّال)، والمحلي للدخول بدون نت
+                        final serverChecked = _sync != null && _sync!.enabled && _sync!.online;
                         final twoFactorMatch = matchedAdmin != null ||
+                            serverChecked ||
                             !_store.adminTwoFactorEnabled ||
                             PasswordSecurityUtil.verifyPassword(
                                 twoFactorCtrl.text.trim(), _store.adminTwoFactorPin);

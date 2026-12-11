@@ -116,7 +116,8 @@ void main() {
         'deviceLabel': 'Test Phone',
       });
       expect(s, 401);
-      expect(j['error'], contains('متبقي ${9 - i}'));
+      // نفس رد الاسم الموجود بالضبط (ما ينكشف إن الاسم مو موجود)
+      expect(j['error'], contains('متبقي ${9 - i < 4 ? 9 - i : 4}'));
     }
     var (s, j) = await call('POST', '/api/auth/login',
         body: {'type': 'staff', 'username': 'ghost', 'password': 'x', 'deviceId': 'dev-bad'});
@@ -207,7 +208,10 @@ void main() {
     final r1 = await cmd(staff, 'record_reading',
         {'meterId': meterId, 'month': jan, 'reading': 10}, opId: id);
     expect(r1['replayed'], isFalse);
-    final doc = r1['meter']['doc'] as Map<String, dynamic>;
+    // رد المحصّل بدون مبالغ، فنقرأ العداد من حساب الإدارة
+    expect((r1['meter']['doc'] as Map).containsKey('customMonthAmounts'), isFalse);
+    final doc = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter']
+        as Map<String, dynamic>;
     expect((doc['customMonthAmounts'] as Map)[jan], 1500);
     expect((doc['monthUnitPrices'] as Map)[jan], 150);
     expect(((doc['monthCollectors'] as Map)[jan] as Map)['name'], 'علي المحصل');
@@ -442,7 +446,9 @@ void main() {
     expect((r['meter']['doc']['meterCarryOverConsumption'] as Map)[feb], 4);
     final rr = await cmd(staff, 'record_reading', {'meterId': meterId, 'month': feb, 'reading': 6});
     // (14-10) + (6-0) = 10 وحدات × 150
-    expect((rr['meter']['doc']['customMonthAmounts'] as Map)[feb], 1500);
+    expect((rr['meter']['doc'] as Map).containsKey('customMonthAmounts'), isFalse);
+    final full = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter'] as Map;
+    expect((full['customMonthAmounts'] as Map)[feb], 1500);
   });
 
   test('السجل: سليم، ولا يقبل التعديل، وأي تلاعب مباشر يُكشف', () async {
@@ -1006,7 +1012,8 @@ void main() {
     final r2 = await cmd(staff, 'record_reading', {'meterId': 'M-inv-b', 'month': jan, 'reading': 5});
     final r3 = await cmd(admin, 'record_reading', {'meterId': 'M-inv-a', 'month': feb, 'reading': 9});
     expect((r1['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5000');
-    expect((r2['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5001');
+    final b2 = (await call('GET', '/api/meters/M-inv-b', token: admin)).$2['meter'] as Map;
+    expect((b2['monthInvoiceNumbers'] as Map)[jan], '5001');
     expect((r3['meter']['doc']['monthInvoiceNumbers'] as Map)[feb], '5002');
     // الرسوم على نفس الشهر ما تغيّر رقمه
     final f = await cmd(admin, 'set_month_fees',
