@@ -58,6 +58,9 @@ class ServerSync {
   bool enabled = true;
   String baseUrl = kDefaultServerUrl;
   String role = ''; // owner | admin | staff | client
+  // من رد الدخول: كلمة ضعيفة لازم تتغير، أو رمز التحقق ما انحط
+  bool mustChangePassword = false;
+  bool mustSetPin = false;
   String username = '';
   String? clientMeterId;
   int meterRev = 0;
@@ -225,6 +228,8 @@ class ServerSync {
     if (r.isNetworkError) return (error: r.error, offline: true);
     if (!r.ok) return (error: r.error, offline: false);
     final newRole = (r.body['role'] ?? '').toString();
+    mustChangePassword = r.body['mustChangePassword'] == true;
+    mustSetPin = r.body['mustSetPin'] == true;
     final newMeter = r.body['meterId'] as String?;
     final switched = newRole != role || newMeter != clientMeterId;
     role = newRole;

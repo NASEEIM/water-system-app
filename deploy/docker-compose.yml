@@ -121,7 +121,7 @@ services:
             tg=failed
             t=/tmp/dawadiya-$$stamp.dump
             if pg_dump -h dawadiya-db -U dawadiya -Fc --exclude-table-data=app_release_files \
-                 --exclude-table-data=app_releases dawadiya > "$$t" \
+                 --exclude-table-data=app_releases --exclude-table-data=assistant_chats dawadiya > "$$t" \
                && age -r "$$BACKUP_AGE_KEY" -o "$$t.age" "$$t"; then
               tgsize=$$(stat -c %s "$$t.age")
               if curl -sS --max-time 300 -F chat_id="$$TG_BACKUP_CHAT" -F document=@"$$t.age" \

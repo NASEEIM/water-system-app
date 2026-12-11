@@ -116,7 +116,8 @@ void main() {
         'deviceLabel': 'Test Phone',
       });
       expect(s, 401);
-      expect(j['error'], contains('متبقي ${9 - i}'));
+      // نفس رد الاسم الموجود بالضبط (ما ينكشف إن الاسم مو موجود)
+      expect(j['error'], contains('متبقي ${9 - i < 4 ? 9 - i : 4}'));
     }
     var (s, j) = await call('POST', '/api/auth/login',
         body: {'type': 'staff', 'username': 'ghost', 'password': 'x', 'deviceId': 'dev-bad'});
@@ -207,7 +208,10 @@ void main() {
     final r1 = await cmd(staff, 'record_reading',
         {'meterId': meterId, 'month': jan, 'reading': 10}, opId: id);
     expect(r1['replayed'], isFalse);
-    final doc = r1['meter']['doc'] as Map<String, dynamic>;
+    // رد المحصّل بدون مبالغ، فنقرأ العداد من حساب الإدارة
+    expect((r1['meter']['doc'] as Map).containsKey('customMonthAmounts'), isFalse);
+    final doc = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter']
+        as Map<String, dynamic>;
     expect((doc['customMonthAmounts'] as Map)[jan], 1500);
     expect((doc['monthUnitPrices'] as Map)[jan], 150);
     expect(((doc['monthCollectors'] as Map)[jan] as Map)['name'], 'علي المحصل');
@@ -442,7 +446,9 @@ void main() {
     expect((r['meter']['doc']['meterCarryOverConsumption'] as Map)[feb], 4);
     final rr = await cmd(staff, 'record_reading', {'meterId': meterId, 'month': feb, 'reading': 6});
     // (14-10) + (6-0) = 10 وحدات × 150
-    expect((rr['meter']['doc']['customMonthAmounts'] as Map)[feb], 1500);
+    expect((rr['meter']['doc'] as Map).containsKey('customMonthAmounts'), isFalse);
+    final full = (await call('GET', '/api/meters/$meterId', token: admin)).$2['meter'] as Map;
+    expect((full['customMonthAmounts'] as Map)[feb], 1500);
   });
 
   test('السجل: سليم، ولا يقبل التعديل، وأي تلاعب مباشر يُكشف', () async {
@@ -878,6 +884,25 @@ void main() {
       final hasToolResult = last['content'] is List &&
           (last['content'] as List).any((c) => (c as Map)['type'] == 'tool_result');
       final toolNames = [for (final t in (body['tools'] as List? ?? const [])) (t as Map)['name']];
+      // سؤال اختبار: «أداة:اسم» يطلب الأداة هذي بالاسم
+      final q = last['content'];
+      if (q is String && q.startsWith('أداة:') && !hasToolResult) {
+        final name = q.substring(5).trim();
+        if (!toolNames.contains(name)) {
+          return Response.ok(jsonEncode({
+            'stop_reason': 'end_turn',
+            'content': [
+              {'type': 'text', 'text': 'ما عندي الأداة $name'}
+            ],
+          }));
+        }
+        return Response.ok(jsonEncode({
+          'stop_reason': 'tool_use',
+          'content': [
+            {'type': 'tool_use', 'id': 'tu9', 'name': name, 'input': <String, dynamic>{}},
+          ],
+        }));
+      }
       if (toolNames.isNotEmpty && !hasToolResult) {
         final client = toolNames.contains('create_report');
         return Response.ok(jsonEncode({
@@ -910,7 +935,7 @@ void main() {
     final h3 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
             assistant: Assistant(AssistantConfig(
                 apiKey: 'test-key-1234567890', baseUrl: 'http://127.0.0.1:${fake.port}',
-                clientDailyLimit: 3)))
+                clientDailyLimit: 4)))
         .handler;
     Future<(int, Map<String, dynamic>)> ask(String token, String q) async {
       final res = await h3(Request('POST', Uri.parse('http://localhost/api/assistant'),
@@ -948,7 +973,8 @@ void main() {
     seen.clear();
     (s, j) = await ask(cl, 'ما فيه موية، أبي أبلغ');
     expect(s, 200, reason: '$j');
-    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']], ['create_report']);
+    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']],
+        ['create_report', 'my_deposits', 'my_reports']);
     final sys = seen.first['system'] as String;
     expect(sys.contains('مساعد1'), isTrue);
     expect(sys.contains('سري2'), isFalse);
@@ -985,6 +1011,63 @@ void main() {
     expect(stJ['enabled'], isTrue);
     expect(stJ['remaining'], 49);
 
+    // المسؤول ما يشوف أي شي يخص المالك، والمالك يشوف كل شي
+    toolOut.clear();
+    expect((await ask(admin, 'أداة:activity_log')).$1, 200);
+    expect(toolOut.last.contains('"role":"owner"'), isFalse, reason: toolOut.last);
+    expect((await ask(owner, 'أداة:activity_log')).$1, 200);
+    expect(toolOut.last.contains('"role":"owner"'), isTrue);
+    expect((await ask(admin, 'أداة:team')).$1, 200);
+    expect(toolOut.last.contains('ownerLoggedInOn'), isFalse);
+    expect(toolOut.last.contains('"admins"'), isFalse);
+    expect((await ask(owner, 'أداة:team')).$1, 200);
+    expect(toolOut.last.contains('ownerLoggedInOn'), isTrue);
+    // المحصّل ما عنده أدوات الإدارة أبداً
+    final (_, noTool) = await ask(staff, 'أداة:wallet_deposits');
+    expect('${noTool['answer']}', contains('ما عندي'));
+    // العميل ما عنده أدوات الإدارة
+    final (_, noTool2) = await ask(cl, 'أداة:list_meters');
+    expect('${noTool2['answer']}', contains('ما عندي'));
+    // أدوات الإدارة الجديدة تشتغل
+    expect((await ask(admin, 'أداة:list_meters')).$1, 200);
+    expect(toolOut.last, contains('9201'));
+    expect((await ask(admin, 'أداة:collectors_performance')).$1, 200);
+    expect((await ask(admin, 'أداة:wallet_deposits')).$1, 200);
+    expect((await ask(admin, 'أداة:announcements_list')).$1, 200);
+    // المالك بدون حد
+    final ownerSt = await h3(Request('GET', Uri.parse('http://localhost/api/assistant'),
+        headers: {'authorization': 'Bearer $owner'}));
+    final ownerJ = jsonDecode(await ownerSt.readAsString()) as Map;
+    expect(ownerJ['unlimited'], isTrue);
+    expect(ownerJ['remaining'], isNull);
+
+    // المحادثة تنحفظ في الحساب (سؤال وجواب)، وتنمسح بزر «محادثة جديدة»
+    Future<(int, Map<String, dynamic>)> ask2(String token, String q) async {
+      final res = await h3(Request('POST', Uri.parse('http://localhost/api/assistant'),
+          body: jsonEncode({'question': q}),
+          headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'}));
+      return (res.statusCode, jsonDecode(await res.readAsString()) as Map<String, dynamic>);
+    }
+
+    final (hs, _) = await ask2(owner, 'سؤال محفوظ');
+    expect(hs, 200);
+    var hist = jsonDecode(await (await h3(Request('GET', Uri.parse('http://localhost/api/assistant'),
+            headers: {'authorization': 'Bearer $owner'})))
+        .readAsString()) as Map;
+    expect((hist['history'] as List).length, 2);
+    expect((hist['history'] as List).first['text'], 'سؤال محفوظ');
+    // المسؤول ما يشوف محادثة المالك
+    hist = jsonDecode(await (await h3(Request('GET', Uri.parse('http://localhost/api/assistant'),
+            headers: {'authorization': 'Bearer $admin'})))
+        .readAsString()) as Map;
+    expect((hist['history'] as List), isEmpty);
+    await h3(Request('POST', Uri.parse('http://localhost/api/assistant/clear'),
+        body: '{}', headers: {'content-type': 'application/json', 'authorization': 'Bearer $owner'}));
+    hist = jsonDecode(await (await h3(Request('GET', Uri.parse('http://localhost/api/assistant'),
+            headers: {'authorization': 'Bearer $owner'})))
+        .readAsString()) as Map;
+    expect((hist['history'] as List), isEmpty);
+
     // الحد اليومي للعميل
     expect((await ask(cl, 'ثاني')).$1, 200);
     expect((await ask(cl, 'ثالث')).$1, 200);
@@ -1006,7 +1089,9 @@ void main() {
     final r2 = await cmd(staff, 'record_reading', {'meterId': 'M-inv-b', 'month': jan, 'reading': 5});
     final r3 = await cmd(admin, 'record_reading', {'meterId': 'M-inv-a', 'month': feb, 'reading': 9});
     expect((r1['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5000');
-    expect((r2['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5001');
+    expect(r2['ok'], isTrue);
+    final b2 = (await call('GET', '/api/meters/M-inv-b', token: admin)).$2['meter'] as Map;
+    expect((b2['monthInvoiceNumbers'] as Map)[jan], '5001');
     expect((r3['meter']['doc']['monthInvoiceNumbers'] as Map)[feb], '5002');
     // الرسوم على نفس الشهر ما تغيّر رقمه
     final f = await cmd(admin, 'set_month_fees',

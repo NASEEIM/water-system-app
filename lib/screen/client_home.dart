@@ -440,6 +440,28 @@ extension _ClientHomePart on _DawadiyaControllerScreenState {
                   subtitle: 'كم باقي في مربعك، وين عداد، كم قريت اليوم',
                   onTap: _openAssistant,
                 ),
+              // العميل: المساعد والبلاغات
+              if (_session?.role == UserRoleType.client &&
+                  _session?.clientMeter != null) ...[
+                SettingsTile(
+                  icon: Icons.smart_toy_outlined,
+                  title: 'المساعد الذكي 🤖',
+                  subtitle: 'اسأل عن فواتيرك ومتأخراتك، أو بلّغ عن مشكلة',
+                  onTap: _openAssistant,
+                ),
+                SettingsTile(
+                  icon: Icons.report_problem_outlined,
+                  title: 'رفع بلاغ',
+                  subtitle: 'انقطاع، تسريب، عطل عداد، اعتراض على فاتورة',
+                  onTap: () => _newReportDialog(_session!.clientMeter!),
+                ),
+                SettingsTile(
+                  icon: Icons.assignment_outlined,
+                  title: 'بلاغاتي',
+                  subtitle: 'حالة بلاغاتك ورد الإدارة',
+                  onTap: _openMyReports,
+                ),
+              ],
               SettingsTile(
                 icon: Icons.chat,
                 title: 'واتساب المشروع',

@@ -22,6 +22,8 @@ class AssistantScreen extends StatefulWidget {
     this.avatar,
     this.remaining,
     this.limit,
+    this.unlimited = false,
+    this.history = const [],
   });
 
   final DawadiyaApiClient api;
@@ -30,6 +32,9 @@ class AssistantScreen extends StatefulWidget {
   final ImageProvider? avatar;
   final int? remaining;
   final int? limit;
+  final bool unlimited;
+  // المحادثة المحفوظة في الحساب (آخر 12 ساعة)
+  final List<Map<String, dynamic>> history;
 
   @override
   State<AssistantScreen> createState() => _AssistantScreenState();
@@ -39,7 +44,9 @@ class _Msg {
   final bool mine;
   final String text;
   final DateTime at;
-  _Msg(this.mine, this.text) : at = DateTime.now();
+  // انسأل من جهاز ثاني (يبين لو أحد استخدم الحساب)
+  final String? otherDevice;
+  _Msg(this.mine, this.text, {DateTime? at, this.otherDevice}) : at = at ?? DateTime.now();
 }
 
 class _Suggestion {
@@ -66,8 +73,50 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   void initState() {
     super.initState();
-    _remaining = widget.remaining;
-    _limit = widget.limit;
+    _remaining = widget.unlimited ? null : widget.remaining;
+    _limit = widget.unlimited ? null : widget.limit;
+    for (final h in widget.history) {
+      final t = (h['text'] ?? '').toString();
+      if (t.isEmpty) continue;
+      _messages.add(_Msg(
+        h['mine'] == true,
+        t,
+        at: DateTime.tryParse((h['at'] ?? '').toString())?.toLocal(),
+        otherDevice: h['otherDevice'] == true
+            ? ((h['device'] ?? '').toString().isEmpty ? 'جهاز آخر' : h['device'].toString())
+            : null,
+      ));
+    }
+    if (_messages.isNotEmpty) _toBottom();
+  }
+
+  Future<void> _newChat() async {
+    if (_messages.isEmpty || _busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('محادثة جديدة'),
+          content: const Text('تنمسح المحادثة الحالية من حسابك وتبدأ من جديد.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('ابدأ جديد')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final r = await widget.api.clearAssistant();
+    if (!mounted) return;
+    if (!r.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(r.isNetworkError ? 'ما فيه اتصال، جرّب مرة ثانية.' : r.error),
+        backgroundColor: DawadiyaColors.danger,
+      ));
+      return;
+    }
+    setState(() => _messages.clear());
   }
 
   String get _roleLabel => switch (widget.role) {
@@ -132,14 +181,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _ctrl.clear();
     });
     _toBottom();
-    final r = await widget.api.askAssistant([
-      for (final m in _messages) {'role': m.mine ? 'user' : 'assistant', 'content': m.text}
-    ]);
+    final r = await widget.api.askAssistantQuestion(q);
     if (!mounted) return;
     setState(() {
       _busy = false;
       final rem = r.body['remaining'];
       final lim = r.body['limit'];
+      if (r.body['unlimited'] == true) {
+        _remaining = null;
+        _limit = null;
+      }
       if (rem is num) _remaining = rem.toInt();
       if (lim is num) _limit = lim.toInt();
       if (r.ok) {
@@ -176,10 +227,19 @@ class _AssistantScreenState extends State<AssistantScreen> {
     super.dispose();
   }
 
+  /// «9:18 م» (بدون صفر قدام الساعة)، ولو مو اليوم: «أمس 9:18 م» أو اسم اليوم
   String _time(DateTime t) {
     final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
     final m = t.minute.toString().padLeft(2, '0');
-    return '${h.toString().padLeft(2, '0')}:$m ${t.hour < 12 ? 'ص' : 'م'}';
+    final clock = '$h:$m ${t.hour < 12 ? 'ص' : 'م'}';
+    final now = DateTime.now();
+    final d0 = DateTime(now.year, now.month, now.day);
+    final d1 = DateTime(t.year, t.month, t.day);
+    final days = d0.difference(d1).inDays;
+    if (days <= 0) return clock;
+    if (days == 1) return 'أمس $clock';
+    const names = ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+    return '${names[t.weekday - 1]} $clock';
   }
 
   // ------------------------------------------------------------------ build
@@ -265,6 +325,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 ],
               ),
             ),
+            if (_messages.isNotEmpty)
+              IconButton(
+                tooltip: 'محادثة جديدة',
+                onPressed: _busy ? null : _newChat,
+                icon: const Icon(Icons.add_comment_rounded, color: Colors.white),
+              ),
             if (_remaining != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -365,6 +431,25 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         const SizedBox(width: 4),
                         const Icon(Icons.done_all, size: 15, color: Color(0xFF90CAF9)),
                       ]),
+                      if (m.otherDevice != null) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFB74D).withOpacity(0.25),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Icon(Icons.devices_other, size: 13, color: Color(0xFFFFE0B2)),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text('من ${m.otherDevice}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Color(0xFFFFE0B2), fontSize: 11)),
+                            ),
+                          ]),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -619,9 +704,24 @@ class _RichAnswer {
 
   static List<Widget> build(String text) {
     final out = <Widget>[];
-    for (final raw in text.trim().split('\n')) {
-      final line = raw.trimRight();
+    final lines = text.trim().split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trimRight();
       final t = line.trim();
+      // جدول ماركداون: سطور متتالية تبدأ بـ |
+      if (t.startsWith('|')) {
+        final block = <String>[];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          block.add(lines[i].trim());
+          i++;
+        }
+        i--;
+        final table = _table(block);
+        if (table != null) {
+          out.add(table);
+          continue;
+        }
+      }
       if (t.isEmpty) {
         out.add(const SizedBox(height: 6));
         continue;
@@ -679,6 +779,80 @@ class _RichAnswer {
           : Padding(padding: const EdgeInsets.only(bottom: 2), child: para));
     }
     return out;
+  }
+
+  static List<String> _cells(String row) {
+    var r = row.trim();
+    if (r.startsWith('|')) r = r.substring(1);
+    if (r.endsWith('|')) r = r.substring(0, r.length - 1);
+    return [for (final c in r.split('|')) c.trim()];
+  }
+
+  /// جدول بنفس ألوان الشاشة: رأس أزرق متدرّج، صفوف بالتناوب، وسطر الإجمالي مميز
+  static Widget? _table(List<String> block) {
+    final rows = <List<String>>[];
+    for (final r in block) {
+      final cells = _cells(r);
+      // سطر الفاصل |---|:---:|
+      if (cells.every((c) => RegExp(r'^:?-{2,}:?$').hasMatch(c.replaceAll(' ', '')))) continue;
+      rows.add(cells);
+    }
+    if (rows.length < 2) return null;
+    final cols = rows.map((r) => r.length).reduce((a, b) => a > b ? a : b);
+    List<String> pad(List<String> r) => [...r, for (var k = r.length; k < cols; k++) ''];
+    bool isTotal(List<String> r) =>
+        r.any((c) => c.contains('الإجمالي') || c.contains('المجموع') || c.contains('إجمالي'));
+    Widget cell(String txt, {bool head = false, bool total = false, bool first = false}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: Text.rich(
+            TextSpan(children: _spans(txt, bold: head || total)),
+            textAlign: first ? TextAlign.start : TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.35,
+              color: head ? Colors.white : (total ? _blue : _navy),
+            ),
+          ),
+        );
+    final header = pad(rows.first);
+    final body = rows.skip(1).map(pad).toList();
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 6),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFC9DDF4)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Table(
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        columnWidths: {0: const FlexColumnWidth(1.35)},
+        children: [
+          TableRow(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [Color(0xFF1E88E5), Color(0xFF1565C0), _navy]),
+            ),
+            children: [
+              for (var k = 0; k < cols; k++) cell(header[k], head: true, first: k == 0)
+            ],
+          ),
+          for (var r = 0; r < body.length; r++)
+            TableRow(
+              decoration: BoxDecoration(
+                color: isTotal(body[r])
+                    ? const Color(0xFFE3F0FD)
+                    : (r.isEven ? Colors.white : const Color(0xFFF3F8FE)),
+                border: isTotal(body[r])
+                    ? const Border(top: BorderSide(color: Color(0xFF90CAF9), width: 1.2))
+                    : null,
+              ),
+              children: [
+                for (var k = 0; k < cols; k++)
+                  cell(body[r][k], total: isTotal(body[r]), first: k == 0)
+              ],
+            ),
+        ],
+      ),
+    );
   }
 
   static Widget _listRow({required Widget lead, required String text}) => Container(
