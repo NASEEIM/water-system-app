@@ -1184,9 +1184,9 @@ class DawadiyaApi {
     final store = await _loadStore(tx, lock: true);
     final m = await _loadMeter(tx, id, lock: true);
     final oldReading = m.monthCurrentReadings[month];
-    // المحصّل يسجل الشهور الجديدة بس: القراءة بعد الحفظ ما تتعدل (التصحيح عند المسؤول)
-    if (c.isStaff && oldReading != null) {
-      throw ApiError(409, 'قراءة $month محفوظة وما تتعدل. لو فيه غلط كلّم المسؤول.');
+    // القراءة بعد الحفظ = فاتورة طلعت للعميل: ما تتعدل من أي أحد. الجديد للشهور الجديدة بس
+    if (oldReading != null) {
+      throw ApiError(409, 'قراءة $month محفوظة وفاتورتها طلعت للعميل، وما تتعدل.');
     }
     var phone = '';
     if (c.isStaff) {

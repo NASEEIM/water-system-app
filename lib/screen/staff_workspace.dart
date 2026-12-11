@@ -41,10 +41,9 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
     double value, {
     bool addAlert = false,
   }) async {
-    // المحصّل: القراءة بعد الحفظ ما تتعدل (التصحيح عند المسؤول)
-    if (session.role == UserRoleType.staff &&
-        meter.monthCurrentReadings.containsKey(month)) {
-      return 'قراءة $month محفوظة وما تتعدل. لو فيه غلط كلّم المسؤول.';
+    // القراءة بعد الحفظ = فاتورة طلعت للعميل: ما تتعدل من أي أحد
+    if (meter.monthCurrentReadings.containsKey(month)) {
+      return 'قراءة $month محفوظة وفاتورتها طلعت للعميل، وما تتعدل.';
     }
     // نفس قاعدة السيرفر بالضبط (من النواة المشتركة)
     final double prev = meter.previousReadingForMonth(month);
