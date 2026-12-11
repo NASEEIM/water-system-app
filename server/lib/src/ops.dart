@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dawadiya_core/dawadiya_core.dart' show formatFullTimestamp;
 import 'package:postgres/postgres.dart';
 
 /// الإعدادات من البيئة
@@ -40,12 +41,11 @@ class OpsConfig {
 /// توقيت الرياض (UTC+3 طول السنة)
 DateTime riyadhNow() => DateTime.now().toUtc().add(const Duration(hours: 3));
 
-String _two(int n) => n.toString().padLeft(2, '0');
 
 /// «2026-12-11 14:05» بتوقيت الرياض
 String riyadhStamp(DateTime utc) {
   final t = utc.toUtc().add(const Duration(hours: 3));
-  return '${t.year}-${_two(t.month)}-${_two(t.day)} ${_two(t.hour)}:${_two(t.minute)}';
+  return formatFullTimestamp(DateTime(t.year, t.month, t.day, t.hour, t.minute));
 }
 
 /// بداية يوم الرياض (00:00) لتاريخ [riyadhDay] بتوقيت UTC

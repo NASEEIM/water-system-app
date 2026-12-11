@@ -28,7 +28,7 @@ void main() {
   test('بداية يوم الرياض بتوقيت UTC', () {
     final s = riyadhDayStartUtc(DateTime.utc(2026, 12, 11, 10));
     expect(s, DateTime.utc(2026, 12, 10, 21));
-    expect(riyadhStamp(DateTime.utc(2026, 12, 10, 21, 5)), '2026-12-11 00:05');
+    expect(riyadhStamp(DateTime.utc(2026, 12, 10, 21, 5)), 'الجمعة 11-12-2026 الساعة 12:05 ص');
   });
 
   test('نص تنبيه إلغاء السداد', () {

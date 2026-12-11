@@ -100,14 +100,20 @@ const List<String> kArabicWeekdays = [
   'الأحد',
 ];
 
+/// «9:00 م» أو «5:01 ص» (بدون صفر قدام الساعة)
+String formatClock12(DateTime dt) {
+  final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final mm = dt.minute.toString().padLeft(2, '0');
+  return '$h:$mm ${dt.hour < 12 ? 'ص' : 'م'}';
+}
+
+/// «السبت 12-12-2026 الساعة 9:00 م»: نفس الطريقة اللي يفهمها الكل
 String formatFullTimestamp(DateTime dt) {
   final dayName = kArabicWeekdays[(dt.weekday - 1).clamp(0, 6)];
   final y = dt.year.toString().padLeft(4, '0');
   final m = dt.month.toString().padLeft(2, '0');
   final d = dt.day.toString().padLeft(2, '0');
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final mm = dt.minute.toString().padLeft(2, '0');
-  return '$dayName • $y-$m-$d • $hh:$mm';
+  return '$dayName $d-$m-$y الساعة ${formatClock12(dt)}';
 }
 
 String utcGreeting() {

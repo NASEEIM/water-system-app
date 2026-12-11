@@ -309,55 +309,25 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
                     itemBuilder: (ctx, i) {
                       final m = visible[i];
                       final read = isRead(m);
-                      final place = [m.zoneName, m.squareName]
-                          .where((e) => e.trim().isNotEmpty)
-                          .join(' • ');
-                      return Card(
-                        elevation: 1.5,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
-                        child: ListTile(
-                          onTap: () => _openStaffReadingScreen(session, m, month),
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 6),
-                          leading: CircleAvatar(
-                            backgroundColor: read
+                      return _meterListCard(
+                        m,
+                        onTap: () => _openStaffReadingScreen(session, m, month),
+                        badge: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: read
                                 ? DawadiyaColors.tint(const Color(0xFFE8F5E9))
-                                : DawadiyaColors.tint(const Color(0xFFE3F2FD)),
-                            child: Icon(
-                              read ? Icons.check : Icons.speed,
-                              color: read
-                                  ? const Color(0xFF2E7D32)
-                                  : kDawadiyaBlue,
-                            ),
+                                : DawadiyaColors.tint(const Color(0xFFFFF3E0)),
+                            borderRadius: BorderRadius.circular(20),
                           ),
-                          title: Text(m.clientName,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: kDawadiyaNavy)),
-                          subtitle: Text(
-                              'عداد ${m.meterNumber}${place.isEmpty ? '' : ' • $place'}'),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: read
-                                  ? DawadiyaColors.tint(const Color(0xFFE8F5E9))
-                                  : DawadiyaColors.tint(const Color(0xFFFFF3E0)),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              read
-                                  ? 'قُرئ: ${m.monthCurrentReadings[month]!.toStringAsFixed(0)}'
-                                  : 'لم يُقرأ',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.bold,
-                                color: read
-                                    ? const Color(0xFF2E7D32)
-                                    : const Color(0xFFE65100),
-                              ),
+                          child: Text(
+                            read
+                                ? 'قُرئ ${m.monthCurrentReadings[month]!.toStringAsFixed(0)}'
+                                : 'لم يُقرأ',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: read ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
                             ),
                           ),
                         ),

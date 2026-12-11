@@ -58,7 +58,24 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
         Expanded(
           child: idx == 3
               ? content
-              : Container(
+              : idx == 0
+                  // العدادات: خلفية فاتحة كاملة والبطاقات طايرة عليها (بدون الحاوية)
+                  ? Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            DawadiyaColors.tint(const Color(0xFFEFF6FF)),
+                            DawadiyaColors.tint(const Color(0xFFE1EEFB)),
+                          ],
+                        ),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: content,
+                    )
+                  : Container(
                   margin: const EdgeInsets.fromLTRB(8, 0, 8, 92),
                   decoration: BoxDecoration(
                     color: DawadiyaColors.panel,
