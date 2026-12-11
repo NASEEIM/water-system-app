@@ -398,6 +398,8 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
   }
 
   Widget _buildAuditTab() {
+    // مربوط بالسيرفر: السجل الجديد من كل الأجهزة (أقسام وعدد وفلترة بالأيام)
+    if (_serverAudit) return _buildServerAuditTab();
     if (!_auditSections.containsKey(_auditSectionFilter)) {
       _auditSectionFilter = 'الكل';
     }

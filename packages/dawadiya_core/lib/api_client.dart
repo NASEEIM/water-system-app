@@ -178,8 +178,20 @@ class DawadiyaApiClient {
   /// ينتظر لين يصير تغيير في السيرفر (أو 25 ثانية)
   Future<ApiResponse> changes({required String since, int wait = 25}) =>
       _send('GET', '/api/changes', query: {'since': since, 'wait': '$wait'});
-  Future<ApiResponse> events({int limit = 100}) =>
-      _send('GET', '/api/events', query: {'limit': '$limit'});
+  Future<ApiResponse> events({
+    int limit = 100,
+    DateTime? from,
+    DateTime? to,
+    List<String> types = const [],
+    String q = '',
+  }) =>
+      _send('GET', '/api/events', query: {
+        'limit': '$limit',
+        if (from != null) 'from': from.toUtc().toIso8601String(),
+        if (to != null) 'to': to.toUtc().toIso8601String(),
+        if (types.isNotEmpty) 'types': types.join(','),
+        if (q.trim().isNotEmpty) 'q': q.trim(),
+      });
   Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');
 
   Future<List<int>?> depositImage(String id) async {

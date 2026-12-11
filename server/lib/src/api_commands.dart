@@ -134,7 +134,8 @@ extension CommandsApi on DawadiyaApi {
             'role': r[3],
             'type': r[4],
             'meterId': r[5],
-            'payload': jsonDecode(r[6] as String),
+            // نسخة العداد المحذوف (فيها بيانات حساسة) ما تطلع في السجل
+            'payload': (jsonDecode(r[6] as String) as Map<String, dynamic>)..remove('snapshot'),
             'atIso': (r[7] as DateTime).toUtc().toIso8601String(),
           }
       ],
