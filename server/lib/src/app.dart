@@ -467,8 +467,8 @@ class DawadiyaApi {
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(
               jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-          if (!m.isArchived &&
-              m.clientName.trim() == name &&
+          // العميل المؤرشف يدخل عادي: يشوف فواتيره ويشحن ويسدد (الأرشفة تشيله من المحصّل بس)
+          if (m.clientName.trim() == name &&
               PasswordSecurityUtil.verifyPassword(password, m.password)) {
             role = 'client';
             displayName = m.clientName;
@@ -1224,7 +1224,6 @@ class DawadiyaApi {
     final fromWallet = b['fromWallet'] == true;
     final method = fromWallet ? 'wallet' : _str(b, 'method', required: false);
     final m = await _loadMeter(tx, id, lock: true);
-    if (m.isArchived) throw ApiError(409, 'العداد مؤرشف.');
     final List<Map<String, dynamic>> parts;
     try {
       parts = m.applyPayment(amount,
@@ -1298,8 +1297,6 @@ class DawadiyaApi {
     m.isArchived = true;
     m.archivedAt = DateTime.now().toUtc().toIso8601String();
     m.archivedBy = c.actorLabel;
-    // العميل المؤرشف يطلع من التطبيق (ما يقدر يدخل ولا يرسل طلبات بجلسته القديمة)
-    await _revokeAll(tx, 'client', m.meterNumber);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -1727,15 +1724,23 @@ class DawadiyaApi {
 
   // ------------------------------------------------------- assistant
 
-  Future<Response> _assistantStatus(Request req, TokenClaims c) async =>
-      _json({'ok': true, 'enabled': assistant?.config.enabled == true && !c.isStaff});
+  Future<Response> _assistantStatus(Request req, TokenClaims c) async {
+    final a = assistant;
+    final on = a?.config.enabled == true;
+    final key = '${c.role}:${c.username}';
+    return _json({
+      'ok': true,
+      'enabled': on,
+      if (on) 'remaining': a!.remaining(key, c.role),
+      if (on) 'limit': a!.limitFor(c.role),
+    });
+  }
 
   Future<Response> _assistantAsk(Request req, TokenClaims c) async {
     final a = assistant;
     if (a == null || !a.config.enabled) {
       throw ApiError(503, 'المساعد الذكي غير مفعّل للحين.');
     }
-    if (c.isStaff) throw ApiError(403, 'المساعد للعملاء والإدارة.');
     final b = await _body(req);
     final raw = b['messages'];
     if (raw is! List || raw.isEmpty) throw ApiError(400, 'اكتب سؤالك.');
@@ -1753,8 +1758,9 @@ class DawadiyaApi {
       msgs.removeAt(0);
     }
     if (msgs.isEmpty || msgs.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
-    if (!a.takeQuota('${c.role}:${c.username}', c.isAdmin)) {
-      throw ApiError(429, 'خلصت أسئلة اليوم، جرّب بكرة.');
+    final quotaKey = '${c.role}:${c.username}';
+    if (!a.takeQuota(quotaKey, c.role)) {
+      throw ApiError(429, 'خلصت أسئلة اليوم (${a.limitFor(c.role)} سؤال)، جرّب بكرة.');
     }
 
     final store = await _loadStore(pool);
@@ -1771,7 +1777,27 @@ class DawadiyaApi {
     List<Map<String, dynamic>> tools;
     Future<Map<String, dynamic>> Function(String, Map<String, dynamic>) runTool;
     var filedReport = false;
-    if (c.isClient) {
+    if (c.isStaff) {
+      final rows = await pool.execute('SELECT doc::text FROM meters');
+      final meters = [
+        for (final r in rows)
+          MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
+      ].where((m) => !m.isArchived).toList();
+      // بداية اليوم بتوقيت الرياض
+      final riyadh = now.add(const Duration(hours: 3));
+      final dayStart = DateTime.utc(riyadh.year, riyadh.month, riyadh.day)
+          .subtract(const Duration(hours: 3));
+      final cnt = await pool.execute(
+        Sql.named("SELECT count(*) FROM events WHERE type = 'record_reading' "
+            'AND role = @r AND actor = @a AND at >= @d'),
+        parameters: {'r': c.role, 'a': c.actorLabel, 'd': dayStart},
+      );
+      final data = StaffAssistantData(meters, readingsToday: (cnt.first[0] as int?) ?? 0);
+      system = Assistant.systemPrompt(
+          role: 'staff', today: today, store: store, announcements: anns);
+      tools = StaffAssistantData.tools;
+      runTool = (name, input) async => data.runTool(name, input);
+    } else if (c.isClient) {
       final m = await _loadMeter(pool, c.meterId!);
       final mine = AssistantData([m], store);
       system = Assistant.systemPrompt(
@@ -1846,8 +1872,15 @@ class DawadiyaApi {
       final answer =
           await a.ask(system: system, messages: msgs, tools: tools, runTool: runTool);
       if (filedReport) _bumpChanges();
-      return _json({'ok': true, 'answer': answer});
+      return _json({
+        'ok': true,
+        'answer': answer,
+        'remaining': a.remaining(quotaKey, c.role),
+        'limit': a.limitFor(c.role),
+      });
     } on AssistantError catch (e) {
+      // المساعد ما رد: السؤال ما ينحسب
+      a.refund(quotaKey);
       throw ApiError(e.status, e.message);
     }
   }
@@ -1957,8 +1990,7 @@ class DawadiyaApi {
         known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-          if (!m.isArchived &&
-              m.clientName.trim() == name &&
+          if (m.clientName.trim() == name &&
               m.recoveryCode.isNotEmpty &&
               PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) {
             meter = m;
@@ -2054,7 +2086,7 @@ class DawadiyaApi {
       );
       if (r.isEmpty) return;
       final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-      if (m.isArchived || m.clientName.trim() != name) return;
+      if (m.clientName.trim() != name) return;
       final open = await tx.execute(
         Sql.named('''
           SELECT 1 FROM reports WHERE meter_id = @m AND status <> 'resolved'

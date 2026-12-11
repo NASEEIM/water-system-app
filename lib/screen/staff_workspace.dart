@@ -94,7 +94,9 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
           previousReadingMonth: meter.previousReadingMonthLabel(month),
           existingReading: meter.monthCurrentReadings[month],
           carriedConsumption: meter.meterCarryOverConsumption[month] ?? 0,
-          isLocked: meter.isMonthReadingLocked(month),
+          // القراءة بعد الحفظ نهائية (فاتورتها طلعت للعميل)
+          isLocked: meter.monthCurrentReadings.containsKey(month) ||
+              meter.isMonthReadingLocked(month),
           alertAlreadyOn: meter.hasAlert(month),
           showAlertOption: false, // الموظف للقراءات فقط
           onSave: (v, alert) =>

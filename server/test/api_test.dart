@@ -869,6 +869,7 @@ void main() {
   test('المساعد الذكي: العميل يشوف بياناته بس، والإدارة بأدوات قراءة فقط', () async {
     // سيرفر Claude وهمي: يسجل الطلبات ويرد
     final seen = <Map<String, dynamic>>[];
+    final toolOut = <String>[];
     final fake = await io.serve((Request r) async {
       final body = jsonDecode(await r.readAsString()) as Map<String, dynamic>;
       seen.add(body);
@@ -886,14 +887,18 @@ void main() {
             client
                 ? {'type': 'tool_use', 'id': 'tu1', 'name': 'create_report',
                    'input': {'kind': 'outage', 'text': 'ما فيه موية من أمس'}}
-                : {'type': 'tool_use', 'id': 'tu1', 'name': 'find_customer',
-                   'input': {'query': '9201'}},
+                : toolNames.contains('find_meter')
+                    ? {'type': 'tool_use', 'id': 'tu1', 'name': 'find_meter',
+                       'input': {'query': '9201'}}
+                    : {'type': 'tool_use', 'id': 'tu1', 'name': 'find_customer',
+                       'input': {'query': '9201'}},
           ],
         }));
       }
       final toolText = hasToolResult
           ? ((last['content'] as List).first as Map)['content'] as String
           : '';
+      if (hasToolResult) toolOut.add(toolText);
       return Response.ok(jsonEncode({
         'stop_reason': 'end_turn',
         'content': [
@@ -957,8 +962,30 @@ void main() {
     final (_, mine) = await call('GET', '/api/reports', token: cl);
     expect((mine['reports'] as List).length, 1);
 
-    // الموظف ممنوع، والحد اليومي
-    expect((await ask(staff, 'x')).$1, 403);
+    // المحصّل: أدوات الميدان بس، وما يوصله أي مبلغ ولا جوال ولا سعر
+    seen.clear();
+    toolOut.clear();
+    final (st, sb) = await ask(staff, 'وين عداد 9201؟');
+    expect(st, 200, reason: '$sb');
+    expect(sb['answer'], 'جواب: لقيته');
+    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']],
+        ['reading_progress', 'find_meter', 'my_readings_today', 'zero_or_unchanged']);
+    final staffSys = seen.first['system'] as String;
+    expect(staffSys.contains('سعر الوحدة'), isFalse);
+    expect(staffSys.contains('الكريمي'), isFalse);
+    final out = toolOut.single;
+    for (final k in ['arrears', 'wallet', 'phone', 'amount', 'remainingFor', 'paid', 'unitPrice']) {
+      expect(out.contains('"$k'), isFalse, reason: 'المحصّل وصله $k: $out');
+    }
+    expect(sb['limit'], 50);
+    expect(sb['remaining'], 49);
+    final stRes = await h3(Request('GET', Uri.parse('http://localhost/api/assistant'),
+        headers: {'authorization': 'Bearer $staff'}));
+    final stJ = jsonDecode(await stRes.readAsString()) as Map;
+    expect(stJ['enabled'], isTrue);
+    expect(stJ['remaining'], 49);
+
+    // الحد اليومي للعميل
     expect((await ask(cl, 'ثاني')).$1, 200);
     expect((await ask(cl, 'ثالث')).$1, 200);
     expect((await ask(cl, 'رابع')).$1, 429);
@@ -1214,26 +1241,29 @@ void main() {
         expectStatus: 401);
     expect((await call('GET', '/api/me', token: k3)).$1, 401);
   });
-  test('الأرشيف: العميل يطلع، ما فيه قراءة ولا أرشفة مرتين، والاستعادة ترجعه', () async {
-    await cmd(owner, 'create_meter',
+  test('الأرشيف: العميل يظل يدخل ويسدد، بس ما فيه قراءة ولا أرشفة مرتين', () async {
+    final j = await cmd(owner, 'create_meter',
         {'id': 'M-arc-1', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    expect(j['meter'], isNotNull);
+    await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10});
     final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
-    expect((await call('GET', '/api/me', token: cl)).$1, 200);
 
     await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'});
-    // جلسة العميل انقفلت، وما يقدر يدخل من جديد
-    expect((await call('GET', '/api/me', token: cl)).$1, 401);
-    final (ls, lj) = await call('POST', '/api/auth/login',
-        body: {'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
-    expect(ls == 200 && lj['token'] != null, isFalse);
-    await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'}, expectStatus: 409);
-    await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10},
+    // العميل ما ينطرد، ويقدر يدخل من جديد ويشوف عداده
+    expect((await call('GET', '/api/me', token: cl)).$1, 200);
+    final cl2 = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    expect((await call('GET', '/api/meters/M-arc-1', token: cl2)).$1, 200);
+    // الإدارة تقدر تسجل سداده
+    await cmd(admin, 'pay', {'meterId': 'M-arc-1', 'amount': 5});
+    // المحصّل ما يشوفه وما يقرأ له
+    expect((await call('GET', '/api/meters/M-arc-1', token: staff)).$1, 404);
+    await cmd(staff, 'record_reading', {'meterId': 'M-arc-1', 'month': feb, 'reading': 20},
         expectStatus: 409);
+    await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'}, expectStatus: 409);
 
     await cmd(admin, 'restore_meter', {'meterId': 'M-arc-1'});
     await cmd(admin, 'restore_meter', {'meterId': 'M-arc-1'}, expectStatus: 409);
-    await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
-    await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10});
+    await cmd(staff, 'record_reading', {'meterId': 'M-arc-1', 'month': feb, 'reading': 20});
   });
 
   test('التنبيه المجدول ما يطلع للعميل قبل وقته', () async {

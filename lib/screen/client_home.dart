@@ -432,6 +432,14 @@ extension _ClientHomePart on _DawadiyaControllerScreenState {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
             children: [
+              // المحصّل: المساعد الذكي لأسئلة الميدان (الباقي، المربعات، مكان العداد)
+              if (_session?.role == UserRoleType.staff)
+                SettingsTile(
+                  icon: Icons.smart_toy_outlined,
+                  title: 'المساعد الذكي 🤖',
+                  subtitle: 'كم باقي في مربعك، وين عداد، كم قريت اليوم',
+                  onTap: _openAssistant,
+                ),
               SettingsTile(
                 icon: Icons.chat,
                 title: 'واتساب المشروع',

@@ -85,10 +85,27 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
       _showSnack('المساعد الذكي غير مفعّل للحين.', isError: true);
       return;
     }
+    final role = switch (s.role) {
+      UserRoleType.client => AssistantRole.client,
+      UserRoleType.staff => AssistantRole.staff,
+      _ => s.isOwner ? AssistantRole.owner : AssistantRole.admin,
+    };
+    // صورة المسؤول من ملفه (محفوظة في الجوال)، وغيره أول حرف من اسمه
+    ImageProvider? avatar;
+    if (role == AssistantRole.owner || role == AssistantRole.admin) {
+      final path = _store.adminAvatarPath;
+      if (path.isNotEmpty && File(path).existsSync()) avatar = FileImage(File(path));
+    }
+    final rem = st.body['remaining'];
+    final lim = st.body['limit'];
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AssistantScreen(
         api: sync.api,
-        isClient: s.role == UserRoleType.client,
+        role: role,
+        userName: s.displayName,
+        avatar: avatar,
+        remaining: rem is num ? rem.toInt() : null,
+        limit: lim is num ? lim.toInt() : null,
       ),
     ));
   }

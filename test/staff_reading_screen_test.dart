@@ -64,7 +64,7 @@ void main() {
     expect(called, isFalse);
   });
 
-  testWidgets('شهر مقفل: لا يمكن الإدخال', (tester) async {
+  testWidgets('قراءة محفوظة: للعرض بس بدون حفظ', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 2.75;
     addTearDown(tester.view.reset);
@@ -79,9 +79,12 @@ void main() {
       isLocked: true,
       onSave: (v, a) async => null,
     )));
-    expect(find.textContaining('مقفلة'), findsOneWidget);
-    final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.enabled, isFalse);
+    // القراءة المحفوظة نهائية: تطلع للعرض بس، وزر الحفظ يختفي
+    expect(find.textContaining('وما تتعدل'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('حفظ القراءة'), findsNothing);
+    expect(find.text('120'), findsOneWidget);
+    expect(find.text('20'), findsOneWidget);
   });
 
   testWidgets('الاستهلاك يشمل المرحّل من العداد القديم', (tester) async {

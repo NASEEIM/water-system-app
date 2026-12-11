@@ -469,8 +469,9 @@ void main() {
       check(s == 200, 'المسؤول يؤرشف', '$s $j');
       m.archived = true;
       stat('أرشفة');
-      (s, _) = await cmd(admin, 'pay', {'meterId': m.id, 'amount': 10});
-      check(s == 409, 'السداد على عداد مؤرشف مرفوض', 'status $s');
+      (s, _) = await cmd(staff, 'record_reading',
+          {'meterId': m.id, 'month': StaffAssistantData.currentMonth(), 'reading': 999999});
+      check(s == 409 || s == 404, 'القراءة على عداد مؤرشف مرفوضة', 'status $s');
     }
     (s, _) = await cmd(staff, 'restore_meter', {'meterId': sims[45].id});
     check(s == 403, 'الموظف ممنوع من الاسترجاع', 'status $s');
