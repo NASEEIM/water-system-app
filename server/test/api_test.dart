@@ -371,6 +371,55 @@ void main() {
     await cmd(admin, 'reject_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 409);
   });
 
+  test('إيصال واحد ما ينحسب مرتين، والمبالغ بالهللة، وحد للطلبات المنتظرة', () async {
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
+    // نفس رقم الإيصال (حتى بمسافات وحروف مختلفة) على نفس الوسيلة: مرفوض
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-1', 'amount': 100, 'channel': 'الكريمي', 'receiptLabel': 'tx-991'},
+        expectStatus: 409);
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-2', 'amount': 100, 'channel': 'الكريمي', 'receiptLabel': ' tx-991 '},
+        expectStatus: 409);
+    // نفس الرقم على وسيلة ثانية مسموح
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-3', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    // إعادة إرسال نفس الطلب (ضعف الشبكة) ما يتكرر
+    final again = await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-3', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    expect(again['deposit']['id'], 'DEP-dup-3');
+    // مبالغ غلط
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-bad-1', 'amount': 10.005, 'channel': 'جيب', 'receiptLabel': 'B1'},
+        expectStatus: 400);
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-bad-2', 'amount': 99999999, 'channel': 'جيب', 'receiptLabel': 'B2'},
+        expectStatus: 400);
+    // حد 5 طلبات منتظرة
+    for (var i = 0; i < 4; i++) {
+      await cmd(client, 'submit_deposit',
+          {'id': 'DEP-lim-$i', 'amount': 10, 'channel': 'جيب', 'receiptLabel': 'LIM-$i'});
+    }
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-lim-9', 'amount': 10, 'channel': 'جيب', 'receiptLabel': 'LIM-9'},
+        expectStatus: 429);
+    // الرفض يحرر رقم الإيصال
+    await cmd(admin, 'reject_deposit', {'depositId': 'DEP-dup-3', 'note': 'تجربة'});
+    for (var i = 0; i < 4; i++) {
+      await cmd(admin, 'reject_deposit', {'depositId': 'DEP-lim-$i'});
+    }
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-4', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    await cmd(admin, 'reject_deposit', {'depositId': 'DEP-dup-4'});
+    // سداد بأكثر من رقمين بعد الفاصلة: مرفوض
+    await cmd(admin, 'pay', {'meterId': meterId, 'amount': 1.001}, expectStatus: 400);
+  });
+
+  test('طلب كبير جداً ينرفض قبل ما يملي الذاكرة', () async {
+    final big = 'x' * (700 * 1024);
+    final (s, _) = await call('POST', '/api/auth/login', body: {'type': 'client', 'password': big});
+    expect(s, 413);
+  });
+
   test('إلغاء دفعات شهر للمالك والمسؤول (مو الموظف)، والاستعادة من الأرشيف', () async {
     await cmd(staff, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan}, expectStatus: 403);
     final c = await cmd(owner, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan});
@@ -1110,5 +1159,59 @@ void main() {
     await cmd(admin, 'restore_account', {'kind': 'admin', 'username': 'gone2'}, expectStatus: 403);
     await cmd(owner, 'restore_account', {'kind': 'admin', 'username': 'gone2'});
     await login({'type': 'admin', 'username': 'gone2', 'password': 'temp-99'});
+  });
+
+  test('المتلاعب: كلمة حالية مطلوبة، حسابات التحويل للمالك، ما فيه شهور مستقبلية، والطرد بعد تغيير الكلمة', () async {
+    // جلسة مفتوحة ما تكفي لتغيير الكلمة
+    await cmd(admin, 'change_password', {'newPassword': 'hijack-1234'}, expectStatus: 400);
+    // المسؤول يغيّر حسابات التحويل، والتغيير ينحفظ بالقديم والجديد (يوصل المالك تنبيه)
+    await cmd(admin, 'patch_settings', {'fields': {'kuraimiAccount': '111-المشروع'}});
+    final ev = await pool.execute(
+        "SELECT payload::text FROM events WHERE type = 'patch_settings' ORDER BY id DESC LIMIT 1");
+    expect(ev.first[0] as String, contains('111-المشروع'));
+    // قراءة لشهر بعيد في المستقبل (تقفل الشهور اللي قبله) مرفوضة
+    await cmd(admin, 'record_reading', {'meterId': meterId, 'month': 'ديسمبر 2030', 'reading': 999},
+        expectStatus: 400);
+    await cmd(admin, 'set_month_fees',
+        {'meterId': meterId, 'month': 'يناير 2031', 'sub': 1, 'other': 0}, expectStatus: 400);
+    // القراءة المحفوظة ما تتعدل من أي أحد (فاتورتها طلعت للعميل)
+    final ali = await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
+    final fresh = await cmd(admin, 'create_meter',
+        {'meterNumber': '7701', 'clientName': 'قراءة', 'password': '7731'});
+    final rid = fresh['meter']['id'] as String;
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50000});
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50020},
+        expectStatus: 409);
+    await cmd(admin, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50010},
+        expectStatus: 409);
+    await cmd(owner, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50010},
+        expectStatus: 409);
+    // الشهر الجديد عادي
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'ديسمبر 2026', 'reading': 50100});
+    // المالك يغيّر كلمة محصّل: جلساته تنقفل
+    await cmd(owner, 'save_staff', {
+      'staff': {'name': 'مطرود', 'employeeNumber': '78', 'username': 'kicky', 'password': '7392', 'phone': '', 'isActive': true}
+    });
+    final k1 = await login({'type': 'staff', 'username': 'kicky', 'password': '7392', 'deviceId': 'k-1'});
+    await cmd(k1, 'change_password', {'oldPassword': '7392', 'newPassword': 'kicky-77'});
+    expect((await call('GET', '/api/me', token: k1)).$1, 200);
+    await cmd(owner, 'save_staff', {
+      'staff': {'name': 'مطرود', 'employeeNumber': '78', 'username': 'kicky', 'password': 'new-temp-5', 'phone': '', 'isActive': true}
+    });
+    expect((await call('GET', '/api/me', token: k1)).$1, 401);
+    // تغيير الكلمة يطرد الجوالات الثانية بس
+    final k2 = await login({'type': 'staff', 'username': 'kicky', 'password': 'new-temp-5', 'deviceId': 'k-2'});
+    final k3 = await login({'type': 'staff', 'username': 'kicky', 'password': 'new-temp-5', 'deviceId': 'k-3'});
+    await cmd(k3, 'change_password', {'oldPassword': 'new-temp-5', 'newPassword': 'kicky-88'});
+    expect((await call('GET', '/api/me', token: k2)).$1, 401);
+    expect((await call('GET', '/api/me', token: k3)).$1, 200);
+    // تخمين الكلمة الحالية: بعد 5 أغلاط الجلسة تنقفل
+    for (var i = 0; i < 5; i++) {
+      await cmd(k3, 'change_password', {'oldPassword': 'wrong-$i', 'newPassword': 'kicky-99'},
+          expectStatus: 403);
+    }
+    await cmd(k3, 'change_password', {'oldPassword': 'kicky-88', 'newPassword': 'kicky-99'},
+        expectStatus: 401);
+    expect((await call('GET', '/api/me', token: k3)).$1, 401);
   });
 }

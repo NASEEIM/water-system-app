@@ -46,6 +46,14 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       SEED_TEST_ACCOUNTS: "false"
       PORT: "8090"
+      # تنبيهات تيليجرام (فاضية = مقفلة)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TG_SECURITY_CHAT: ${TG_SECURITY_CHAT:-}
+      TG_REPORTS_CHAT: ${TG_REPORTS_CHAT:-}
+      BACKUPS_DIR: /backups
+    volumes:
+      # يقرأ حالة النسخ الاحتياطية للتقرير اليومي (قراءة بس)
+      - ./backups:/backups:ro
     ports:
       - "127.0.0.1:8090:8090"
     cpus: "0.8"
@@ -63,7 +71,9 @@ services:
     mem_limit: 200m
     logging: *logs
 
-  # نسخة احتياطية كل يوم الساعة 3 الفجر (بتوقيت السيرفر)، ونحتفظ بآخر 30 نسخة
+  # نسخة احتياطية كل يوم الساعة 12 بالليل (بتوقيت الرياض)، ونحتفظ بآخر 30 نسخة.
+  # وإذا انضبط تيليجرام: نسخة مشفّرة (بدون ملفات APK) تنرسل لقناة النسخ.
+  # التشفير بالمفتاح العام بس، فالسيرفر نفسه ما يقدر يفتح النسخ.
   dawadiya-backup:
     image: postgres:18
     restart: unless-stopped
@@ -73,23 +83,65 @@ services:
     environment:
       PGPASSWORD: ${DB_PASSWORD}
       TZ: Asia/Riyadh
+      TG_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TG_BACKUP_CHAT: ${TG_BACKUP_CHAT:-}
+      BACKUP_AGE_KEY: ${BACKUP_AGE_PUBLIC_KEY:-}
     volumes:
       - ./backups:/backups
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        tools=off
+        if [ -n "$$TG_BOT_TOKEN" ] && [ -n "$$TG_BACKUP_CHAT" ] && [ -n "$$BACKUP_AGE_KEY" ]; then
+          if ! command -v age >/dev/null || ! command -v curl >/dev/null; then
+            apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends age curl ca-certificates >/dev/null 2>&1
+          fi
+          if command -v age >/dev/null && command -v curl >/dev/null; then tools=on; else echo "age/curl غير متوفر: نسخة تيليجرام مقفلة"; fi
+        fi
+        tg_msg() {
+          [ "$$tools" = on ] && curl -sS --max-time 30 -d chat_id="$$TG_BACKUP_CHAT" --data-urlencode text="$$1" \
+            "https://api.telegram.org/bot$$TG_BOT_TOKEN/sendMessage" >/dev/null 2>&1
+          return 0
+        }
         backup() {
-          f=/backups/dawadiya-$$(date +%Y%m%d-%H%M).dump
+          stamp=$$(date +%Y%m%d-%H%M)
+          f=/backups/dawadiya-$$stamp.dump
+          ok=false; size=0; tg=off; tgsize=0
           if pg_dump -h dawadiya-db -U dawadiya -Fc dawadiya > "$$f.part"; then
-            mv "$$f.part" "$$f" && echo "backup ok: $$f ($$(du -h "$$f" | cut -f1))"
+            mv "$$f.part" "$$f"; ok=true; size=$$(stat -c %s "$$f")
+            echo "backup ok: $$f ($$(du -h "$$f" | cut -f1))"
           else
             rm -f "$$f.part"; echo "backup FAILED"
           fi
           ls -1t /backups/dawadiya-*.dump 2>/dev/null | tail -n +31 | xargs -r rm -f
+          if [ "$$tools" = on ]; then
+            tg=failed
+            t=/tmp/dawadiya-$$stamp.dump
+            if pg_dump -h dawadiya-db -U dawadiya -Fc --exclude-table-data=app_release_files \
+                 --exclude-table-data=app_releases dawadiya > "$$t" \
+               && age -r "$$BACKUP_AGE_KEY" -o "$$t.age" "$$t"; then
+              tgsize=$$(stat -c %s "$$t.age")
+              if curl -sS --max-time 300 -F chat_id="$$TG_BACKUP_CHAT" -F document=@"$$t.age" \
+                   -F caption="💾 نسخة الداودية $$stamp (مشفّرة)" \
+                   "https://api.telegram.org/bot$$TG_BOT_TOKEN/sendDocument" | grep -q '"ok":true'; then
+                tg=ok
+              fi
+            fi
+            rm -f "$$t" "$$t.age"
+            echo "telegram: $$tg"
+          fi
+          free=$$(df -Pk /backups | awk 'NR==2{print $$4}')
+          total=$$(df -Pk /backups | awk 'NR==2{print $$2}')
+          printf '{"at":"%s","ok":%s,"file":"%s","size":%s,"telegram":"%s","telegramSize":%s,"diskFreeKB":%s,"diskTotalKB":%s}\n' \
+            "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$ok" "$$(basename "$$f")" "$$size" "$$tg" "$$tgsize" "$${free:-0}" "$${total:-0}" \
+            > /backups/status.json.tmp && mv /backups/status.json.tmp /backups/status.json
+          [ "$$ok" = true ] || tg_msg "❌ النسخة الاحتياطية فشلت ($$stamp). شيّك السيرفر."
+          [ "$$tg" = failed ] && tg_msg "⚠️ النسخة انحفظت في السيرفر بس ما انرسلت لتيليجرام ($$stamp)."
+          return 0
         }
         backup
         while true; do
-          now=$$(date +%s); next=$$(date -d 'tomorrow 03:00' +%s 2>/dev/null || echo $$((now + 86400)))
+          now=$$(date +%s); next=$$(date -d 'tomorrow 00:00' +%s 2>/dev/null || echo $$((now + 86400)))
           sleep $$((next - now))
           backup
         done

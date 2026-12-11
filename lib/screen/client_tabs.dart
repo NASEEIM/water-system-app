@@ -215,7 +215,6 @@ extension _ClientTabsPart on _DawadiyaControllerScreenState {
   Widget _buildClientProfileAndWalletTab(MeterRecord meter) {
     final phoneCtrl = TextEditingController(text: meter.phone);
     final emailCtrl = TextEditingController(text: meter.email);
-    final newPassCtrl = TextEditingController();
     final rechargeAmtCtrl = TextEditingController();
     final receiptLabelCtrl = TextEditingController();
     String rechargeChannel = 'جيب';
@@ -485,29 +484,19 @@ extension _ClientTabsPart on _DawadiyaControllerScreenState {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: newPassCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText:
-                          'كلمة مرور جديدة (اختياري لتعديل كلمة المرور)',
-                      prefixIcon: Icon(Icons.lock_reset),
-                      border: OutlineInputBorder(),
-                    ),
+                  OutlinedButton.icon(
+                    // تغيير كلمة المرور يطلب الكلمة الحالية دايماً
+                    onPressed: _session == null
+                        ? null
+                        : () => _openChangeOwnPasswordDialog(_session!),
+                    icon: const Icon(Icons.lock_reset),
+                    label: const Text('تغيير كلمة المرور'),
                   ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: () async {
                       meter.phone = phoneCtrl.text.trim();
                       meter.email = emailCtrl.text.trim();
-                      final np = newPassCtrl.text.trim();
-                      if (np.isNotEmpty) {
-                        meter.password = PasswordSecurityUtil.hashPassword(np);
-                        meter.passwordChanged = true;
-                        _sync?.send('change_password', {'newPassword': np},
-                            meterId: meter.id);
-                      }
-                      newPassCtrl.clear();
                       _addLog(
                         category: 'general',
                         monthKey: _selectedMonthFilter,

@@ -41,6 +41,10 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
     double value, {
     bool addAlert = false,
   }) async {
+    // القراءة بعد الحفظ = فاتورة طلعت للعميل: ما تتعدل من أي أحد
+    if (meter.monthCurrentReadings.containsKey(month)) {
+      return 'قراءة $month محفوظة وفاتورتها طلعت للعميل، وما تتعدل.';
+    }
     // نفس قاعدة السيرفر بالضبط (من النواة المشتركة)
     final double prev = meter.previousReadingForMonth(month);
     final double tariff = _store.defaultUnitPrice;
