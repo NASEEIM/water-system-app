@@ -1176,10 +1176,13 @@ void main() {
         {'meterId': meterId, 'month': 'يناير 2031', 'sub': 1, 'other': 0}, expectStatus: 400);
     // المحصّل ما يعدّل قراءة محفوظة، والمسؤول يقدر (ويوصل المالك تنبيه)
     final ali = await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
-    await cmd(ali, 'record_reading', {'meterId': meter2Id, 'month': 'نوفمبر 2026', 'reading': 50000});
-    await cmd(ali, 'record_reading', {'meterId': meter2Id, 'month': 'نوفمبر 2026', 'reading': 50020},
+    final fresh = await cmd(admin, 'create_meter',
+        {'meterNumber': '7701', 'clientName': 'قراءة', 'password': '7731'});
+    final rid = fresh['meter']['id'] as String;
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50000});
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50020},
         expectStatus: 409);
-    await cmd(admin, 'record_reading', {'meterId': meter2Id, 'month': 'نوفمبر 2026', 'reading': 50010});
+    await cmd(admin, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50010});
     final edit = await pool.execute(
         "SELECT payload::text FROM events WHERE type = 'record_reading' ORDER BY id DESC LIMIT 1");
     expect(edit.first[0] as String, contains('"oldReading":50000'));
