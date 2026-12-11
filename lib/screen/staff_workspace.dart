@@ -82,6 +82,11 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
 
   Future<void> _openStaffReadingScreen(
       SessionInfo session, MeterRecord meter, String month) async {
+    final left = _sync?.offlineLeft;
+    if (_isOfflineSession && left != null && left.isNegative) {
+      _showSnack('مرّت 3 أيام بدون نت. شغّل النت عشان تنرسل القراءات المحفوظة وتكمل.', isError: true);
+      return;
+    }
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => StaffReadingScreen(

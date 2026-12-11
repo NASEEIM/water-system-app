@@ -30,6 +30,7 @@ import 'excel_export.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
+import 'local_notify.dart';
 
 
 export 'package:dawadiya_core/dawadiya_core.dart';
@@ -422,6 +423,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       },
       notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
     );
+    sync.afterPull = () => _rescheduleReminders();
     sync.onSessionEnded = () async {
       if (_session == null || !mounted) return;
       await _logout();

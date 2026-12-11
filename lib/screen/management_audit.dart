@@ -81,6 +81,7 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
                         isError: true);
                     return;
                   }
+                  if (_needsNet('تغيير سعر الوحدة')) return;
                   _store.defaultUnitPrice = parsed;
     _sync?.send('set_unit_price', {'price': parsed});
                   for (final m in _store.meters) {

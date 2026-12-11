@@ -3,6 +3,7 @@ part of '../main.dart';
 
 extension _ReportsPart on _DawadiyaControllerScreenState {
   Future<void> _newReportDialog(MeterRecord meter) async {
+    if (_needsNet('رفع البلاغ')) return;
     final sync = _sync;
     if (sync == null || !sync.loggedIn) {
       _showSnack('البلاغ يحتاج الربط بالسيرفر.', isError: true);

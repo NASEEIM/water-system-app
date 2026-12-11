@@ -68,6 +68,49 @@ class ServerSync {
   String lastError = '';
   bool online = false;
 
+  /// آخر مرة وصل فيها الجوال للسيرفر: منها تنحسب مهلة العمل بدون نت
+  DateTime? lastOnlineAt;
+
+  /// تنبيهات مجدولة جاية (للتذكير المحلي)
+  List<({String title, String kind, DateTime startsAt})> upcoming = [];
+
+  /// بعد كل مزامنة ناجحة (لجدولة التذكيرات)
+  void Function()? afterPull;
+
+  /// مهلة العمل بدون نت من آخر اتصال، حسب الحساب
+  static Duration offlineWindowFor(String role) => switch (role) {
+        'staff' => const Duration(days: 3),
+        'client' => const Duration(days: 30),
+        _ => const Duration(hours: 24),
+      };
+
+  /// الوقت الباقي للعمل بدون نت (null = ما دخل من قبل على هذا الجوال)
+  Duration? get offlineLeft {
+    final at = lastOnlineAt;
+    if (at == null || role.isEmpty) return null;
+    return at.add(offlineWindowFor(role)).difference(DateTime.now());
+  }
+
+  /// الدخول بدون نت مسموح بس لنفس الحساب اللي دخل آخر مرة على هذا الجوال
+  /// بالنت، وقبل ما تخلص مهلته. (الدخول المحلي القديم انشال)
+  bool canEnterOffline({required String type, required String username}) {
+    if (!enabled) return true;
+    final sameRole = switch (type) {
+      'client' => role == 'client',
+      'staff' => role == 'staff',
+      _ => role == 'owner' || role == 'admin',
+    };
+    if (!sameRole || api.token == null) return false;
+    if (this.username.trim().toLowerCase() != username.trim().toLowerCase()) return false;
+    final left = offlineLeft;
+    return left != null && !left.isNegative;
+  }
+
+  void _markOnline() {
+    online = true;
+    lastOnlineAt = DateTime.now();
+  }
+
   late DawadiyaApiClient api = DawadiyaApiClient(baseUrl);
   SyncOutbox outbox = SyncOutbox();
 
@@ -111,6 +154,18 @@ class ServerSync {
         clientMeterId = j['clientMeterId'] as String?;
         meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
         lastSyncAt = (j['lastSyncAt'] ?? '').toString();
+        lastOnlineAt = DateTime.tryParse((j['lastOnlineAt'] ?? '').toString());
+        if (j['upcoming'] is List) {
+          upcoming = [
+            for (final e in j['upcoming'] as List)
+              if (e is Map && DateTime.tryParse('${e['startsAt']}') != null)
+                (
+                  title: '${e['title']}',
+                  kind: '${e['kind']}',
+                  startsAt: DateTime.parse('${e['startsAt']}'),
+                )
+          ];
+        }
         outbox = SyncOutbox.fromJson(j['outbox']);
         if (j['seenAnnouncements'] is List) {
           seenAnnouncements = {
@@ -163,6 +218,11 @@ class ServerSync {
         'clientMeterId': clientMeterId,
         'meterRev': meterRev,
         'lastSyncAt': lastSyncAt,
+        'lastOnlineAt': lastOnlineAt?.toIso8601String(),
+        'upcoming': [
+          for (final u in upcoming)
+            {'title': u.title, 'kind': u.kind, 'startsAt': u.startsAt.toIso8601String()}
+        ],
         'outbox': outbox.toJson(),
         'imageIds': imageIds,
         'seenAnnouncements': seenAnnouncements.toList(),
@@ -235,7 +295,7 @@ class ServerSync {
     role = newRole;
     this.username = type == 'client' ? meterNumber : username;
     clientMeterId = newMeter;
-    online = true;
+    _markOnline();
     _endedReported = false;
     if (switched) {
       meterRev = 0;
@@ -642,11 +702,18 @@ class ServerSync {
 
       final st = await api.settings();
       if (st.isNetworkError) {
+        final was = online;
         online = false;
         lastError = 'لا يوجد اتصال بالسيرفر';
+        if (was) onChanged(); // يظهر شريط «بدون نت»
         return;
       }
-      online = true;
+      if (st.isAuthError) {
+        // الجلسة انتهت: ما نمدد مهلة العمل بدون نت
+        online = true;
+      } else {
+        _markOnline();
+      }
       if (st.ok && st.body['settings'] is Map) {
         final settings = Map<String, dynamic>.from(st.body['settings'] as Map);
         final localExpenses = List<MaintenanceExpense>.from(store.maintenanceExpenses);
@@ -770,6 +837,15 @@ class ServerSync {
           for (final e in (an.body['announcements'] as List?) ?? const [])
             Announcement.fromJson(Map<String, dynamic>.from(e as Map))
         ];
+        upcoming = [
+          for (final e in (an.body['upcoming'] as List?) ?? const [])
+            if (e is Map && DateTime.tryParse('${e['startsAt']}') != null)
+              (
+                title: '${e['title']}',
+                kind: '${e['kind']}',
+                startsAt: DateTime.parse('${e['startsAt']}').toLocal(),
+              )
+        ];
         changed = true;
       }
 
@@ -781,6 +857,7 @@ class ServerSync {
         onChanged();
       }
       await _saveConfig();
+      afterPull?.call();
     } catch (_) {
       lastError = 'تعذّرت المزامنة';
     } finally {

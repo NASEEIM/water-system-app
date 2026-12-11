@@ -154,6 +154,11 @@ extension AnnouncementsApi on DawadiyaApi {
     ];
     final now = DateTime.now().toUtc();
     List<Announcement> out;
+    // المجدولة خلال أسبوع: الجوال يجدول تذكيرها عنده (يطلع حتى بدون نت)
+    var upcoming = <Announcement>[];
+    bool soon(Announcement a) =>
+        a.isScheduledAt(now) &&
+        DateTime.parse(a.startsAt).toUtc().isBefore(now.add(const Duration(days: 7)));
     if (c.isAdmin) {
       out = all;
       if (!c.isOwner) {
@@ -164,9 +169,11 @@ extension AnnouncementsApi on DawadiyaApi {
       }
     } else if (c.isStaff) {
       out = [for (final a in all) if (a.toStaff && a.isActiveAt(now)) a];
+      upcoming = [for (final a in all) if (a.toStaff && soon(a)) a];
     } else {
       final m = await _loadMeter(pool, c.meterId!);
       out = [for (final a in all) if (a.isActiveAt(now) && a.targetsMeter(m)) a];
+      upcoming = [for (final a in all) if (soon(a) && a.targetsMeter(m)) a];
     }
     return _json({
       'ok': true,
@@ -174,6 +181,11 @@ extension AnnouncementsApi on DawadiyaApi {
         for (final a in out)
           if (c.isAdmin) a.toJson() else (a.toJson()..remove('createdBy')..remove('endedBy'))
       ],
+      if (!c.isAdmin)
+        'upcoming': [
+          for (final a in upcoming)
+            {'id': a.id, 'kind': a.kind, 'title': a.title, 'startsAt': a.startsAt}
+        ],
     });
   }
 

@@ -531,6 +531,7 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
   /// تسديد الفواتير من رصيد المحفظة: يختار العميل آخر شهر أو أي شهر مستحق
   /// أو الرصيد السابق، أو "تسديد الكل".
   Future<void> _openPayBillsFromWallet(MeterRecord meter) async {
+    if (_needsNet('السداد من المحفظة')) return;
     final items = meter.dueItems();
     if (items.isEmpty) {
       _showSnack('لا توجد مستحقات عليك 🎉');
@@ -687,6 +688,7 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
 
   /// خطوات الشحن: الطريقة ← المبلغ ورقم العملية والإيصال ← إرسال للمسؤول
   Future<void> _startWalletTopUp(MeterRecord meter) async {
+    if (_needsNet('شحن المحفظة')) return;
     final methods = <Map<String, String>>[
       {'name': 'جيب', 'account': _store.jaibWalletAccount, 'icon': 'wallet'},
       {'name': 'الكريمي', 'account': _store.kuraimiAccount, 'icon': 'bank'},

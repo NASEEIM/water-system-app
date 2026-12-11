@@ -25,6 +25,8 @@ dependencies:
   dawadiya_core:
     path: packages/dawadiya_core
   flutter_secure_storage: ^9.2.2
+  flutter_local_notifications: 17.2.4
+  timezone: ^0.9.4
 
 dev_dependencies:
   flutter_test:

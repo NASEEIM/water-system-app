@@ -7,6 +7,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
     MeterRecord meter,
     String month,
   ) async {
+    if (_needsNet('إلغاء السداد')) return;
     // فحص مسبق بنسخة تجريبية (القاعدة نفسها في النواة والسيرفر)
     final probe = MeterRecord.fromJson(meter.toJson());
     final probeErr = probe.cancelMonthPayments(month);
@@ -56,6 +57,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
     MeterRecord meter,
     String month,
   ) async {
+    if (_needsNet('السداد')) return;
     if (meter.isMonthPaid(month)) {
       if (session.role != UserRoleType.admin) {
         _showSnack('إلغاء السداد متاح للمسؤول فقط وليس للموظف.',
@@ -620,6 +622,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
       );
 
   Future<void> _confirmDepositSubmission(DepositReceiptSubmission sub) async {
+    if (_needsNet('تأكيد الشحن')) return;
     if (sub.status != 'قيد المراجعة') {
       _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
       return;
@@ -651,6 +654,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
   }
 
   Future<void> _rejectDepositSubmission(DepositReceiptSubmission sub) async {
+    if (_needsNet('رفض الشحن')) return;
     if (sub.status != 'قيد المراجعة') {
       _showSnack('تمت معالجة هذا الطلب مسبقاً (${sub.status}).', isError: true);
       return;

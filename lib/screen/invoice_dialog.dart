@@ -205,6 +205,7 @@ extension _InvoiceDialogPart on _DawadiyaControllerScreenState {
                             double.tryParse(subFeeCtrl.text.trim()) ?? 0;
                         final newOther =
                             double.tryParse(otherFeeCtrl.text.trim()) ?? 0;
+                        if (_needsNet('تعديل الرسوم')) return;
                         final oldTotal = meter.amountForMonth(monthLabel);
                         try {
                           // الرسوم تدخل في مبلغ فاتورة هذا الشهر
@@ -383,6 +384,7 @@ extension _InvoiceDialogPart on _DawadiyaControllerScreenState {
     MeterRecord meter,
     String activeMonth,
   ) async {
+    if (_needsNet('الأرشفة')) return;
     // المسؤول والمالك يأرشفون مباشرة؛ الحذف النهائي للمالك بس
     if (session.role != UserRoleType.admin) {
       _showSnack('أرشفة العدادات متاحة للمسؤول فقط.', isError: true);
@@ -432,6 +434,7 @@ extension _InvoiceDialogPart on _DawadiyaControllerScreenState {
     SessionInfo session,
     MeterRecord meter,
   ) async {
+    if (_needsNet('الاسترجاع من الأرشيف')) return;
     if (session.role != UserRoleType.admin) return;
     meter.isArchived = false;
     meter.archivedAt = '';

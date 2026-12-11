@@ -69,6 +69,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
   // ======================================================== المساعد الذكي
 
   Future<void> _openAssistant() async {
+    if (_needsNet('المساعد الذكي')) return;
     final sync = _sync;
     final s = _session;
     if (sync == null || !sync.loggedIn || s == null) {

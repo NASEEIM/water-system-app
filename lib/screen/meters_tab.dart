@@ -517,6 +517,7 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
 
   /// المالك فقط: تعيين كلمة مرور جديدة للعميل (تظهر له توصية التغيير بعدها)
   Future<void> _ownerResetCustomerPassword(MeterRecord m) async {
+    if (_needsNet('تغيير كلمة مرور العميل')) return;
     if (!(_session?.isOwner ?? false)) return;
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(

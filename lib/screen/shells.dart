@@ -23,7 +23,14 @@ extension _ShellsPart on _DawadiyaControllerScreenState {
     return Scaffold(
       backgroundColor: DawadiyaColors.navy,
       extendBody: true,
-      body: WaterBackground(child: SafeArea(bottom: false, child: body)),
+      body: WaterBackground(
+        child: SafeArea(
+          bottom: false,
+          child: _isOfflineSession
+              ? Column(children: [_offlineBanner(), Expanded(child: body)])
+              : body,
+        ),
+      ),
       bottomNavigationBar: DawadiyaBottomNav(
         items: items,
         index: index,

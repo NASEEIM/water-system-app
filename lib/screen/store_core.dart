@@ -69,6 +69,140 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
     if (!persistOnly) _sync?.afterLocalSave();
   }
 
+  Future<void> _askNotificationsOnce() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('notif_permission_asked') == true) return;
+      await prefs.setBool('notif_permission_asked', true);
+      await LocalNotify.requestPermission();
+    } catch (_) {}
+  }
+
+  /// يعيد جدولة تذكيرات الجوال بعد كل مزامنة (تطلع في وقتها حتى بدون نت)
+  Future<void> _rescheduleReminders() async {
+    final sync = _sync;
+    final s = _session;
+    if (sync == null || s == null) return;
+    try {
+      final now = DateTime.now();
+      if (sync.role == 'client') {
+        final meter = s.clientMeter;
+        if (meter == null) return;
+        final plan = ClientReminderPlan.build(
+          now: now,
+          unpaid: meter.totalUnpaidAmount,
+          unpaidMonths: meter.unpaidMonths,
+          upcoming: sync.upcoming,
+          money: (v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2),
+        );
+        await LocalNotify.cancelGroup(LocalNotify.clientBase, size: 20);
+        for (var i = 0; i < plan.length && i < 20; i++) {
+          await LocalNotify.schedule(LocalNotify.clientBase + i, plan[i].title, plan[i].body, plan[i].when);
+        }
+      } else {
+        // تنبيه قبل ما تخلص مهلة العمل بدون نت (يوم للمحصّل، 3 ساعات للإدارة)
+        final at = sync.lastOnlineAt;
+        if (at == null) return;
+        final end = at.add(ServerSync.offlineWindowFor(sync.role));
+        final before = sync.role == 'staff' ? const Duration(days: 1) : const Duration(hours: 3);
+        await LocalNotify.cancelGroup(LocalNotify.offlineBase, size: 5);
+        await LocalNotify.schedule(
+          LocalNotify.offlineBase,
+          'شغّل النت',
+          sync.role == 'staff'
+              ? 'باقي يوم على مهلة العمل بدون نت. افتح النت عشان تنرسل القراءات المحفوظة.'
+              : 'باقي 3 ساعات على مهلة العمل بدون نت. افتح النت عشان يتحدّث التطبيق.',
+          end.subtract(before),
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// شغّال بدون نت الحين (الحساب مربوط بالسيرفر بس الاتصال مقطوع)
+  bool get _isOfflineSession {
+    final sync = _sync;
+    return _session != null && sync != null && sync.enabled && sync.loggedIn && !sync.online;
+  }
+
+  /// العمليات المالية والحسابات والإعدادات تحتاج نت: يرجع true ويعلمه لو مقطوع
+  bool _needsNet(String what) {
+    if (!_isOfflineSession) return false;
+    _showSnack('$what يحتاج إنترنت. بدون نت تقدر تشوف البيانات وتسجّل القراءات بس.',
+        isError: true);
+    return true;
+  }
+
+  String _offlineLeftText() {
+    final left = _sync?.offlineLeft;
+    if (left == null) return '';
+    if (left.isNegative) return 'انتهت مهلة العمل بدون نت';
+    if (left.inHours >= 48) return 'باقي ${left.inDays} يوم للعمل بدون نت';
+    if (left.inHours >= 1) return 'باقي ${left.inHours} ساعة للعمل بدون نت';
+    return 'باقي ${left.inMinutes.clamp(1, 59)} دقيقة للعمل بدون نت';
+  }
+
+  Widget _offlineBlockedPage(String what) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_off_rounded, size: 54, color: Colors.white70),
+              const SizedBox(height: 12),
+              Text('$what تحتاج إنترنت',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              const Text('بدون نت تقدر تشوف العدادات وتسجّل القراءات. شغّل النت وترجع لك.',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+            ],
+          ),
+        ),
+      );
+
+  Widget _offlineBanner() {
+    final sync = _sync!;
+    final pending = sync.pending;
+    final parts = <String>[
+      if (sync.lastSyncAt.isNotEmpty) 'آخر تحديث: ${sync.lastSyncAt}',
+      if (pending > 0) '$pending عملية تنتظر النت',
+      _offlineLeftText(),
+    ].where((e) => e.isNotEmpty).join(' • ');
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E0),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF2C27B)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB26A00), size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              parts.isEmpty ? 'بدون نت' : 'بدون نت • $parts',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF7A4A00)),
+            ),
+          ),
+          InkWell(
+            onTap: () async {
+              await sync.pull();
+              if (mounted) setState(() {});
+              if (!sync.online) _showSnack('لسا ما فيه نت.', isError: true);
+            },
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.refresh_rounded, color: Color(0xFFB26A00), size: 20),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// دخول عبر السيرفر. يرجع true إذا يكمل الدخول المحلي بعده
   /// (نجح السيرفر، أو ما فيه اتصال فنكمل بالبيانات المحفوظة على الجوال).
   Future<bool> _serverLogin({
@@ -92,7 +226,34 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       clientName: clientName,
     );
     if (r.offline) {
-      _showSnack('لا يوجد اتصال بالسيرفر — دخول بالبيانات المحفوظة على الجوال.');
+      final who = type == 'client' ? meterNumber : username;
+      String? why;
+      if (!sync.canEnterOffline(type: type, username: who)) {
+        final limit = switch (type) {
+          'client' => '30 يوم',
+          'staff' => '3 أيام',
+          _ => '24 ساعة',
+        };
+        why = sync.lastOnlineAt == null || sync.role.isEmpty
+            ? 'ما فيه اتصال بالنت. أول دخول على هذا الجوال لازم يكون بالنت.'
+            : 'ما فيه اتصال بالنت. الدخول بدون نت مسموح $limit من آخر اتصال، '
+                'ولنفس الحساب اللي دخل آخر مرة على هذا الجوال. شغّل النت وسجّل الدخول.';
+      } else if (type == 'client') {
+        await _refreshBioAccounts();
+        final hasBio = _bioAccounts.any((a) => a.type == 'client' && a.meterNumber == meterNumber);
+        if (!_rememberMe && !hasBio) {
+          why = 'ما فيه اتصال بالنت. للدخول بدون نت فعّل «تذكرني» أو الدخول بالبصمة وأنت متصل.';
+        }
+      }
+      if (why != null) {
+        if (onError != null) {
+          onError(why);
+        } else {
+          _showSnack(why, isError: true);
+        }
+        return false;
+      }
+      _showSnack('بدون نت — تشتغل على آخر بيانات محفوظة، وكل شي يتحدّث لما يرجع النت.');
       return true;
     }
     if (r.error != null) {
@@ -113,6 +274,8 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       }
       return false;
     }
+    // أول دخول: نطلب إذن الإشعارات (للتذكيرات اللي تطلع حتى بدون نت)
+    _askNotificationsOnce();
     // نجح السيرفر: نثبّت كلمة المرور محلياً ليكمل الدخول بنفس خطوات التطبيق
     final hash = PasswordSecurityUtil.hashPassword(password);
     if (type == 'client') {

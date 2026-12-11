@@ -209,6 +209,9 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
   }
 
   Future<void> _logout() async {
+    // تذكيرات هذا الحساب ما تطلع لغيره على نفس الجوال
+    LocalNotify.cancelGroup(LocalNotify.clientBase, size: 20);
+    LocalNotify.cancelGroup(LocalNotify.offlineBase, size: 5);
     _clientTab = 0;
     _staffTab = 1;
     _invoiceFilter = 'all';

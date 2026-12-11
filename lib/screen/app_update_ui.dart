@@ -10,6 +10,15 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
     final r = await u.check();
     if (r == null || !mounted) return;
     setState(() {});
+    // نسخة نزلت من قبل بالخلفية: جاهزة للتثبيت على طول
+    if (u.hasUpdate && !u.mustUpdate && !_updatePromptShown && _session != null) {
+      final ready = await u.readyFile(r);
+      if (ready != null && mounted) {
+        _updatePromptShown = true;
+        await _showUpdateReady(r, ready);
+        return;
+      }
+    }
     if (u.mustUpdate) {
       await _showForcedUpdate(r);
     } else if (u.hasUpdate && !_updatePromptShown && _session != null) {
@@ -70,6 +79,8 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
     String? path;
     StateSetter? setD;
     var started = false;
+    var open = true;
+    final forced = u.mustUpdate;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -81,6 +92,11 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
             final res = await u.download(r, onProgress: (p) => setD?.call(() => progress = p));
             path = res.path;
             error = res.error;
+            if (!open) {
+              // المستخدم كمّل شغله والتنزيل خلص بالخلفية
+              if (path != null && mounted) await _showUpdateReady(r, path!);
+              return;
+            }
             if (path != null) {
               final e = await u.install(path!);
               if (e != null) error = e;
@@ -104,6 +120,13 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
                   LinearProgressIndicator(value: progress > 0 ? progress : null),
                   const SizedBox(height: 10),
                   Text('${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%'),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'تقدر تطلع من التطبيق، التنزيل يكمل ويظهر في الإشعارات. '
+                    'ولو انقطع النت يكمل من حيث وقف.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFF5B6B7A)),
+                  ),
                 ],
                 if (done)
                   const Text(
@@ -113,6 +136,15 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
               ],
             ),
             actions: [
+              if (error == null && !done && !forced)
+                TextButton(
+                  onPressed: () {
+                    open = false;
+                    Navigator.pop(ctx);
+                    _showSnack('التحديث ينزل بالخلفية، بنعلمك لما يجهز.');
+                  },
+                  child: const Text('كمّل بالخلفية'),
+                ),
               if (error != null || done)
                 TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
               if (error != null)
@@ -133,6 +165,27 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
         );
       }),
     );
+  }
+
+  Future<void> _showUpdateReady(AppReleaseInfo r, String path) async {
+    final u = _updater;
+    if (u == null || !mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.download_done_rounded, size: 40, color: Color(0xFF2E7D32)),
+        title: const Text('التحديث جاهز للتثبيت'),
+        content: const Text('نزل التحديث كامل. اضغط «تثبيت» ثم «فتح». بياناتك تبقى مثل ما هي.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تثبيت')),
+        ],
+      ),
+    );
+    if (go == true) {
+      final e = await u.install(path);
+      if (e != null) _showSnack(e, isError: true);
+    }
   }
 
   /// للمالك: النسخ الجاهزة على السيرفر، ونشرها للكل

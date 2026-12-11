@@ -232,7 +232,10 @@ extension ReleasesApi on DawadiyaApi {
   }
 
   Future<Response> _appApk(Request req, String code) async {
-    if (_rateLimited('apk', _clientIp(req), 8, const Duration(hours: 1))) {
+    // التكملة بعد انقطاع النت (Range) ما تنحسب تحميل جديد
+    final range = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(req.headers['range']?.trim() ?? '');
+    final from = range == null ? 0 : int.parse(range.group(1)!);
+    if (from == 0 && _rateLimited('apk', _clientIp(req), 8, const Duration(hours: 1))) {
       return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
     }
     final c = int.tryParse(code) ?? -1;
@@ -243,11 +246,25 @@ extension ReleasesApi on DawadiyaApi {
     final f = r.isEmpty ? null : await _releaseFile(pool, c, req.url.queryParameters['abi'] ?? '');
     if (f == null) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
     final apk = f.apk;
-    return Response.ok(apk, headers: {
+    final headers = {
       'content-type': 'application/vnd.android.package-archive',
-      'content-length': '${apk.length}',
       'content-disposition': 'attachment; filename="dawadiya-$code.apk"',
-    });
+      'accept-ranges': 'bytes',
+      'etag': '"${f.sha256}"',
+    };
+    if (range != null) {
+      final endRaw = range.group(2)!;
+      final end = endRaw.isEmpty ? apk.length - 1 : min(int.parse(endRaw), apk.length - 1);
+      if (from >= apk.length || end < from) {
+        return Response(416, headers: {'content-range': 'bytes */${apk.length}'});
+      }
+      return Response(206, body: apk.sublist(from, end + 1), headers: {
+        ...headers,
+        'content-length': '${end - from + 1}',
+        'content-range': 'bytes $from-$end/${apk.length}',
+      });
+    }
+    return Response.ok(apk, headers: {...headers, 'content-length': '${apk.length}'});
   }
 }
 

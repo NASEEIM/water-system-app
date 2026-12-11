@@ -870,6 +870,7 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
     bool oldMeterUnreadable = false,
     String note = '',
   }) async {
+    if (_needsNet('تبديل العداد')) return;
     final oldDeviceSerial = meter.currentDeviceSerial;
     final bool? ok = await showDialog<bool>(
       context: context,
