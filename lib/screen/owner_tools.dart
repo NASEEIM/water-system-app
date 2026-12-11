@@ -98,14 +98,24 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     }
     final rem = st.body['remaining'];
     final lim = st.body['limit'];
+    final hist = st.body['history'];
+    // المالك: اسمه من «ملف المسؤول» بدل كلمة «المالك»
+    final ownerName = _store.adminDisplayName.trim();
+    final name = role == AssistantRole.owner && ownerName.isNotEmpty && ownerName != 'المالك'
+        ? ownerName
+        : s.displayName;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AssistantScreen(
         api: sync.api,
         role: role,
-        userName: s.displayName,
+        userName: name,
         avatar: avatar,
         remaining: rem is num ? rem.toInt() : null,
         limit: lim is num ? lim.toInt() : null,
+        unlimited: st.body['unlimited'] == true,
+        history: hist is List
+            ? [for (final h in hist) if (h is Map) Map<String, dynamic>.from(h)]
+            : const [],
       ),
     ));
   }

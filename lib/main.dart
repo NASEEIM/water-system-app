@@ -42,7 +42,6 @@ part 'screen/app_update_ui.dart';
 part 'screen/approvals_privacy.dart';
 part 'screen/client_home.dart';
 part 'screen/client_pages.dart';
-part 'screen/client_tabs.dart';
 part 'screen/common_ui.dart';
 part 'screen/import_quick_add.dart';
 part 'screen/invoice_dialog.dart';

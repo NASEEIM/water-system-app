@@ -973,7 +973,8 @@ void main() {
     seen.clear();
     (s, j) = await ask(cl, 'ما فيه موية، أبي أبلغ');
     expect(s, 200, reason: '$j');
-    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']], ['create_report']);
+    expect([for (final t in seen.first['tools'] as List) (t as Map)['name']],
+        ['create_report', 'my_deposits', 'my_reports']);
     final sys = seen.first['system'] as String;
     expect(sys.contains('مساعد1'), isTrue);
     expect(sys.contains('سري2'), isFalse);
@@ -1088,6 +1089,7 @@ void main() {
     final r2 = await cmd(staff, 'record_reading', {'meterId': 'M-inv-b', 'month': jan, 'reading': 5});
     final r3 = await cmd(admin, 'record_reading', {'meterId': 'M-inv-a', 'month': feb, 'reading': 9});
     expect((r1['meter']['doc']['monthInvoiceNumbers'] as Map)[jan], '5000');
+    expect(r2['ok'], isTrue);
     final b2 = (await call('GET', '/api/meters/M-inv-b', token: admin)).$2['meter'] as Map;
     expect((b2['monthInvoiceNumbers'] as Map)[jan], '5001');
     expect((r3['meter']['doc']['monthInvoiceNumbers'] as Map)[feb], '5002');
