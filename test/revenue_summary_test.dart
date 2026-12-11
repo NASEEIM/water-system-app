@@ -159,6 +159,16 @@ void main() {
     expect(jan.expensesHalalas, 10050 + 1000);
   });
 
+  test('فاتورة بدون مبلغ ما تنحسب، والجزئي ينحسب «لم تدفع»', () {
+    final e = _meter('E'); // جديد: ديسمبر 2026 افتراضي بدون مبلغ
+    final one = RevenueSummary.compute([e], const [], year: 2026);
+    expect(one.paidMeters, 0);
+    expect(one.unpaidMeters, 0);
+    final feb = s(year: 2026, month: 'فبراير');
+    expect(feb.unpaidMeters, 1); // A دفع 200 من 500
+    expect(feb.paidMeters, 1); // B
+  });
+
   test('الشهر داخل الفترة', () {
     expect(RevenueSummary.inScope('مارس 2026'), isTrue);
     expect(RevenueSummary.inScope('مارس 2026', year: 2026), isTrue);

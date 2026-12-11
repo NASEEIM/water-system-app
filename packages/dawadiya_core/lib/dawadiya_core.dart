@@ -2247,10 +2247,10 @@ class RevenueSummary {
   final int activeMeters;
   final int archivedMeters;
 
-  /// عدادات سددت كل شهورها المفوترة في الفترة
+  /// عدادات سددت كل فواتيرها في الفترة (فاتورة فيها مبلغ)
   final int paidMeters;
 
-  /// عدادات عليها شهر واحد أو أكثر ما تسدد في الفترة
+  /// عدادات عليها فاتورة وحدة أو أكثر باقي عليها مبلغ في الفترة (يشمل الجزئي)
   final int unpaidMeters;
 
   /// المحصّل من فواتير الفترة (ومن الرصيد السابق في «كل السنوات»)
@@ -2359,10 +2359,14 @@ class RevenueSummary {
       active++;
       var hasUnpaid = allTime && _h(m.openingRemaining) > 0;
       var hasPaid = false;
-      for (final k in allKeys) {
-        if (!scoped(k)) continue;
-        if (m.billedMonths.contains(k) && !m.isMonthPaid(k)) hasUnpaid = true;
-        if (m.isMonthPaid(k)) hasPaid = true;
+      // شهر بدون مبلغ (مثل ديسمبر الافتراضي أو استهلاك صفر) ما ينحسب لا مسدد ولا متأخر
+      for (final k in billedKeys) {
+        if (!scoped(k) || _h(m.amountForMonth(k)) <= 0) continue;
+        if (_h(m.remainingForMonth(k)) > 0) {
+          hasUnpaid = true;
+        } else {
+          hasPaid = true;
+        }
       }
       if (hasUnpaid) {
         unpaid++;
