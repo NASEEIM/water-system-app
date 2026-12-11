@@ -71,25 +71,27 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
       _adminSquare = null;
     }
 
+    final anyFilter = _adminZone != null || _adminSquare != null;
     return Column(
       children: [
+        if (_metersControlsOpen)
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
           child: Container(
             decoration: BoxDecoration(
               color: DawadiyaColors.tint(const Color(0xFFF3F8FF)).withOpacity(0.96),
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(color: Colors.white.withOpacity(0.7)),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF0A2A66).withOpacity(0.10),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
+                  color: const Color(0xFF0A2A66).withOpacity(0.08),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
               child: Column(
                 children: [
                   if (isStaff && session.staffAccount != null) ...[
@@ -119,9 +121,9 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
                     // بدون هوامش الشاشة التلقائية (كانت تسوي فراغ كبير تحت الأزرار)
                     padding: EdgeInsets.zero,
                     physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 3.3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 4.1,
                     children: [
                       if (canAddMeter)
                         _filterPill(
@@ -186,7 +188,10 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+          child: Row(
+            children: [
+              Expanded(
           child: Container(
             decoration: BoxDecoration(
               color: DawadiyaColors.tint(Colors.white),
@@ -205,13 +210,50 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
               decoration: InputDecoration(
                 hintText: 'بحث باسم العميل أو رقم العداد...',
                 hintStyle: TextStyle(color: DawadiyaColors.muted, fontSize: 14.5),
-                prefixIcon: const Icon(Icons.search_rounded, color: DawadiyaColors.blue, size: 26),
-                suffixIcon: const Icon(Icons.tune_rounded, color: DawadiyaColors.blue),
+                prefixIcon: const Icon(Icons.search_rounded, color: DawadiyaColors.blue, size: 24),
                 border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
               ),
               onChanged: (v) => setState(() => _searchQuery = v),
             ),
+          ),
+              ),
+              const SizedBox(width: 8),
+              // زر الفلتر منفصل: يطوي أزرار الفلترة عشان تبان عدادات أكثر
+              Material(
+                color: _metersControlsOpen
+                    ? DawadiyaColors.blue
+                    : DawadiyaColors.tint(Colors.white),
+                shape: const CircleBorder(side: BorderSide(color: Color(0xFFC9DDF4))),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => setState(() => _metersControlsOpen = !_metersControlsOpen),
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(Icons.tune_rounded,
+                            color: _metersControlsOpen ? Colors.white : DawadiyaColors.blue),
+                        if (!_metersControlsOpen && anyFilter)
+                          Positioned(
+                            top: 11,
+                            right: 11,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                  color: DawadiyaColors.danger, shape: BoxShape.circle),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -221,7 +263,7 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
                       Text('لا توجد عدادات نشطة مطابقة للفلترة أو البحث الحالي.'),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 110),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
                   itemCount: filteredMeters.length,
                   itemBuilder: (ctx, i) {
                     final m = filteredMeters[i];
@@ -279,14 +321,14 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 22, color: Colors.white),
-                const SizedBox(width: 8),
+                Icon(icon, size: 19, color: Colors.white),
+                const SizedBox(width: 6),
                 Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(label,
                         style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15.5)),
+                            color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
                   ),
                 ),
               ],
@@ -326,72 +368,79 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
         ]),
       );
 
-  /// بطاقة العداد في القائمة: القطرة، الاسم، «رقم العداد: …»، والسهم في دائرة
+  /// بطاقة العداد المختصرة: قطرة صغيرة في مربع فاتح، الاسم ورقم العداد، فاصل، والسهم.
+  /// قصيرة (تبان 6 تقريباً في الشاشة) وارتفاعها مريح للضغط.
   Widget _meterListCard(MeterRecord m, {required VoidCallback onTap, Widget? badge}) {
+    Widget divider() => Container(
+          width: 1,
+          height: 30,
+          margin: const EdgeInsets.symmetric(horizontal: 10),
+          color: const Color(0xFFD3E3F5),
+        );
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         color: DawadiyaColors.tint(Colors.white),
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: Colors.white.withOpacity(0.8)),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF0A2A66).withOpacity(0.10),
-            blurRadius: 16,
-            offset: const Offset(0, 5),
+            color: const Color(0xFF0A2A66).withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(18),
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-            child: Row(
-              children: [
-                _meterDropIcon(),
-                Container(
-                  width: 1.2,
-                  height: 46,
-                  margin: const EdgeInsets.symmetric(horizontal: 12),
-                  color: const Color(0xFFC9DDF4),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        m.clientName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 17,
-                          color: DawadiyaColors.text,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 60),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: DawadiyaColors.tint(const Color(0xFFE8F2FD)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: _meterDropIcon(size: 30),
+                  ),
+                  divider(),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          m.clientName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15.5,
+                            color: DawadiyaColors.text,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'رقم العداد: ${m.meterNumber}',
-                        style: TextStyle(fontSize: 14, color: DawadiyaColors.muted),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          'رقم العداد: ${m.meterNumber}',
+                          style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                if (badge != null) ...[badge, const SizedBox(width: 8)],
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: DawadiyaColors.tint(const Color(0xFFE3F0FD)),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.chevron_left_rounded,
-                      color: DawadiyaColors.blue, size: 30),
-                ),
-              ],
+                  if (badge != null) ...[badge, const SizedBox(width: 4)],
+                  divider(),
+                  const Icon(Icons.chevron_left_rounded, color: DawadiyaColors.blue, size: 26),
+                ],
+              ),
             ),
           ),
         ),

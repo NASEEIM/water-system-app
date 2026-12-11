@@ -74,15 +74,54 @@ extension CommandsApi on DawadiyaApi {
     });
   }
 
+  /// سجل الرقابة من السيرفر: كل الأجهزة، مع فلترة بالفترة والنوع والبحث،
+  /// وعدد العمليات لكل نوع في نفس الفترة (لأيقونات الأقسام).
   Future<Response> _events(Request req, TokenClaims c) async {
     if (!c.isAdmin) throw ApiError(403, 'غير مسموح.');
-    final limit = (int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 100).clamp(1, 500);
+    final qp = req.url.queryParameters;
+    final limit = (int.tryParse(qp['limit'] ?? '') ?? 100).clamp(1, 1000);
+    final from = DateTime.tryParse(qp['from'] ?? '');
+    final to = DateTime.tryParse(qp['to'] ?? '');
+    final types = (qp['types'] ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => RegExp(r'^[a-z_]{1,40}$').hasMatch(e))
+        .toList();
+    final q = (qp['q'] ?? '').trim();
+    final where = <String>[];
+    final params = <String, Object?>{'l': limit};
     // تحركات المالك ما تظهر في سجلات المسؤولين
+    if (!c.isOwner) where.add("role <> 'owner'");
+    if (from != null) {
+      where.add('at >= @from');
+      params['from'] = from.toUtc();
+    }
+    if (to != null) {
+      where.add('at < @to');
+      params['to'] = to.toUtc();
+    }
+    final base = [...where];
+    if (types.isNotEmpty) {
+      where.add('type = ANY(@types)');
+      params['types'] = TypedValue(Type.textArray, types);
+    }
+    if (q.isNotEmpty && q.length <= 60) {
+      where.add("(payload_text ILIKE @q OR actor ILIKE @q OR coalesce(meter_id, '') ILIKE @q)");
+      params['q'] = '%${q.replaceAll('%', '').replaceAll('_', r'\_')}%';
+    }
+    String w(List<String> x) => x.isEmpty ? '' : 'WHERE ${x.join(' AND ')}';
     final rows = await pool.execute(
-      Sql.named(c.isOwner
-          ? 'SELECT id, at_text, actor, role, type, meter_id, payload::text FROM events ORDER BY id DESC LIMIT @l'
-          : "SELECT id, at_text, actor, role, type, meter_id, payload::text FROM events WHERE role <> 'owner' ORDER BY id DESC LIMIT @l"),
-      parameters: {'l': limit},
+      Sql.named('SELECT id, at_text, actor, role, type, meter_id, payload::text, at '
+          'FROM events ${w(where)} ORDER BY id DESC LIMIT @l'),
+      parameters: params,
+    );
+    final countParams = Map<String, Object?>.from(params)
+      ..remove('l')
+      ..remove('types')
+      ..remove('q');
+    final counts = await pool.execute(
+      Sql.named('SELECT type, count(*) FROM events ${w(base)} GROUP BY type'),
+      parameters: countParams,
     );
     return _json({
       'ok': true,
@@ -96,8 +135,10 @@ extension CommandsApi on DawadiyaApi {
             'type': r[4],
             'meterId': r[5],
             'payload': jsonDecode(r[6] as String),
+            'atIso': (r[7] as DateTime).toUtc().toIso8601String(),
           }
       ],
+      'counts': {for (final r in counts) r[0] as String: (r[1] as num).toInt()},
     });
   }
 

@@ -387,6 +387,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   // فلاتر قائمة العدادات عند المسؤول
   String? _adminZone;
   String? _adminSquare;
+  // صفحة العدادات: أزرار الفلترة ظاهرة أو مطوية (زر الفلتر جنب البحث)
+  bool _metersControlsOpen = true;
   // فلاتر الرقابة: null = الكل
   int? _auditYear = DateTime.now().year;
   String? _auditMonth = kArabicMonthNames[DateTime.now().month - 1];

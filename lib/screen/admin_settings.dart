@@ -5,7 +5,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   // ---------------- واجهة المسؤول بنفس الهوية ----------------
   Widget _buildAdminShell(SessionInfo s) {
     const items = [
-      DawadiyaNavItem(Icons.speed, 'العدادات'),
+      DawadiyaNavItem(Icons.format_list_bulleted_rounded, 'العدادات'),
       DawadiyaNavItem(Icons.analytics, 'الإيرادات'),
       DawadiyaNavItem(Icons.history, 'الرقابة'),
       DawadiyaNavItem(Icons.settings, 'الإعدادات'),

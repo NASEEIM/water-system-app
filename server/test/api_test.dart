@@ -645,6 +645,24 @@ void main() {
     expect((ea['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isFalse);
     final (_, eo) = await call('GET', '/api/events?limit=500', token: owner);
     expect((eo['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isTrue);
+
+    // فلترة بالنوع، وعدد كل نوع في الفترة
+    final (_, ef) = await call('GET', '/api/events?types=save_announcement,end_announcement', token: owner);
+    final types = {for (final e in ef['events'] as List) (e as Map)['type']};
+    expect(types, {'save_announcement', 'end_announcement'});
+    final counts = ef['counts'] as Map;
+    expect((counts['end_announcement'] as num) >= 1, isTrue);
+    expect((counts['save_announcement'] as num) >= 2, isTrue);
+    expect(((ef['events'] as List).first as Map)['atIso'], isA<String>());
+    // فترة في المستقبل: ما فيه شي
+    final future = DateTime.now().toUtc().add(const Duration(days: 2)).toIso8601String();
+    final (_, ez) = await call('GET', '/api/events?from=$future', token: owner);
+    expect(ez['events'], isEmpty);
+    expect(ez['counts'], isEmpty);
+    // البحث
+    final (_, eq) = await call('GET', '/api/events?q=ANN-zone', token: owner);
+    expect((eq['events'] as List).isNotEmpty, isTrue);
+    expect((eq['events'] as List).every((e) => jsonEncode(e).contains('ANN-zone')), isTrue);
   });
 
   test('تحديث التطبيق: GitHub يرفع، المالك ينشر، والكل ينزّل الملف مباشرة', () async {
