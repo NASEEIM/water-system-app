@@ -382,14 +382,18 @@ class OpsNotifier {
   /// تنبيه أمان مع منع التكرار لنفس المفتاح خلال [every]
   void security(String text, {String? dedupeKey, Duration every = const Duration(hours: 1)}) {
     if (!enabled) return;
-    if (dedupeKey != null) {
-      final now = DateTime.now();
-      final last = _recent[dedupeKey];
-      if (last != null && now.difference(last) < every) return;
-      _recent[dedupeKey] = now;
-      _recent.removeWhere((_, t) => now.difference(t) > const Duration(days: 1));
-    }
+    if (dedupeKey != null && !_firstIn(dedupeKey, every)) return;
     unawaited(send(cfg.securityChat, '🛡️ $text\nالوقت: ${riyadhStamp(DateTime.now())}'));
+  }
+
+  /// أول مرة لهذا المفتاح خلال [every]؟ (يمنع إغراق القناة وقت الهجوم)
+  bool _firstIn(String key, Duration every) {
+    final now = DateTime.now();
+    final last = _recent[key];
+    if (last != null && now.difference(last) < every) return false;
+    _recent[key] = now;
+    _recent.removeWhere((_, t) => now.difference(t) > const Duration(days: 1));
+    return true;
   }
 
   bool _polling = false;
@@ -410,6 +414,10 @@ class OpsNotifier {
         _lastEventId = row[0] as int;
         final type = row[4] as String;
         if (!securityEventTypes.contains(type)) continue;
+        // المحاولات الفاشلة: تنبيه وحدة كل ساعة بس (والعدد في التقرير اليومي)
+        if (type == 'recover_failed' && !_firstIn('recover_failed', const Duration(hours: 1))) {
+          continue;
+        }
         final text = securityText(
           type: type,
           actor: row[2] as String,

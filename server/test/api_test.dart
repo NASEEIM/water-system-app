@@ -371,6 +371,55 @@ void main() {
     await cmd(admin, 'reject_deposit', {'depositId': 'DEP-test-1'}, expectStatus: 409);
   });
 
+  test('إيصال واحد ما ينحسب مرتين، والمبالغ بالهللة، وحد للطلبات المنتظرة', () async {
+    final client = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد', 'password': '258036'});
+    // نفس رقم الإيصال (حتى بمسافات وحروف مختلفة) على نفس الوسيلة: مرفوض
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-1', 'amount': 100, 'channel': 'الكريمي', 'receiptLabel': 'tx-991'},
+        expectStatus: 409);
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-2', 'amount': 100, 'channel': 'الكريمي', 'receiptLabel': ' tx-991 '},
+        expectStatus: 409);
+    // نفس الرقم على وسيلة ثانية مسموح
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-3', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    // إعادة إرسال نفس الطلب (ضعف الشبكة) ما يتكرر
+    final again = await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-3', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    expect(again['deposit']['id'], 'DEP-dup-3');
+    // مبالغ غلط
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-bad-1', 'amount': 10.005, 'channel': 'جيب', 'receiptLabel': 'B1'},
+        expectStatus: 400);
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-bad-2', 'amount': 99999999, 'channel': 'جيب', 'receiptLabel': 'B2'},
+        expectStatus: 400);
+    // حد 5 طلبات منتظرة
+    for (var i = 0; i < 4; i++) {
+      await cmd(client, 'submit_deposit',
+          {'id': 'DEP-lim-$i', 'amount': 10, 'channel': 'جيب', 'receiptLabel': 'LIM-$i'});
+    }
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-lim-9', 'amount': 10, 'channel': 'جيب', 'receiptLabel': 'LIM-9'},
+        expectStatus: 429);
+    // الرفض يحرر رقم الإيصال
+    await cmd(admin, 'reject_deposit', {'depositId': 'DEP-dup-3', 'note': 'تجربة'});
+    for (var i = 0; i < 4; i++) {
+      await cmd(admin, 'reject_deposit', {'depositId': 'DEP-lim-$i'});
+    }
+    await cmd(client, 'submit_deposit',
+        {'id': 'DEP-dup-4', 'amount': 100, 'channel': 'جيب', 'receiptLabel': 'TX-991'});
+    await cmd(admin, 'reject_deposit', {'depositId': 'DEP-dup-4'});
+    // سداد بأكثر من رقمين بعد الفاصلة: مرفوض
+    await cmd(admin, 'pay', {'meterId': meterId, 'amount': 1.001}, expectStatus: 400);
+  });
+
+  test('طلب كبير جداً ينرفض قبل ما يملي الذاكرة', () async {
+    final big = 'x' * (700 * 1024);
+    final (s, _) = await call('POST', '/api/auth/login', body: {'type': 'client', 'password': big});
+    expect(s, 413);
+  });
+
   test('إلغاء دفعات شهر للمالك والمسؤول (مو الموظف)، والاستعادة من الأرشيف', () async {
     await cmd(staff, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan}, expectStatus: 403);
     final c = await cmd(owner, 'cancel_month_payments', {'meterId': meter2Id, 'month': jan});

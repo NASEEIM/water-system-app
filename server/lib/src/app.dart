@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io' show HttpConnectionInfo;
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
@@ -254,9 +255,18 @@ class DawadiyaApi {
     };
   }
 
+  static const _maxBody = 600 * 1024;
+
   Future<Map<String, dynamic>> _body(Request req) async {
-    final text = await req.readAsString();
-    if (text.length > 512 * 1024) throw ApiError(413, 'الطلب كبير جداً.');
+    // نقرأ على دفعات ونوقف أول ما يتعدى الحد (طلب ضخم ما يملي الذاكرة)
+    final declared = req.contentLength;
+    if (declared != null && declared > _maxBody) throw ApiError(413, 'الطلب كبير جداً.');
+    final buf = BytesBuilder(copy: false);
+    await for (final chunk in req.read()) {
+      buf.add(chunk);
+      if (buf.length > _maxBody) throw ApiError(413, 'الطلب كبير جداً.');
+    }
+    final text = utf8.decode(buf.takeBytes(), allowMalformed: true);
     if (text.trim().isEmpty) return {};
     final v = jsonDecode(text);
     if (v is! Map<String, dynamic>) throw ApiError(400, 'طلب غير صالح.');
@@ -594,7 +604,7 @@ class DawadiyaApi {
     final o = ops;
     if (o != null) {
       if (alertNewDevice != null) o.security(alertNewDevice!);
-      if (alertLocked != null) o.security(alertLocked!);
+      if (alertLocked != null) o.security(alertLocked!, dedupeKey: alertLocked);
       if (result['network'] == true) {
         o.security('🌐 شبكة انقفلت بعد محاولات دخول كثيرة خلال ساعة${ip.isEmpty ? '' : '\nالشبكة: $ip'}',
             dedupeKey: 'ip:$ip');
@@ -1178,8 +1188,7 @@ class DawadiyaApi {
   Future<Map<String, dynamic>> _pay(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final id = _str(b, 'meterId');
-    final amount = _num(b, 'amount');
-    if (amount <= 0) throw ApiError(400, 'المبلغ يجب أن يكون أكبر من صفر.');
+    final amount = _money(b, 'amount');
     final month = _str(b, 'month', required: false);
     final fromWallet = b['fromWallet'] == true;
     final method = fromWallet ? 'wallet' : _str(b, 'method', required: false);
@@ -1852,8 +1861,19 @@ class DawadiyaApi {
     final type = (b['type'] ?? '').toString();
     final code = (b['code'] ?? '').toString().trim();
     final newP = (b['newPassword'] ?? '').toString().trim();
+    final ip = _clientIp(req);
     final result = await pool.runTx((tx) async {
       final store = await _loadStore(tx, lock: true);
+      // محاولات كثيرة من نفس الشبكة خلال ساعة (بأي أرقام)
+      if (ip.isNotEmpty) {
+        final n = await tx.execute(
+          Sql.named("SELECT count(*) FROM login_failures WHERE ip = @ip AND kind = 'recover' "
+              "AND at > now() - interval '1 hour'"),
+          parameters: {'ip': ip},
+        );
+        if ((n.first[0] as int) >= ipFailLimit) return {'locked': true, 'minutes': 60};
+      }
+      var known = type == 'owner';
       String lockKey;
       MeterRecord? meter;
       var ok = false;
@@ -1869,6 +1889,7 @@ class DawadiyaApi {
           Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n FOR UPDATE'),
           parameters: {'n': number},
         );
+        known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
           if (!m.isArchived &&
@@ -1892,15 +1913,22 @@ class DawadiyaApi {
       } else {
         throw ApiError(400, 'نوع غير معروف.');
       }
-      final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
       if (!ok) {
-        lock.failedAttempts += 1;
-        if (lock.failedAttempts >= 5) {
-          lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
-          lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
-          lock.failedAttempts = 0;
+        // الأرقام غير الموجودة ما تنحفظ في الأقفال (عشان ما تكبر الإعدادات بلا حد)
+        if (known) {
+          final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
+          lock.failedAttempts += 1;
+          if (lock.failedAttempts >= 5) {
+            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+            lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+            lock.failedAttempts = 0;
+          }
+          await _saveStore(tx, store);
         }
-        await _saveStore(tx, store);
+        await tx.execute(
+          Sql.named("INSERT INTO login_failures (kind, account, known, ip) VALUES ('recover', @a, @k, @ip)"),
+          parameters: {'a': _clip(lockKey, 80), 'k': known, 'ip': ip},
+        );
         await appendEvent(tx,
             actor: '-', role: type, type: 'recover_failed', payload: {'account': lockKey});
         return {'failed': true};
@@ -2558,13 +2586,14 @@ class DawadiyaApi {
     if (code <= 0 || name.isEmpty || name.length > 40) {
       return _json({'ok': false, 'error': 'رقم النسخة مطلوب.'}, status: 400);
     }
-    final bytes = <int>[];
+    final builder = BytesBuilder(copy: false);
     await for (final chunk in req.read()) {
-      bytes.addAll(chunk);
-      if (bytes.length > 150 * 1024 * 1024) {
+      builder.add(chunk);
+      if (builder.length > 150 * 1024 * 1024) {
         return _json({'ok': false, 'error': 'الملف كبير جداً.'}, status: 413);
       }
     }
+    final bytes = builder.takeBytes();
     // ملف APK يبدأ بتوقيع ZIP
     if (bytes.length < 1024 || bytes[0] != 0x50 || bytes[1] != 0x4B) {
       return _json({'ok': false, 'error': 'ملف التطبيق غير صالح.'}, status: 400);
@@ -2859,14 +2888,67 @@ class DawadiyaApi {
 
   // ------------------------------------------------------- deposits
 
+  /// مبلغ صالح: أكبر من صفر، بالهللة بالضبط (ما يزيد عن رقمين بعد الفاصلة)، وفي حدود المعقول
+  static double _money(Map<String, dynamic> b, String k, {double max = 10000000}) {
+    final v = _num(b, k);
+    if (v <= 0) throw ApiError(400, 'المبلغ يجب أن يكون أكبر من صفر.');
+    if (v > max) throw ApiError(400, 'المبلغ أكبر من الحد المسموح.');
+    if ((riyalsToHalalas(v) - v * 100).abs() > 0.0001) {
+      throw ApiError(400, 'المبلغ ما يقبل أكثر من رقمين بعد الفاصلة.');
+    }
+    return v;
+  }
+
+  /// رقم الإيصال بعد التنظيف (بدون مسافات، وحروف كبيرة) للمقارنة
+  static String _receiptKey(String s) => s.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+
+  /// هل نفس رقم الإيصال على نفس الوسيلة مستخدم في طلب ثاني (ينتظر أو معتمد)؟
+  Future<bool> _receiptUsed(TxSession tx, String channel, String receipt, {String? exceptId}) async {
+    final r = await tx.execute(
+      Sql.named('''
+        SELECT 1 FROM deposits
+        WHERE status IN ('pending', 'confirmed') AND id <> @x
+          AND doc->>'channel' = @c
+          AND upper(regexp_replace(doc->>'receiptLabel', '\\s+', '', 'g')) = @r
+        LIMIT 1
+      '''),
+      parameters: {'x': exceptId ?? '', 'c': channel, 'r': _receiptKey(receipt)},
+    );
+    return r.isNotEmpty;
+  }
+
   Future<Map<String, dynamic>> _submitDeposit(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final m = await _loadMeter(tx, c.meterId!);
-    final amount = _num(b, 'amount');
-    if (amount <= 0) throw ApiError(400, 'المبلغ يجب أن يكون أكبر من صفر.');
+    final amount = _money(b, 'amount', max: 5000000);
     final id = _str(b, 'id', required: false).isEmpty ? newId('DEP') : _str(b, 'id');
     if (!RegExp(r'^[A-Za-z0-9_\-]{4,64}$').hasMatch(id)) {
       throw ApiError(400, 'معرّف الطلب غير صالح.');
+    }
+    final channel = _str(b, 'channel');
+    final receipt = _str(b, 'receiptLabel');
+    if (channel.length > 40) throw ApiError(400, 'اسم وسيلة الدفع طويل.');
+    if (receipt.length > 64) throw ApiError(400, 'رقم الإيصال طويل.');
+    // نفس الطلب انرسل مرتين (ضعف الشبكة): نرجع نفسه بدون تكرار
+    final same = await tx.execute(
+      Sql.named('SELECT doc::text, meter_id FROM deposits WHERE id = @id'),
+      parameters: {'id': id},
+    );
+    if (same.isNotEmpty) {
+      if (same.first[1] != m.id) throw ApiError(409, 'معرّف الطلب مستخدم.');
+      return {'deposit': jsonDecode(same.first[0] as String)};
+    }
+    // إيصال واحد ما ينحسب مرتين (ولا لعميلين)
+    await tx.execute('SELECT pg_advisory_xact_lock(7302)');
+    if (await _receiptUsed(tx, channel, receipt)) {
+      throw ApiError(409, 'رقم الإيصال هذا مستخدم في طلب ثاني. تأكد من الرقم.');
+    }
+    final pendingCount = await tx.execute(
+      Sql.named("SELECT count(*) FROM deposits WHERE meter_id = @m AND status = 'pending'"),
+      parameters: {'m': m.id},
+    );
+    if ((pendingCount.first[0] as int) >= 5) {
+      throw ApiError(429, 'عندك 5 طلبات تنتظر المراجعة. انتظر لين تنراجع.');
     }
     List<int>? image;
     final img = (b['imageBase64'] ?? '').toString();
@@ -2884,15 +2966,14 @@ class DawadiyaApi {
       clientName: m.clientName,
       meterNumber: m.meterNumber,
       phone: m.phone,
-      channel: _str(b, 'channel'),
+      channel: channel,
       amount: amount,
-      receiptLabel: _str(b, 'receiptLabel'),
+      receiptLabel: receipt,
       timestamp: formatFullTimestamp(DateTime.now()),
     );
     await tx.execute(
       Sql.named('''
         INSERT INTO deposits (id, meter_id, doc, image) VALUES (@id, @m, @doc::jsonb, @img)
-        ON CONFLICT (id) DO NOTHING
       '''),
       parameters: {
         'id': id,
@@ -2920,8 +3001,12 @@ class DawadiyaApi {
         jsonDecode(r.first[0] as String) as Map<String, dynamic>);
     final meterId = r.first[1] as String;
     Map<String, dynamic>? meterOut;
-    final note = _str(b, 'note', required: false);
+    final note = _clip(_str(b, 'note', required: false), 300);
     if (approve) {
+      await tx.execute('SELECT pg_advisory_xact_lock(7302)');
+      if (await _receiptUsed(tx, sub.channel, sub.receiptLabel, exceptId: id)) {
+        throw ApiError(409, 'رقم الإيصال هذا معتمد أو منتظر في طلب ثاني. ارفض المكرر.');
+      }
       final m = await _loadMeter(tx, meterId, lock: true);
       m.creditWallet(sub.amount, channel: sub.channel, receipt: sub.receiptLabel);
       sub.status = 'مؤكد';
