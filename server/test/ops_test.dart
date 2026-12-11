@@ -45,7 +45,7 @@ void main() {
     expect(t, contains('1,500 ر.ي'));
     expect(t, contains('90001 — نسيم'));
     expect(t, contains('أحمد (مسؤول)'));
-    expect(t, contains('2026-12-11 12:00'));
+    expect(t, contains('الجمعة 11-12-2026 الساعة 12:00 م'));
   });
 
   test('تغيير كلمة مرور عميل ما يرسل تنبيه', () {
