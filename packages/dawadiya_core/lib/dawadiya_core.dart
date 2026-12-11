@@ -464,6 +464,8 @@ class AdminAccount {
   String dismissedAt;
   String dismissedBy;
   bool get isDismissed => dismissedAt.isNotEmpty;
+  // رمز التحقق (PIN) مشفّر: إجباري للمسؤول، يطلبه السيرفر مع كلمة المرور
+  String pin;
 
   AdminAccount({
     required this.id,
@@ -476,6 +478,7 @@ class AdminAccount {
     this.passwordChanged = false,
     this.dismissedAt = '',
     this.dismissedBy = '',
+    this.pin = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -489,6 +492,7 @@ class AdminAccount {
         'passwordChanged': passwordChanged,
         'dismissedAt': dismissedAt,
         'dismissedBy': dismissedBy,
+        if (pin.isNotEmpty) 'pin': pin,
       };
 
   factory AdminAccount.fromJson(Map<String, dynamic> j) => AdminAccount(
@@ -502,6 +506,7 @@ class AdminAccount {
         passwordChanged: j['passwordChanged'] == true,
         dismissedAt: (j['dismissedAt'] ?? '').toString(),
         dismissedBy: (j['dismissedBy'] ?? '').toString(),
+        pin: (j['pin'] ?? '').toString(),
       );
 }
 

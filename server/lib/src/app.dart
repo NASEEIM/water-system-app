@@ -82,7 +82,12 @@ class DawadiyaApi {
     this.ops,
     this.deviceFailLimit = 10,
     this.ipFailLimit = 20,
+    this.strictAuth = false,
   });
+
+  /// التشغيل الفعلي: رمز التحقق إجباري للمالك والمسؤول، والكلمات الضعيفة
+  /// لحسابات الإدارة والمحصّلين لازم تتغير. (الاختبارات القديمة تشتغل بدونه)
+  final bool strictAuth;
 
   /// أغلاط الكلمة الحالية في «تغيير كلمة المرور» لكل جلسة
   final Map<String, int> _pwGuesses = {};
@@ -96,13 +101,33 @@ class DawadiyaApi {
   /// محاولات فاشلة من نفس الشبكة خلال ساعة قبل القفل
   final int ipFailLimit;
 
+  /// عنوان المستخدم الحقيقي: Cloudflare يكتبه في CF-Connecting-IP ويمسح أي قيمة
+  /// يرسلها المستخدم. X-Forwarded-For يقدر أي أحد يزوّره، فما نعتمد عليه.
   static String _clientIp(Request req) {
-    final fwd = req.headers['x-forwarded-for'] ?? '';
-    if (fwd.trim().isNotEmpty) return fwd.split(',').first.trim();
+    final cf = (req.headers['cf-connecting-ip'] ?? '').trim();
+    if (cf.isNotEmpty && cf.length <= 45 && RegExp(r'^[0-9a-fA-F:.]+$').hasMatch(cf)) return cf;
     final info = req.context['shelf.io.connection_info'];
     if (info is HttpConnectionInfo) return info.remoteAddress.address;
     return '';
   }
+
+  // حد طلبات لكل شبكة (في الذاكرة): تحميل التطبيق ونسيت كلمة المرور
+  final Map<String, List<DateTime>> _hits = {};
+  bool _rateLimited(String bucket, String ip, int max, Duration per) {
+    if (ip.isEmpty) return false;
+    final now = DateTime.now();
+    if (_hits.length > 20000) _hits.clear();
+    final key = '$bucket|$ip';
+    final list = _hits.putIfAbsent(key, () => <DateTime>[])
+      ..removeWhere((t) => now.difference(t) > per);
+    if (list.length >= max) return true;
+    list.add(now);
+    return false;
+  }
+
+  // أقفال الأسماء غير الموجودة (في الذاكرة): نفس سلوك الحساب الحقيقي بالضبط،
+  // عشان رد الدخول ما يكشف إذا اسم المستخدم موجود أو لا
+  final Map<String, SecurityLockState> _ghostLocks = {};
 
   static String _typeLabel(String type) => switch (type) {
         'admin' => 'إدارة',
@@ -334,6 +359,14 @@ class DawadiyaApi {
 
   // ------------------------------------------------------------------ login
 
+  /// حسابات الإدارة والمحصّلين: القفل يطول مع التكرار لين 24 ساعة
+  static Duration _staffLockDuration(int level) => switch (level) {
+        1 => const Duration(minutes: 15),
+        2 => const Duration(hours: 1),
+        3 => const Duration(hours: 6),
+        _ => const Duration(hours: 24),
+      };
+
   static Duration _lockDuration(int level) {
     switch (level) {
       case 1:
@@ -379,9 +412,24 @@ class DawadiyaApi {
           return {'locked': true, 'minutes': 60, 'network': true};
         }
       }
+      // جهاز سبق ودخل منه نفس الحساب بنجاح: محاولات المهاجم على الحساب ما تقفله
+      // عن صاحبه (يبقى قفل الجهاز والشبكة)
+      var trusted = false;
+      final wantUser = (b['username'] ?? '').toString().trim();
+      if ((type == 'admin' || type == 'staff') && deviceId.isNotEmpty && wantUser.isNotEmpty) {
+        final t = await tx.execute(
+          Sql.named('''
+            SELECT 1 FROM sessions WHERE lower(username) = lower(@u) AND device_id = @d
+            AND role IN ('owner','admin','staff') LIMIT 1
+          '''),
+          parameters: {'u': wantUser, 'd': deviceId},
+        );
+        trusted = t.isNotEmpty;
+      }
       var known = false;
       String lockKey;
       String? role;
+      var mustSetPin = false;
       String displayName = '';
       String username = '';
       String? meterId;
@@ -391,19 +439,22 @@ class DawadiyaApi {
       if (type == 'admin') {
         username = (b['username'] ?? '').toString().trim();
         lockKey = 'a:${username.toLowerCase()}';
-        final lock = store.accountLocks[lockKey];
+        final lock = trusted ? null : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey]);
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
         known = username == store.adminUsername.trim() ||
             store.adminAccounts.any(
                 (a) => !a.isDismissed && a.username.trim().toLowerCase() == username.toLowerCase());
-        if (username == store.adminUsername.trim() &&
-            PasswordSecurityUtil.verifyPassword(password, store.adminPassword)) {
-          final pinOk = !store.adminTwoFactorEnabled ||
+        final ownerPwOk = PasswordSecurityUtil.verifyPassword(password, store.adminPassword);
+        if (username == store.adminUsername.trim() && ownerPwOk) {
+          // رمز التحقق إجباري للمالك: إذا محطوط لازم يطابق، وإذا ما انحط يطلب يحطه
+          final hasPin = store.adminTwoFactorPin.isNotEmpty;
+          final pinOk = !hasPin ||
               PasswordSecurityUtil.verifyPassword(
                   (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin);
           if (pinOk) {
+            mustSetPin = strictAuth && !hasPin;
             role = 'owner';
             mustChange = !store.ownerPasswordChanged;
             displayName = store.adminDisplayName;
@@ -412,10 +463,17 @@ class DawadiyaApi {
             }
           }
         } else {
+          var checked = false;
           for (final a in store.adminAccounts) {
-            if (a.isActive &&
-                a.username.trim().toLowerCase() == username.toLowerCase() &&
-                PasswordSecurityUtil.verifyPassword(password, a.password)) {
+            if (a.isActive && a.username.trim().toLowerCase() == username.toLowerCase()) {
+              checked = true;
+              if (!PasswordSecurityUtil.verifyPassword(password, a.password)) break;
+              final hasPin = a.pin.isNotEmpty;
+              if (hasPin &&
+                  !PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), a.pin)) {
+                break;
+              }
+              mustSetPin = strictAuth && !hasPin;
               role = 'admin';
               mustChange = !a.passwordChanged;
               displayName = a.name;
@@ -426,16 +484,19 @@ class DawadiyaApi {
               break;
             }
           }
+          // نفس وقت الرد سواء الاسم موجود أو لا
+          if (!checked) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
         }
       } else if (type == 'staff') {
         username = (b['username'] ?? '').toString().trim();
         lockKey = 's:${username.toLowerCase()}';
-        final lock = store.accountLocks[lockKey];
+        final lock = trusted ? null : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey]);
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
         known = store.staffAccounts.any(
             (st) => !st.isDismissed && st.username.trim().toLowerCase() == username.toLowerCase());
+        if (!known) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
         for (final st in store.staffAccounts) {
           if (st.isActive &&
               st.username.trim().toLowerCase() == username.toLowerCase() &&
@@ -455,7 +516,7 @@ class DawadiyaApi {
         final name = (b['clientName'] ?? '').toString().trim();
         username = number;
         lockKey = 'c:$number';
-        final lock = store.accountLocks[lockKey];
+        final lock = store.accountLocks[lockKey] ?? _ghostLocks[lockKey];
         if (lock != null && lock.isLocked) {
           return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
         }
@@ -464,12 +525,14 @@ class DawadiyaApi {
           parameters: {'n': number},
         );
         known = r.isNotEmpty;
+        if (r.isEmpty) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(
               jsonDecode(r.first[0] as String) as Map<String, dynamic>);
           // العميل المؤرشف يدخل عادي: يشوف فواتيره ويشحن ويسدد (الأرشفة تشيله من المحصّل بس)
-          if (m.clientName.trim() == name &&
-              PasswordSecurityUtil.verifyPassword(password, m.password)) {
+          // كلمة المرور تنفحص دايماً (حتى لو الاسم غلط) عشان الوقت ما يكشف صحة الاسم
+          final pwOk = PasswordSecurityUtil.verifyPassword(password, m.password);
+          if (m.clientName.trim() == name && pwOk) {
             role = 'client';
             displayName = m.clientName;
             meterId = m.id;
@@ -485,12 +548,18 @@ class DawadiyaApi {
         int? left;
         var lockedNow = false;
         var deviceLocked = false;
-        if (known) {
-          final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
+        if (!trusted) {
+          // الاسم الموجود ينحفظ قفله في الإعدادات، وغير الموجود في الذاكرة: نفس الرد بالضبط
+          if (_ghostLocks.length > 5000) _ghostLocks.clear();
+          final lock = known
+              ? store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState())
+              : _ghostLocks.putIfAbsent(lockKey, () => SecurityLockState());
           lock.failedAttempts += 1;
           if (lock.failedAttempts >= 5) {
             lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
-            lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+            lock.lockedUntil = DateTime.now().add(type == 'client'
+                ? _lockDuration(lock.escalationLevel)
+                : _staffLockDuration(lock.escalationLevel));
             lock.failedAttempts = 0;
             lockedNow = true;
           } else {
@@ -537,13 +606,32 @@ class DawadiyaApi {
               : 'حساب انقفل مؤقتاً بعد 5 محاولات خاطئة';
           alertLocked = '🔒 $alertLocked\nالحساب: ${username.isEmpty ? '-' : username} (${_typeLabel(type)})'
               '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
-          return {'locked': true, 'minutes': 30, 'device': deviceLocked};
+          final mins = deviceLocked
+              ? store.accountLocks[deviceKey]?.remainingLock.inMinutes
+              : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey])?.remainingLock.inMinutes;
+          return {'locked': true, 'minutes': (mins ?? 30) + 1, 'device': deviceLocked};
         }
         return {'failed': true, 'left': left};
       }
 
       store.accountLocks.remove(lockKey);
+      _ghostLocks.remove(lockKey);
       if (deviceKey.isNotEmpty) store.accountLocks.remove(deviceKey);
+      // كلمة مرور قديمة ضعيفة (قبل سياسة الكلمات القوية): لازم يغيّرها الحين
+      if (strictAuth && role != 'client' && staffPasswordProblem(password) != null) {
+        mustChange = true;
+        if (role == 'owner') {
+          store.ownerPasswordChanged = false;
+        } else if (role == 'admin') {
+          for (final a in store.adminAccounts) {
+            if (a.username == username) a.passwordChanged = false;
+          }
+        } else if (role == 'staff') {
+          for (final st in store.staffAccounts) {
+            if (st.username == username) st.passwordChanged = false;
+          }
+        }
+      }
       await _saveStore(tx, store);
       if (meter != null && PasswordSecurityUtil.needsUpgrade(meter.password)) {
         meter.password = PasswordSecurityUtil.hashPassword(password);
@@ -552,15 +640,15 @@ class DawadiyaApi {
           parameters: {'doc': jsonEncode(meter.toJson()), 'id': meter.id},
         );
       }
-      // دخول المالك أو المسؤول من جهاز أول مرة
-      if ((role == 'owner' || role == 'admin') && deviceId.isNotEmpty) {
+      // دخول المالك أو المسؤول أو المحصّل من جهاز أول مرة
+      if ((role == 'owner' || role == 'admin' || role == 'staff') && deviceId.isNotEmpty) {
         final seen = await tx.execute(
           Sql.named('SELECT 1 FROM sessions WHERE username = @u AND role = @r AND device_id = @d LIMIT 1'),
           parameters: {'u': username, 'r': role, 'd': deviceId},
         );
         if (seen.isEmpty) {
           alertNewDevice = '📱 دخول من جهاز جديد\n'
-              '${role == 'owner' ? 'المالك' : 'المسؤول'}: ${displayName.isEmpty ? username : displayName} ($username)'
+              '${role == 'owner' ? 'المالك' : role == 'admin' ? 'المسؤول' : 'المحصّل'}: ${displayName.isEmpty ? username : displayName} ($username)'
               '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
         }
       }
@@ -601,6 +689,7 @@ class DawadiyaApi {
         'displayName': displayName,
         if (meterId != null) 'meterId': meterId,
         'mustChangePassword': meter != null ? !meter.passwordChanged : mustChange,
+        if (mustSetPin) 'mustSetPin': true,
       };
     });
 
@@ -781,7 +870,10 @@ class DawadiyaApi {
       for (final key in ['adminAccounts', 'staffAccounts']) {
         final list = (out[key] as List?) ?? const [];
         out[key] = [
-          for (final a in list) Map<String, dynamic>.from(a as Map)..remove('password')
+          for (final a in list)
+            Map<String, dynamic>.from(a as Map)
+              ..remove('password')
+              ..remove('pin')
         ];
       }
     } else {
@@ -810,7 +902,7 @@ class DawadiyaApi {
         list.add({'id': r[0], 'rev': rev, 'removed': true});
         continue;
       }
-      list.add({'id': r[0], 'rev': rev, 'doc': _publicMeter(doc)});
+      list.add({'id': r[0], 'rev': rev, 'doc': c.isStaff ? _staffMeter(doc) : _publicMeter(doc)});
     }
     final gone = !tombstones
         ? const <ResultRow>[]
@@ -832,7 +924,10 @@ class DawadiyaApi {
     if (m.isArchived && c.isStaff) {
       throw ApiError(404, 'العداد غير موجود.');
     }
-    return _json({'ok': true, 'meter': _publicMeter(m.toJson())});
+    return _json({
+      'ok': true,
+      'meter': c.isStaff ? _staffMeter(m.toJson()) : _publicMeter(m.toJson()),
+    });
   }
 
   Future<Response> _events(Request req, TokenClaims c) async {
@@ -886,9 +981,11 @@ class DawadiyaApi {
       );
       if (ins.isEmpty) {
         final prev = await tx.execute(
-          Sql.named('SELECT result::text FROM processed_ops WHERE op_id = @op'),
+          Sql.named('SELECT result::text, actor FROM processed_ops WHERE op_id = @op'),
           parameters: {'op': opId},
         );
+        // رقم عملية شخص ثاني: ما نرجّع نتيجته
+        if (prev.first[1] != c.actorLabel) throw ApiError(409, 'رقم العملية مستخدم.');
         return {
           ...(jsonDecode(prev.first[0] as String) as Map<String, dynamic>),
           'replayed': true,
@@ -896,6 +993,10 @@ class DawadiyaApi {
       }
       if (type != 'change_password' && await _mustChange(tx, c)) {
         throw ApiError(403, 'غيّر كلمة المرور المؤقتة أولاً.');
+      }
+      // رمز التحقق إجباري للمالك والمسؤول: بدونه ما فيه عمليات
+      if (strictAuth && c.isAdmin && !_pinFree.contains(type) && !await _hasPin(tx, c)) {
+        throw ApiError(403, 'فعّل رمز التحقق (PIN) لحسابك أولاً.');
       }
       final result = await _run(tx, c, type, b);
       await tx.execute(
@@ -905,7 +1006,81 @@ class DawadiyaApi {
       return {...result, 'replayed': false};
     });
     if (out['replayed'] == false) _bumpChanges();
+    if (c.isStaff) _staffView(out);
     return _json({'ok': true, ...out});
+  }
+
+  // عمليات مسموحة قبل ما يحط المالك أو المسؤول رمز التحقق
+  static const _pinFree = {'change_password', 'set_my_pin', 'publish_release'};
+
+  Future<bool> _hasPin(TxSession tx, TokenClaims c) async {
+    final store = await _loadStore(tx);
+    if (c.isOwner) return store.adminTwoFactorPin.isNotEmpty;
+    for (final a in store.adminAccounts) {
+      if (a.username == c.username) return a.pin.isNotEmpty;
+    }
+    return false;
+  }
+
+  /// المالك أو المسؤول يحط رمز التحقق (أو يغيّره) بكلمة مروره الحالية
+  Future<Map<String, dynamic>> _setMyPin(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final pin = (b['pin'] ?? '').toString().trim();
+    final pw = (b['password'] ?? '').toString();
+    if (!RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) throw ApiError(400, 'رمز التحقق 4 إلى 6 أرقام.');
+    if (RegExp(r'^(.)\1+$').hasMatch(pin) || '01234567890'.contains(pin) || '09876543210'.contains(pin)) {
+      throw ApiError(400, 'رمز التحقق سهل، اختر أرقام ثانية.');
+    }
+    if ((_pwGuesses[c.sessionId] ?? 0) >= 5) {
+      await pool.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+          parameters: {'id': c.sessionId});
+      throw ApiError(401, 'محاولات خاطئة كثيرة. سجّل الدخول من جديد.');
+    }
+    final store = await _loadStore(tx, lock: true);
+    var ok = false;
+    if (c.isOwner) {
+      if (PasswordSecurityUtil.verifyPassword(pw, store.adminPassword)) {
+        store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
+        store.adminTwoFactorEnabled = true;
+        ok = true;
+      }
+    } else {
+      for (final a in store.adminAccounts) {
+        if (a.username == c.username && PasswordSecurityUtil.verifyPassword(pw, a.password)) {
+          a.pin = PasswordSecurityUtil.hashPassword(pin);
+          ok = true;
+        }
+      }
+    }
+    if (!ok) {
+      _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
+      throw ApiError(403, 'كلمة المرور غير صحيحة.');
+    }
+    await _saveStore(tx, store);
+    // الجوالات الثانية المفتوحة على الحساب تطلع
+    await _revokeAll(tx, c.role, c.username, except: c.sessionId);
+    await appendEvent(tx, actor: c.actorLabel, role: c.role, type: 'set_pin', payload: {});
+    return {'pinSet': true};
+  }
+
+  // المحصّل يستلم القراءات والأماكن بس: لا مبالغ ولا محافظ ولا جوالات ولا ملاحظات
+  static const _staffMeterKeys = {
+    'id', 'clientName', 'meterUsername', 'meterNumber', 'previousReading',
+    'currentReading', 'billedMonths', 'createdMonth', 'createdAt',
+    'monthPreviousReadings', 'monthCurrentReadings', 'meterResetStartReadings',
+    'meterCarryOverConsumption', 'replacementNotes', 'physicalDeviceSerial',
+    'meterNumberHistory', 'accountNumber', 'zoneName', 'squareName', 'isArchived',
+  };
+
+  static Map<String, dynamic> _staffMeter(Map<String, dynamic> doc) =>
+      {for (final e in doc.entries) if (_staffMeterKeys.contains(e.key)) e.key: e.value};
+
+  /// يقص نتيجة العملية للمحصّل (لو فيها عداد)
+  static void _staffView(Map<String, dynamic> out) {
+    final m = out['meter'];
+    if (m is Map && m['doc'] is Map) {
+      out['meter'] = {...m, 'doc': _staffMeter(Map<String, dynamic>.from(m['doc'] as Map))};
+    }
   }
 
   static String _str(Map<String, dynamic> b, String k, {bool required = true}) {
@@ -998,6 +1173,9 @@ class DawadiyaApi {
         return _archive(tx, c, b);
       case 'change_password':
         return _changePassword(tx, c, b);
+      case 'set_my_pin':
+        _need(c.isAdmin);
+        return _setMyPin(tx, c, b);
       case 'replace_meter':
         _need(c.isAdmin);
         return _replaceMeter(tx, c, b);
@@ -2072,6 +2250,9 @@ class DawadiyaApi {
   /// نسيت كلمة المرور بدون رمز: يوصل طلب للمسؤول يتأكد منه ويعطيه كلمة مؤقتة.
   /// الرد دايماً «تم» حتى ما يُعرف إذا العداد موجود أو لا.
   Future<Response> _forgot(Request req) async {
+    if (_rateLimited('forgot', _clientIp(req), 10, const Duration(hours: 1))) {
+      throw ApiError(429, 'طلبات كثيرة، جرّب بعد ساعة.');
+    }
     final b = await _body(req);
     final number = (b['meterNumber'] ?? '').toString().trim();
     final name = (b['clientName'] ?? '').toString().trim();
@@ -2910,6 +3091,9 @@ class DawadiyaApi {
   }
 
   Future<Response> _appApk(Request req, String code) async {
+    if (_rateLimited('apk', _clientIp(req), 8, const Duration(hours: 1))) {
+      return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
+    }
     final c = int.tryParse(code) ?? -1;
     final r = await pool.execute(
       Sql.named("SELECT 1 FROM app_releases WHERE version_code = @c AND status = 'published'"),
@@ -2972,8 +3156,15 @@ class DawadiyaApi {
       incoming.dismissedAt = '';
       incoming.dismissedBy = '';
       final current = i >= 0 ? store.adminAccounts[i].password : '';
+      // رمز التحقق يحطه المسؤول بنفسه بس، وما يتغير من هنا
+      incoming.pin = i >= 0 ? store.adminAccounts[i].pin : '';
       incoming.password = _acceptPassword(incoming.password, current);
       if (incoming.password.isEmpty) throw ApiError(400, 'كلمة المرور مطلوبة.');
+      if (!PasswordSecurityUtil.isHashed((raw['password'] ?? '').toString()) &&
+          (raw['password'] ?? '').toString().trim().length < 6 &&
+          (raw['password'] ?? '').toString().trim().isNotEmpty) {
+        throw ApiError(400, 'الكلمة المؤقتة 6 أحرف على الأقل.');
+      }
       // كلمة جديدة من المالك = مؤقتة، يغيّرها المسؤول أول دخول
       incoming.passwordChanged = i >= 0 &&
           incoming.password == current &&

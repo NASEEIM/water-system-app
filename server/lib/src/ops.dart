@@ -98,6 +98,7 @@ const securityEventTypes = {
   'recover_password',
   'recover_failed',
   'change_password',
+  'set_pin',
   'revoke_other_sessions',
   'delete_release',
   'seed_demo',
@@ -170,6 +171,8 @@ String? securityText({
       msg = '📦 أرشفة عداد\nالعداد: ${payload['meterNumber']} — ${payload['clientName'] ?? ''}';
     case 'restore_meter':
       msg = '♻️ استعادة عداد من الأرشيف\nالعداد: ${payload['meterNumber']} — ${payload['clientName'] ?? ''}';
+    case 'set_pin':
+      msg = '🔐 تم وضع أو تغيير رمز التحقق (PIN)';
     case 'delete_meter':
       msg = '🗑️ حذف عداد نهائياً\nالعداد: ${payload['meterNumber']} — ${payload['clientName']}';
     case 'wipe_test_data':
