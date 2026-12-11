@@ -84,6 +84,9 @@ class DawadiyaApi {
     this.ipFailLimit = 20,
   });
 
+  /// أغلاط الكلمة الحالية في «تغيير كلمة المرور» لكل جلسة
+  final Map<String, int> _pwGuesses = {};
+
   /// تقدّم توليد البيانات التجريبية
   final DemoProgress demo = DemoProgress();
 
@@ -924,6 +927,26 @@ class DawadiyaApi {
     return m;
   }
 
+  /// يطلّع الحساب من كل الجوالات (ما عدا الجلسة [except] إن وُجدت)
+  Future<void> _revokeAll(TxSession tx, String role, String username, {String? except}) =>
+      tx.execute(
+        Sql.named('''
+          UPDATE sessions SET revoked = true
+          WHERE role = @r AND lower(username) = lower(@u) AND NOT revoked AND id <> @x
+        '''),
+        parameters: {'r': role, 'u': username, 'x': except ?? ''},
+      );
+
+  /// ما نقبل فواتير لشهور بعيدة في المستقبل (شهر قراءة لاحق يقفل الشهور اللي قبله)
+  static void _notFutureMonth(String month) {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 3));
+    final limit = now.year * 12 + (now.month - 1) + 1; // الشهر الحالي + شهر سماح
+    final rank = monthSortRank(month);
+    if (rank != null && rank > limit) {
+      throw ApiError(400, 'ما يصير تسجيل شهر $month لأنه في المستقبل.');
+    }
+  }
+
   /// هل صاحب الجلسة لسا على كلمة مؤقتة؟
   Future<bool> _mustChange(TxSession tx, TokenClaims c) async {
     if (c.isClient) {
@@ -1156,9 +1179,11 @@ class DawadiyaApi {
     final id = _str(b, 'meterId');
     final month = _month(b, 'month');
     final reading = _num(b, 'reading');
+    _notFutureMonth(month);
     // الإعدادات أول ثم العداد (نفس الترتيب في كل مكان حتى ما تتعارض العمليات)
     final store = await _loadStore(tx, lock: true);
     final m = await _loadMeter(tx, id, lock: true);
+    final oldReading = m.monthCurrentReadings[month];
     var phone = '';
     if (c.isStaff) {
       for (final s in store.staffAccounts) {
@@ -1178,6 +1203,7 @@ class DawadiyaApi {
         payload: {
           'month': month,
           'reading': reading,
+          if (oldReading != null && oldReading != reading) 'oldReading': oldReading,
           'unitPrice': store.defaultUnitPrice,
           'amount': m.amountForMonth(month),
           'invoiceNumber': await _assignInvoiceNumber(tx, store, m, month),
@@ -1223,6 +1249,7 @@ class DawadiyaApi {
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     final id = _str(b, 'meterId');
     final month = _month(b, 'month');
+    _notFutureMonth(month);
     final sub = _num(b, 'sub');
     final other = _num(b, 'other');
     final store = await _loadStore(tx, lock: true);
@@ -1286,19 +1313,29 @@ class DawadiyaApi {
     if (DawadiyaStore.knownDefaultPasswords.contains(newP)) {
       throw ApiError(400, 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.');
     }
-    if (oldP.isNotEmpty && oldP == newP) {
+    // الكلمة الحالية مطلوبة دايماً: جوال مفتوح أو جلسة مسروقة ما تكفي لتغيير الكلمة
+    if (oldP.isEmpty) throw ApiError(400, 'اكتب كلمة المرور الحالية.');
+    // تخمين الكلمة الحالية من جلسة مفتوحة: بعد 5 أغلاط الجلسة تنقفل
+    if ((_pwGuesses[c.sessionId] ?? 0) >= 5) {
+      // برّا المعاملة: الخطأ يرجّع المعاملة، والقفل لازم يبقى
+      await pool.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+          parameters: {'id': c.sessionId});
+      throw ApiError(401, 'محاولات خاطئة كثيرة. سجّل الدخول من جديد.');
+    }
+    if (oldP == newP) {
       throw ApiError(400, 'اختر كلمة مرور جديدة غير الحالية.');
     }
     if (c.isClient) {
       final m = await _loadMeter(tx, c.meterId!, lock: true);
       final problem = clientPasswordProblem(newP, meterNumber: m.meterNumber, phone: m.phone);
       if (problem != null) throw ApiError(400, problem);
-      // الجلسة مثبتة؛ وإذا أُرسلت الكلمة الحالية يجب أن تطابق
-      if (oldP.isNotEmpty && !PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
+      if (!PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
+        _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
         throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
       }
       m.password = PasswordSecurityUtil.hashPassword(newP);
       m.passwordChanged = true;
+      await _revokeAll(tx, 'client', m.meterNumber, except: c.sessionId);
       final ev = await appendEvent(tx,
           actor: c.actorLabel, role: c.role, type: 'change_password',
           meterId: m.id, payload: {});
@@ -1307,8 +1344,7 @@ class DawadiyaApi {
     }
     final store = await _loadStore(tx, lock: true);
     var ok = false;
-    bool match(String stored) =>
-        oldP.isEmpty || PasswordSecurityUtil.verifyPassword(oldP, stored);
+    bool match(String stored) => PasswordSecurityUtil.verifyPassword(oldP, stored);
     if (c.isOwner) {
       if (match(store.adminPassword)) {
         store.adminPassword = PasswordSecurityUtil.hashPassword(newP);
@@ -1332,8 +1368,13 @@ class DawadiyaApi {
         }
       }
     }
-    if (!ok) throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
+    if (!ok) {
+      _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
+      throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
+    }
     await _saveStore(tx, store);
+    // الكلمة تغيّرت: أي جوال ثاني مفتوح على الحساب يطلع
+    await _revokeAll(tx, c.role, c.username, except: c.sessionId);
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'change_password', payload: {});
     return {'changed': true};
@@ -1461,12 +1502,17 @@ class DawadiyaApi {
 
   static const _adminSettingKeys = {
     'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
-    'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
-    'customPaymentAccount', 'supportConfig',
+    'debtAlertThreshold', 'supportConfig',
   };
+  // حسابات التحويل للمالك بس: لو تغيرت، فلوس العملاء تروح لحساب ثاني
   static const _ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
-    'adminTwoFactorPin',
+    'adminTwoFactorPin', 'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount',
+  };
+  // تغييرها يوصل تنبيه بالقيمة القديمة والجديدة
+  static const _watchedSettingKeys = {
+    'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount', 'supportConfig',
+    'adminTwoFactorEnabled',
   };
 
   Future<Map<String, dynamic>> _patchSettings(
@@ -1476,6 +1522,7 @@ class DawadiyaApi {
     final store = await _loadStore(tx, lock: true);
     final doc = _storeDoc(store);
     final changed = <String>[];
+    final watched = <String, dynamic>{};
     for (final e in fields.entries) {
       final k = e.key.toString();
       final ok = _adminSettingKeys.contains(k) ||
@@ -1484,6 +1531,9 @@ class DawadiyaApi {
       if (k == 'adminTwoFactorPin' &&
           !PasswordSecurityUtil.isHashed((e.value ?? '').toString())) {
         throw ApiError(400, 'رمز التحقق يُرسل مشفّراً.');
+      }
+      if (_watchedSettingKeys.contains(k) && jsonEncode(doc[k]) != jsonEncode(e.value)) {
+        watched[k] = {'old': doc[k], 'new': e.value};
       }
       doc[k] = e.value;
       changed.add(k);
@@ -1501,7 +1551,7 @@ class DawadiyaApi {
     await _saveStore(tx, updated);
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'patch_settings',
-        payload: {'fields': changed});
+        payload: {'fields': changed, if (watched.isNotEmpty) 'watched': watched});
     return {'changed': changed};
   }
 
@@ -1537,12 +1587,16 @@ class DawadiyaApi {
     incoming.passwordChanged = i >= 0 &&
         incoming.password == current &&
         store.staffAccounts[i].passwordChanged;
+    final kick = i >= 0 &&
+        (incoming.password != current || !incoming.isActive);
     if (i >= 0) {
       store.staffAccounts[i] = incoming;
     } else {
       store.staffAccounts.add(incoming);
     }
     await _saveStore(tx, store);
+    // كلمة جديدة أو إيقاف: يطلع من كل الجوالات فوراً
+    if (kick) await _revokeAll(tx, 'staff', username);
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'save_staff',
         payload: {'username': username, 'isActive': incoming.isActive, 'new': i < 0});
@@ -1557,6 +1611,7 @@ class DawadiyaApi {
     store.staffAccounts.removeWhere((s) => s.username == username);
     if (store.staffAccounts.length == before) throw ApiError(404, 'الموظف غير موجود.');
     await _saveStore(tx, store);
+    await _revokeAll(tx, 'staff', username);
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'delete_staff',
         payload: {'username': username});
@@ -1978,8 +2033,8 @@ class DawadiyaApi {
     final b = await _body(req);
     final number = (b['meterNumber'] ?? '').toString().trim();
     final name = (b['clientName'] ?? '').toString().trim();
-    final phone = (b['phone'] ?? '').toString().trim();
-    final note = (b['note'] ?? '').toString().trim();
+    final phone = _clip(b['phone'], 30);
+    final note = _clip(b['note'], 300);
     if (number.isEmpty || name.isEmpty) throw ApiError(400, 'اكتب الاسم ورقم العداد.');
     var created = false;
     await pool.runTx((tx) async {
@@ -2873,6 +2928,9 @@ class DawadiyaApi {
       incoming.passwordChanged = i >= 0 &&
           incoming.password == current &&
           store.adminAccounts[i].passwordChanged;
+      if (i >= 0 && (incoming.password != current || !incoming.isActive)) {
+        await _revokeAll(tx, 'admin', store.adminAccounts[i].username);
+      }
       if (i >= 0) {
         store.adminAccounts[i] = incoming;
       } else {

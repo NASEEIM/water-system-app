@@ -75,6 +75,13 @@ double _d(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}') 
 
 /// أنواع العمليات اللي تنرسل فوراً لقناة الأمان
 const securityEventTypes = {
+  'record_reading',
+  'save_expense',
+  'delete_expense',
+  'patch_settings',
+  'save_announcement',
+  'dismiss_account',
+  'restore_account',
   'cancel_month_payments',
   'set_month_fees',
   'set_unit_price',
@@ -110,6 +117,34 @@ String? securityText({
       : '\nالعداد: $meterNumber${clientName.isEmpty ? '' : ' — $clientName'}';
   String msg;
   switch (type) {
+    case 'record_reading':
+      // تنبيه بس لو القراءة انعدلت بعد ما انسجلت
+      if (payload['oldReading'] == null) return null;
+      msg = '✏️ تعديل قراءة مسجّلة\nالشهر: ${payload['month']}\n'
+          'من ${payload['oldReading']} إلى ${payload['reading']} • الفاتورة: ${money(_d(payload['amount']))}$meter';
+    case 'save_expense':
+      final edit = payload['edit'] == true;
+      msg = edit
+          ? '🔧 تعديل مصروف صيانة: ${payload['itemName']}\n'
+              'من ${money(_d(payload['oldAmount']))} إلى ${money(_d(payload['amount']))} (${payload['monthKey']})'
+          : '🔧 مصروف صيانة جديد: ${payload['itemName']}\n${money(_d(payload['amount']))} (${payload['monthKey']})';
+    case 'delete_expense':
+      msg = '🗑️ حذف مصروف صيانة: ${payload['itemName']}\n${money(_d(payload['amount']))} (${payload['monthKey']})';
+    case 'patch_settings':
+      final w = payload['watched'];
+      if (w is! Map || w.isEmpty) return null;
+      final lines = [
+        for (final e in w.entries)
+          '• ${_settingLabel('${e.key}')}: ${_short((e.value as Map)['old'])} ← ${_short((e.value as Map)['new'])}'
+      ];
+      msg = '⚙️ تغيير إعدادات حساسة\n${lines.join('\n')}';
+    case 'save_announcement':
+      msg = '📢 ${payload['edit'] == true ? 'تعديل' : 'نشر'} تنبيه للعملاء: ${payload['title']}\n'
+          'لمين: ${payload['audience']}';
+    case 'dismiss_account':
+      msg = '⛔ إقالة ${payload['kind'] == 'admin' ? 'مسؤول' : 'محصّل'}: ${payload['name']} (${payload['username']})';
+    case 'restore_account':
+      msg = '↩️ إرجاع ${payload['kind'] == 'admin' ? 'مسؤول' : 'محصّل'}: ${payload['name']} (${payload['username']})';
     case 'cancel_month_payments':
       msg = '↩️ إلغاء سداد\nالشهر: ${payload['month']}\nالمبلغ: ${money(_d(payload['amount']))}$meter';
     case 'set_month_fees':
@@ -155,6 +190,21 @@ String? securityText({
       return null;
   }
   return '🛡️ $msg\nبواسطة: $who\nالوقت: ${riyadhStamp(atUtc)}';
+}
+
+String _settingLabel(String k) => switch (k) {
+      'kuraimiAccount' => 'حساب الكريمي',
+      'jaibWalletAccount' => 'حساب جيب',
+      'customPaymentAccount' => 'حساب التحويل الثاني',
+      'supportConfig' => 'إعدادات الدعم',
+      'adminTwoFactorEnabled' => 'التحقق بخطوتين',
+      _ => k,
+    };
+
+String _short(Object? v) {
+  final t = v is Map || v is List ? jsonEncode(v) : '${v ?? ''}';
+  if (t.trim().isEmpty) return '(فاضي)';
+  return t.length > 120 ? '${t.substring(0, 120)}…' : t;
 }
 
 String _roleLabel(String role) => switch (role) {
@@ -374,7 +424,8 @@ class OpsNotifier {
       await res.drain<void>();
       return res.statusCode == 200;
     } catch (e) {
-      stderr.writeln('تيليجرام: $e');
+      // الخطأ ممكن يحتوي الرابط، والرابط فيه مفتاح البوت: ما يطلع في السجلات
+      stderr.writeln('تيليجرام: ${'$e'.replaceAll(cfg.botToken, '***')}');
       return false;
     }
   }

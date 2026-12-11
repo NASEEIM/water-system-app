@@ -565,6 +565,8 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             subtitle: 'تنزيل النموذج، ثم استيراد كل العدادات دفعة واحدة',
             onTap: _openExcelImportPage,
           ),
+          // حسابات التحويل للمالك بس (ما أحد يقدر يحوّل فلوس العملاء لحسابه)
+          if (_session?.isOwner ?? false)
           SettingsTile(
             icon: Icons.account_balance,
             title: 'حسابات الدفع والتحويل',
