@@ -266,6 +266,20 @@ const List<String> kMigrations = [
     PRIMARY KEY (version_code, abi)
   )
   ''',
+  // محادثات المساعد: لكل حساب، تنمسح بعد 12 ساعة من آخر رسالة، وما تدخل النسخ الاحتياطية
+  '''
+  CREATE TABLE IF NOT EXISTS assistant_chats (
+    id BIGSERIAL PRIMARY KEY,
+    role TEXT NOT NULL,
+    username TEXT NOT NULL,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    mine BOOLEAN NOT NULL,
+    text TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
+    device_label TEXT NOT NULL DEFAULT ''
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS assistant_chats_acc ON assistant_chats (role, username, at)',
 ];
 
 Future<void> migrate(Session db) async {

@@ -231,6 +231,7 @@ class DawadiyaApi {
           (Request req, String id) => _guard((rq, c) => _reportImage(rq, c, id))(req))
       ..get('/api/assistant', _guard(_assistantStatus))
       ..post('/api/assistant', _guard(_assistantAsk))
+      ..post('/api/assistant/clear', _guard(_assistantClear))
       ..get('/api/app/latest', _appLatest)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
@@ -1903,16 +1904,269 @@ class DawadiyaApi {
 
   // ------------------------------------------------------- assistant
 
+  // محادثة الحساب: تنمسح بعد 12 ساعة من آخر رسالة
+  Future<void> _cleanChats() => pool.execute('''
+        DELETE FROM assistant_chats a WHERE NOT EXISTS (
+          SELECT 1 FROM assistant_chats b
+          WHERE b.role = a.role AND b.username = a.username
+            AND b.at > now() - interval '12 hours')
+      ''');
+
+  Future<String> _sessionDevice(TokenClaims c, {bool label = false}) async {
+    final r = await pool.execute(
+      Sql.named('SELECT device_id, device_label FROM sessions WHERE id = @id'),
+      parameters: {'id': c.sessionId},
+    );
+    if (r.isEmpty) return '';
+    return ((label ? r.first[1] : r.first[0]) ?? '').toString();
+  }
+
+  Future<List<Map<String, dynamic>>> _chatHistory(TokenClaims c, {int limit = 60}) async {
+    final myDevice = await _sessionDevice(c);
+    final rows = await pool.execute(
+      Sql.named('''
+        SELECT at, mine, text, device_id, device_label FROM (
+          SELECT * FROM assistant_chats WHERE role = @r AND username = @u
+          ORDER BY id DESC LIMIT @n) x ORDER BY id
+      '''),
+      parameters: {'r': c.role, 'u': c.username, 'n': limit},
+    );
+    return [
+      for (final x in rows)
+        {
+          'at': (x[0] as DateTime).toUtc().toIso8601String(),
+          'mine': x[1],
+          'text': x[2],
+          if (x[1] == true && '${x[3]}' != myDevice) 'otherDevice': true,
+          if (x[1] == true && '${x[3]}' != myDevice && '${x[4]}'.isNotEmpty) 'device': x[4],
+        }
+    ];
+  }
+
   Future<Response> _assistantStatus(Request req, TokenClaims c) async {
     final a = assistant;
     final on = a?.config.enabled == true;
     final key = '${c.role}:${c.username}';
+    await _cleanChats();
     return _json({
       'ok': true,
       'enabled': on,
       if (on) 'remaining': a!.remaining(key, c.role),
       if (on) 'limit': a!.limitFor(c.role),
+      if (on && a!.limitFor(c.role) == null) 'unlimited': true,
+      if (on) 'history': await _chatHistory(c),
     });
+  }
+
+  Future<Response> _assistantClear(Request req, TokenClaims c) async {
+    await pool.execute(
+      Sql.named('DELETE FROM assistant_chats WHERE role = @r AND username = @u'),
+      parameters: {'r': c.role, 'u': c.username},
+    );
+    return _json({'ok': true});
+  }
+
+  /// بداية اليوم بتوقيت الرياض (UTC)
+  static DateTime _riyadhDayStart(DateTime nowUtc) {
+    final r = nowUtc.add(const Duration(hours: 3));
+    return DateTime.utc(r.year, r.month, r.day).subtract(const Duration(hours: 3));
+  }
+
+  /// حدود شهر عربي مثل «يناير 2026» بتوقيت الرياض
+  static (DateTime, DateTime)? _monthRange(String label) {
+    final parts = label.trim().split(RegExp(r'\s+'));
+    if (parts.length != 2) return null;
+    final i = kArabicMonthNames.indexOf(parts[0]);
+    final y = int.tryParse(parts[1]);
+    if (i < 0 || y == null) return null;
+    final from = DateTime.utc(y, i + 1, 1).subtract(const Duration(hours: 3));
+    final to = DateTime.utc(y, i + 2, 1).subtract(const Duration(hours: 3));
+    return (from, to);
+  }
+
+  static const _managerDbTools = {
+    'collectors_performance', 'wallet_deposits', 'announcements_list', 'activity_log', 'team',
+  };
+
+  // عمليات خاصة بالمالك ما يشوفها المسؤول في السجل
+  static const _ownerPrivateEvents = [
+    'set_pin', 'recover_password', 'recover_failed', 'set_recovery_code', 'set_invoice_start',
+    'revoke_session', 'revoke_other_sessions', 'change_password', 'decide_approval',
+    'publish_release', 'unpublish_release', 'delete_release', 'wipe_test_data', 'seed_demo',
+  ];
+
+  /// أدوات الإدارة اللي تقرأ من القاعدة (المالك يشوف كل شي، والمسؤول بدون شي يخص المالك)
+  Future<Map<String, dynamic>> _managerDbTool(
+      TokenClaims c, DawadiyaStore store, String name, Map<String, dynamic> input) async {
+    String? s(String k) {
+      final v = (input[k] ?? '').toString().trim();
+      return v.isEmpty ? null : v;
+    }
+
+    final hideOwner = !c.isOwner;
+    switch (name) {
+      case 'collectors_performance':
+        final period = s('period') ?? 'today';
+        final now = DateTime.now().toUtc();
+        DateTime from, to;
+        String? month;
+        if (period == 'today' || period == 'اليوم') {
+          from = _riyadhDayStart(now);
+          to = now.add(const Duration(minutes: 1));
+        } else {
+          final rg = _monthRange(period);
+          if (rg == null) return {'error': 'اكتب الشهر مثل «يناير 2026» أو today'};
+          from = rg.$1;
+          to = rg.$2;
+          month = period;
+        }
+        final ownerFilter = hideOwner ? "AND e.role <> 'owner'" : '';
+        final periodFilter =
+            month == null ? 'e.at >= @f AND e.at < @t' : "e.payload->>'month' = @mo";
+        final reads = await pool.execute(
+          Sql.named('''
+            SELECT e.actor, e.role, count(*),
+                   array_agg(DISTINCT coalesce(m.doc->>'zoneName', '') || ' • ' || coalesce(m.doc->>'squareName', ''))
+            FROM events e LEFT JOIN meters m ON m.id = e.meter_id
+            WHERE e.type = 'record_reading' AND $periodFilter $ownerFilter
+            GROUP BY e.actor, e.role ORDER BY count(*) DESC
+          '''),
+          parameters: month == null ? {'f': from, 't': to} : {'mo': month},
+        );
+        final pays = await pool.execute(
+          Sql.named('''
+            SELECT e.actor, e.role, count(*), coalesce(sum((e.payload->>'amount')::numeric), 0)
+            FROM events e WHERE e.type = 'pay' AND e.at >= @f AND e.at < @t
+              AND coalesce((e.payload->>'fromWallet')::boolean, false) = false $ownerFilter
+            GROUP BY e.actor, e.role ORDER BY count(*) DESC
+          '''),
+          parameters: {'f': from, 't': to},
+        );
+        return {
+          'period': month ?? 'اليوم',
+          'readings': [
+            for (final r in reads)
+              {
+                'by': '${r[0]}',
+                'role': r[1],
+                'count': r[2],
+                'places': ((r[3] as List?) ?? const []).take(12).toList(),
+              }
+          ],
+          'cashPayments': [
+            for (final r in pays) {'by': '${r[0]}', 'role': r[1], 'count': r[2], 'amount': '${r[3]}'}
+          ],
+        };
+      case 'wallet_deposits':
+        final st = s('status') ?? 'pending';
+        final rows = st == 'all'
+            ? await pool.execute(
+                'SELECT doc::text, status FROM deposits ORDER BY created_at DESC LIMIT 30')
+            : await pool.execute(
+                Sql.named('SELECT doc::text, status FROM deposits WHERE status = @s '
+                    'ORDER BY created_at DESC LIMIT 30'),
+                parameters: {'s': st},
+              );
+        var total = 0.0;
+        final list = <Map<String, dynamic>>[];
+        for (final r in rows) {
+          final d = jsonDecode(r[0] as String) as Map<String, dynamic>;
+          total += (d['amount'] as num?)?.toDouble() ?? 0;
+          list.add({
+            'client': d['clientName'], 'meter': d['meterNumber'], 'amount': d['amount'],
+            'channel': d['channel'], 'receipt': d['receiptLabel'], 'date': d['timestamp'],
+            'status': r[1],
+            if ((d['reviewNote'] ?? '').toString().isNotEmpty) 'note': d['reviewNote'],
+          });
+        }
+        return {
+          'status': st, 'count': list.length, 'total': total.toStringAsFixed(2), 'deposits': list,
+        };
+      case 'announcements_list':
+        final rows = await pool.execute(
+            'SELECT doc::text FROM announcements ORDER BY created_at DESC LIMIT 30');
+        final now = DateTime.now().toUtc();
+        final out = <String, List<Map<String, dynamic>>>{
+          'active': [], 'scheduled': [], 'ended': [],
+        };
+        for (final r in rows) {
+          final a = Announcement.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>);
+          final k = a.isActiveAt(now)
+              ? 'active'
+              : (a.endedAt.isEmpty && a.isScheduledAt(now) ? 'scheduled' : 'ended');
+          out[k]!.add({
+            'title': a.title,
+            'kind': Announcement.kindLabels[a.kind],
+            'audience': a.audienceLabel,
+            if (a.startsAt.isNotEmpty) 'startsAt': a.startsAt,
+            'by': hideOwner && a.createdBy == 'المالك' ? 'الإدارة' : a.createdBy,
+          });
+        }
+        return out;
+      case 'activity_log':
+        final type = s('type');
+        final limit = ((input['limit'] as num?)?.toInt() ?? 20).clamp(1, 40);
+        final hidden = _ownerPrivateEvents.map((t) => "'$t'").join(',');
+        final rows = await pool.execute(
+          Sql.named('''
+            SELECT at_text, actor, role, type, payload_text FROM events
+            WHERE ${type == null ? 'true' : 'type = @t'}
+              ${hideOwner ? "AND role <> 'owner' AND type NOT IN ($hidden)" : ''}
+            ORDER BY id DESC LIMIT @n
+          '''),
+          parameters: {if (type != null) 't': type, 'n': limit},
+        );
+        return {
+          'events': [
+            for (final r in rows)
+              {
+                'at': r[0],
+                'by': r[1],
+                'role': r[2],
+                'type': r[3],
+                'details': '${r[4]}'.length > 240 ? '${r[4]}'.substring(0, 240) : '${r[4]}',
+              }
+          ]
+        };
+      case 'team':
+        final roles = hideOwner ? "'staff','admin'" : "'staff','admin','owner'";
+        final sessions = await pool.execute('''
+          SELECT username, role, device_label FROM sessions
+          WHERE NOT revoked AND expires_at > now() AND role IN ($roles)
+          ORDER BY last_seen DESC LIMIT 60
+        ''');
+        List<String> devicesOf(String role, String u) => [
+              for (final x in sessions)
+                if (x[1] == role && '${x[0]}'.toLowerCase() == u.toLowerCase()) '${x[2]}'
+            ];
+        return {
+          'collectors': [
+            for (final st in store.staffAccounts)
+              {
+                'name': st.name,
+                'username': st.username,
+                'active': st.isActive,
+                'dismissed': st.isDismissed,
+                'loggedInOn': devicesOf('staff', st.username),
+              }
+          ],
+          if (!hideOwner)
+            'admins': [
+              for (final a in store.adminAccounts)
+                {
+                  'name': a.name,
+                  'username': a.username,
+                  'active': a.isActive,
+                  'dismissed': a.isDismissed,
+                  'hasPin': a.pin.isNotEmpty,
+                  'loggedInOn': devicesOf('admin', a.username),
+                }
+            ],
+          if (!hideOwner) 'ownerLoggedInOn': devicesOf('owner', store.adminUsername),
+        };
+      default:
+        return {'error': 'أداة غير معروفة'};
+    }
   }
 
   Future<Response> _assistantAsk(Request req, TokenClaims c) async {
@@ -1921,22 +2175,53 @@ class DawadiyaApi {
       throw ApiError(503, 'المساعد الذكي غير مفعّل للحين.');
     }
     final b = await _body(req);
-    final raw = b['messages'];
-    if (raw is! List || raw.isEmpty) throw ApiError(400, 'اكتب سؤالك.');
-    // آخر 12 رسالة بس، ونص كل رسالة محدود
     final msgs = <Map<String, dynamic>>[];
-    for (final m in raw.skip(raw.length > 12 ? raw.length - 12 : 0)) {
-      if (m is! Map) continue;
-      final role = m['role'] == 'assistant' ? 'assistant' : 'user';
-      var text = (m['content'] ?? '').toString().trim();
-      if (text.isEmpty) continue;
-      if (text.length > 1000) text = text.substring(0, 1000);
-      msgs.add({'role': role, 'content': text});
+    var question = (b['question'] ?? '').toString().trim();
+    if (question.isNotEmpty) {
+      // المحادثة المحفوظة في الحساب (آخر 11 رسالة) + السؤال الجديد
+      if (question.length > 1000) question = question.substring(0, 1000);
+      await _cleanChats();
+      final hist = await pool.execute(
+        Sql.named('''
+          SELECT mine, text FROM (
+            SELECT * FROM assistant_chats WHERE role = @r AND username = @u
+            ORDER BY id DESC LIMIT 11) x ORDER BY id
+        '''),
+        parameters: {'r': c.role, 'u': c.username},
+      );
+      for (final h in hist) {
+        var t = '${h[1]}'.trim();
+        if (t.isEmpty) continue;
+        if (t.length > 1500) t = t.substring(0, 1500);
+        msgs.add({'role': h[0] == true ? 'user' : 'assistant', 'content': t});
+      }
+      msgs.add({'role': 'user', 'content': question});
+    } else {
+      // النسخ القديمة من التطبيق ترسل المحادثة كاملة
+      final raw = b['messages'];
+      if (raw is! List || raw.isEmpty) throw ApiError(400, 'اكتب سؤالك.');
+      for (final m in raw.skip(raw.length > 12 ? raw.length - 12 : 0)) {
+        if (m is! Map) continue;
+        final role = m['role'] == 'assistant' ? 'assistant' : 'user';
+        var text = (m['content'] ?? '').toString().trim();
+        if (text.isEmpty) continue;
+        if (text.length > 1000) text = text.substring(0, 1000);
+        msgs.add({'role': role, 'content': text});
+      }
     }
+    // المحادثة لازم تبدأ بسؤال وتتناوب
     while (msgs.isNotEmpty && msgs.first['role'] != 'user') {
       msgs.removeAt(0);
     }
-    if (msgs.isEmpty || msgs.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
+    final merged = <Map<String, dynamic>>[];
+    for (final m in msgs) {
+      if (merged.isNotEmpty && merged.last['role'] == m['role']) {
+        merged.last['content'] = '${merged.last['content']}\n${m['content']}';
+      } else {
+        merged.add(Map<String, dynamic>.from(m));
+      }
+    }
+    if (merged.isEmpty || merged.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
     final quotaKey = '${c.role}:${c.username}';
     if (!a.takeQuota(quotaKey, c.role)) {
       throw ApiError(429, 'خلصت أسئلة اليوم (${a.limitFor(c.role)} سؤال)، جرّب بكرة.');
@@ -1951,6 +2236,9 @@ class DawadiyaApi {
         Announcement.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
     ].where((x) => x.isActiveAt(now)).toList();
     final today = formatFullTimestamp(now.add(const Duration(hours: 3)));
+    final userName = c.isOwner && store.adminDisplayName.trim().isNotEmpty
+        ? store.adminDisplayName
+        : c.displayName;
 
     String system;
     List<Map<String, dynamic>> tools;
@@ -1962,18 +2250,14 @@ class DawadiyaApi {
         for (final r in rows)
           MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
       ].where((m) => !m.isArchived).toList();
-      // بداية اليوم بتوقيت الرياض
-      final riyadh = now.add(const Duration(hours: 3));
-      final dayStart = DateTime.utc(riyadh.year, riyadh.month, riyadh.day)
-          .subtract(const Duration(hours: 3));
       final cnt = await pool.execute(
         Sql.named("SELECT count(*) FROM events WHERE type = 'record_reading' "
             'AND role = @r AND actor = @a AND at >= @d'),
-        parameters: {'r': c.role, 'a': c.actorLabel, 'd': dayStart},
+        parameters: {'r': c.role, 'a': c.actorLabel, 'd': _riyadhDayStart(now)},
       );
       final data = StaffAssistantData(meters, readingsToday: (cnt.first[0] as int?) ?? 0);
       system = Assistant.systemPrompt(
-          role: 'staff', today: today, store: store, announcements: anns);
+          role: 'staff', today: today, store: store, announcements: anns, userName: userName);
       tools = StaffAssistantData.tools;
       runTool = (name, input) async => data.runTool(name, input);
     } else if (c.isClient) {
@@ -1985,9 +2269,43 @@ class DawadiyaApi {
         store: store,
         clientData: mine.meterSummary(m, detailed: true),
         announcements: [for (final x in anns) if (x.targetsMeter(m)) x],
+        userName: userName,
       );
-      tools = AssistantData.clientTools;
+      tools = [...AssistantData.clientTools, ...AssistantData.clientExtraTools];
       runTool = (name, input) async {
+        if (name == 'my_deposits') {
+          final rows = await pool.execute(
+            Sql.named('SELECT doc::text, status FROM deposits WHERE meter_id = @m '
+                'ORDER BY created_at DESC LIMIT 15'),
+            parameters: {'m': m.id},
+          );
+          final list = <Map<String, dynamic>>[];
+          for (final r in rows) {
+            final d = jsonDecode(r[0] as String) as Map<String, dynamic>;
+            list.add({
+              'amount': d['amount'], 'channel': d['channel'], 'receipt': d['receiptLabel'],
+              'date': d['timestamp'], 'status': r[1],
+              if ((d['reviewNote'] ?? '').toString().isNotEmpty) 'note': d['reviewNote'],
+            });
+          }
+          return {'deposits': list};
+        }
+        if (name == 'my_reports') {
+          final rows = await pool.execute(
+            Sql.named('SELECT doc::text FROM reports WHERE meter_id = @m '
+                'ORDER BY created_at DESC LIMIT 15'),
+            parameters: {'m': m.id},
+          );
+          final list = <Map<String, dynamic>>[];
+          for (final r in rows) {
+            final d = jsonDecode(r[0] as String) as Map<String, dynamic>;
+            list.add({
+              'kind': d['kindLabel'], 'text': d['text'], 'status': d['status'],
+              'reply': d['reply'], 'date': d['date'],
+            });
+          }
+          return {'reports': list};
+        }
         if (name != 'create_report') return {'error': 'أداة غير متاحة'};
         if (filedReport) return {'error': 'تم رفع بلاغ في هذي المحادثة'};
         try {
@@ -2004,15 +2322,24 @@ class DawadiyaApi {
       };
     } else {
       final rows = await pool.execute('SELECT doc::text FROM meters');
-      final meters = [
+      final all = [
         for (final r in rows)
           MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>)
-      ].where((m) => !m.isArchived).toList();
-      final data = AssistantData(meters, store);
+      ];
+      final data = AssistantData(
+        all.where((m) => !m.isArchived).toList(),
+        store,
+        archived: all.where((m) => m.isArchived).toList(),
+      );
       system = Assistant.systemPrompt(
-          role: c.role, today: today, store: store, announcements: anns);
-      tools = [...AssistantData.tools, ...AssistantData.adminExtraTools];
+          role: c.role, today: today, store: store, announcements: anns, userName: userName);
+      tools = [
+        ...AssistantData.tools,
+        ...AssistantData.managerTools,
+        ...AssistantData.adminExtraTools,
+      ];
       runTool = (name, input) async {
+        if (_managerDbTools.contains(name)) return _managerDbTool(c, store, name, input);
         if (name != 'open_reports') return data.runTool(name, input);
         final rows = await pool.execute(
             "SELECT doc::text FROM reports WHERE status <> 'resolved' ORDER BY created_at DESC LIMIT 200");
@@ -2047,21 +2374,41 @@ class DawadiyaApi {
         };
       };
     }
+    final String answer;
     try {
-      final answer =
-          await a.ask(system: system, messages: msgs, tools: tools, runTool: runTool);
-      if (filedReport) _bumpChanges();
-      return _json({
-        'ok': true,
-        'answer': answer,
-        'remaining': a.remaining(quotaKey, c.role),
-        'limit': a.limitFor(c.role),
-      });
+      answer = await a.ask(system: system, messages: merged, tools: tools, runTool: runTool);
     } on AssistantError catch (e) {
       // المساعد ما رد: السؤال ما ينحسب
       a.refund(quotaKey);
       throw ApiError(e.status, e.message);
     }
+    if (filedReport) _bumpChanges();
+    if (question.isNotEmpty) {
+      final devId = await _sessionDevice(c);
+      final devLabel = await _sessionDevice(c, label: true);
+      await pool.runTx((tx) async {
+        for (final item in [(true, question), (false, answer)]) {
+          await tx.execute(
+            Sql.named('''
+              INSERT INTO assistant_chats (role, username, mine, text, device_id, device_label)
+              VALUES (@r, @u, @m, @t, @d, @l)
+            '''),
+            parameters: {
+              'r': c.role, 'u': c.username, 'm': item.$1, 't': item.$2,
+              'd': devId, 'l': _clip(devLabel, 60),
+            },
+          );
+        }
+      });
+    }
+    final lim = a.limitFor(c.role);
+    return _json({
+      'ok': true,
+      'answer': answer,
+      'remaining': a.remaining(quotaKey, c.role),
+      'limit': lim,
+      if (lim == null) 'unlimited': true,
+    });
   }
 
   // ------------------------------------------------------- invoice numbers
