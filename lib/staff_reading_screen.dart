@@ -130,8 +130,10 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
               children: [
                 _header(context),
                 Expanded(
-                  child: ListView(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
+                    child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _heroCard(),
                       const SizedBox(height: 14),
@@ -198,6 +200,7 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
                       ],
                     ],
                   ),
+                  ),
                 ),
               ],
             ),
@@ -233,17 +236,15 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
               child: Column(
                 children: [
                   Text('تسجيل قراءة العداد',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
                   SizedBox(height: 4),
-                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    SizedBox(width: 26, child: Divider(color: Color(0x88BBDEFB), thickness: 1)),
-                    SizedBox(width: 8),
-                    Text('مشروع مياه الداودية',
-                        style: TextStyle(color: Color(0xFFBBDEFB), fontSize: 13.5)),
-                    SizedBox(width: 8),
-                    SizedBox(width: 26, child: Divider(color: Color(0x88BBDEFB), thickness: 1)),
-                  ]),
+                  Text('مشروع مياه الداودية',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFFBBDEFB), fontSize: 13.5)),
                 ],
               ),
             ),
