@@ -1500,14 +1500,15 @@ class DawadiyaApi {
     return {'meter': await _saveMeter(tx, updated, ev)};
   }
 
+  // حسابات التحويل يغيّرها المسؤول (هو المسؤول عنها)، وكل تغيير يوصل المالك فوراً
   static const _adminSettingKeys = {
     'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
-    'debtAlertThreshold', 'supportConfig',
+    'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
+    'customPaymentAccount', 'supportConfig',
   };
-  // حسابات التحويل للمالك بس: لو تغيرت، فلوس العملاء تروح لحساب ثاني
   static const _ownerSettingKeys = {
     'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
-    'adminTwoFactorPin', 'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount',
+    'adminTwoFactorPin',
   };
   // تغييرها يوصل تنبيه بالقيمة القديمة والجديدة
   static const _watchedSettingKeys = {
