@@ -1162,6 +1162,14 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
                     return;
                   }
 
+                  // القراءة بعد الحفظ = فاتورة طلعت للعميل: ما تتعدل من أي أحد
+                  if (meter.monthCurrentReadings.containsKey(chosenMonth)) {
+                    _showSnack(
+                      'قراءة $chosenMonth محفوظة وفاتورتها طلعت للعميل، وما تتعدل.',
+                      isError: true,
+                    );
+                    return;
+                  }
                   // شهر عليه دفعات: قراءته مقفلة نهائياً (حتى للمسؤول) حتى
                   // لا يتغير مبلغ فاتورة تم تحصيل شيء منها.
                   if (meter.isMonthReadingLocked(chosenMonth)) {
