@@ -7,10 +7,12 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdater {
   AppUpdater(this.baseUrl);
@@ -65,11 +67,152 @@ class AppUpdater {
   bool get mustUpdate =>
       latest != null && latest!.versionCode > 0 && latest!.mustUpdate(currentVersionCode);
 
-  /// ينزّل النسخة ويتأكد من بصمتها. يرجع مسار الملف أو رسالة خطأ.
+  static const _dm = MethodChannel('dawadiya/download');
+  static const _kDlId = 'update_download_id';
+  static const _kDlCode = 'update_download_code';
+
+  /// تنزيل جاري الآن (عشان ما ينزل مرتين)
+  Future<({String? path, String? error})>? _running;
+  int _runningCode = 0;
+
+  /// ينزّل بمدير التنزيلات في أندرويد: يكمل لو طلع من التطبيق، ويظهر في
+  /// الإشعارات، ويكمل من حيث وقف لو انقطع النت. لو ما توفر نرجع للتنزيل العادي.
   Future<({String? path, String? error})> download(
     AppReleaseInfo r, {
     required void Function(double progress) onProgress,
-  }) async {
+  }) {
+    if (_running != null && _runningCode == r.versionCode) {
+      _progressListeners.add(onProgress);
+      return _running!;
+    }
+    _runningCode = r.versionCode;
+    _progressListeners
+      ..clear()
+      ..add(onProgress);
+    final f = _downloadManaged(r).whenComplete(() {
+      _running = null;
+      _runningCode = 0;
+    });
+    _running = f;
+    return f;
+  }
+
+  final List<void Function(double)> _progressListeners = [];
+  void _progress(double p) {
+    for (final l in List.of(_progressListeners)) {
+      try {
+        l(p);
+      } catch (_) {}
+    }
+  }
+
+  /// نسخة نزلت كاملة من قبل (مثلاً التطبيق انقفل وهي تنزل) وجاهزة للتثبيت
+  Future<String?> readyFile(AppReleaseInfo r) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getInt(_kDlCode) != r.versionCode) return null;
+      final id = prefs.getInt(_kDlId);
+      if (id == null) return null;
+      final q = await _dm.invokeMapMethod<String, dynamic>('query', {'id': id});
+      if (q == null || q['status'] != 'success') return null;
+      final res = await _verifyAndCopy(r, (q['path'] ?? '').toString());
+      return res.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({String? path, String? error})> _downloadManaged(AppReleaseInfo r) async {
+    int? id;
+    late SharedPreferences prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      if (prefs.getInt(_kDlCode) == r.versionCode) id = prefs.getInt(_kDlId);
+      if (id != null) {
+        final q = await _dm.invokeMapMethod<String, dynamic>('query', {'id': id});
+        final st = q?['status'];
+        if (st == 'success') {
+          final res = await _verifyAndCopy(r, (q!['path'] ?? '').toString());
+          if (res.path != null) return res;
+          id = null;
+        } else if (st != 'running' && st != 'pending' && st != 'paused') {
+          if (st == 'failed') await _dm.invokeMethod('remove', {'id': id});
+          id = null;
+        }
+      }
+      id ??= await _dm.invokeMethod<int>('enqueue', {
+        'url': _uri('/api/app/apk/${r.versionCode}').toString(),
+        'title': 'تحديث مياه الداودية',
+        'description': 'النسخة 1.0.${r.versionCode}',
+        'fileName': 'dawadiya-update-${r.versionCode}.apk',
+      });
+      if (id == null) return _downloadDirect(r);
+      await prefs.setInt(_kDlId, id);
+      await prefs.setInt(_kDlCode, r.versionCode);
+    } on MissingPluginException {
+      return _downloadDirect(r);
+    } on PlatformException {
+      return _downloadDirect(r);
+    }
+    // نتابع التقدّم لين يخلص (مدير التنزيلات يعيد المحاولة بنفسه لو انقطع النت)
+    var stalled = 0;
+    var last = -1;
+    while (true) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      Map<String, dynamic>? q;
+      try {
+        q = await _dm.invokeMapMethod<String, dynamic>('query', {'id': id});
+      } catch (_) {}
+      final st = q?['status'] ?? 'missing';
+      final done = (q?['done'] as num?)?.toInt() ?? 0;
+      final total = (q?['total'] as num?)?.toInt() ?? 0;
+      final size = total > 0 ? total : r.size;
+      if (size > 0) _progress((done / size).clamp(0, 1).toDouble());
+      if (st == 'success') {
+        return _verifyAndCopy(r, (q!['path'] ?? '').toString());
+      }
+      if (st == 'failed' || st == 'missing') {
+        try {
+          await _dm.invokeMethod('remove', {'id': id});
+        } catch (_) {}
+        await prefs.remove(_kDlId);
+        return (path: null, error: 'تعذّر التنزيل. تأكد من النت واضغط «حاول مرة ثانية» (يكمل من حيث وقف).');
+      }
+      // ننتظر النت مهما طال (يكمل لحاله)، بس نوقف المتابعة بعد ساعتين بلا تقدّم
+      stalled = done == last ? stalled + 1 : 0;
+      last = done;
+      if (stalled > 7200) {
+        return (path: null, error: 'النت مقطوع من فترة. التنزيل بيكمل لحاله لما يرجع النت.');
+      }
+    }
+  }
+
+  /// يتأكد من بصمة الملف وينسخه لمكان التثبيت
+  Future<({String? path, String? error})> _verifyAndCopy(AppReleaseInfo r, String src) async {
+    try {
+      final f = File(src.replaceFirst('file://', ''));
+      if (!await f.exists()) return (path: null, error: 'الملف ما انحفظ، جرّب مرة ثانية.');
+      if (r.sha256.isNotEmpty) {
+        final d = await sha256.bind(f.openRead()).first;
+        if (d.toString() != r.sha256) {
+          try {
+            await f.delete();
+          } catch (_) {}
+          return (path: null, error: 'الملف ما نزل كامل أو تغيّر، جرّب مرة ثانية.');
+        }
+      }
+      final dir = await getTemporaryDirectory();
+      final out = await f.copy('${dir.path}/dawadiya-update-${r.versionCode}.apk');
+      _progress(1);
+      return (path: out.path, error: null);
+    } catch (_) {
+      return (path: null, error: 'تعذّر تجهيز الملف، جرّب مرة ثانية.');
+    }
+  }
+
+  /// التنزيل العادي (لو مدير التنزيلات مو متوفر)
+  Future<({String? path, String? error})> _downloadDirect(AppReleaseInfo r) async {
+    final onProgress = _progress;
     final client = http.Client();
     try {
       final req = http.Request('GET', _uri('/api/app/apk/${r.versionCode}'));

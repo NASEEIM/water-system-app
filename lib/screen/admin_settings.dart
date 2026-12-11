@@ -5,7 +5,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   // ---------------- واجهة المسؤول بنفس الهوية ----------------
   Widget _buildAdminShell(SessionInfo s) {
     const items = [
-      DawadiyaNavItem(Icons.speed, 'العدادات'),
+      DawadiyaNavItem(Icons.format_list_bulleted_rounded, 'العدادات'),
       DawadiyaNavItem(Icons.analytics, 'الإيرادات'),
       DawadiyaNavItem(Icons.history, 'الرقابة'),
       DawadiyaNavItem(Icons.settings, 'الإعدادات'),
@@ -24,7 +24,9 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
         content = _buildAuditTab();
         break;
       case 3:
-        content = _buildAdminSettingsPage(s, pending);
+        content = _isOfflineSession
+            ? _offlineBlockedPage('الإعدادات والحسابات')
+            : _buildAdminSettingsPage(s, pending);
         break;
       default:
         content = _buildMetersAndPaymentsTab(s);
@@ -651,6 +653,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   }
 
   Future<void> _applyUnitPrice(double parsed) async {
+    if (_needsNet('تغيير سعر الوحدة')) return;
     final old = _store.defaultUnitPrice;
     _store.defaultUnitPrice = parsed;
     _sync?.send('set_unit_price', {'price': parsed});

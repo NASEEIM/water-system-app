@@ -30,6 +30,7 @@ import 'excel_export.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
+import 'local_notify.dart';
 
 
 export 'package:dawadiya_core/dawadiya_core.dart';
@@ -62,6 +63,7 @@ part 'screen/staff_management.dart';
 part 'screen/staff_workspace.dart';
 part 'screen/store_core.dart';
 part 'screen/archive_page.dart';
+part 'screen/audit_log.dart';
 
 class DawadiyaServices {
   static final BillingLedgerService billing = BillingLedgerService();
@@ -386,9 +388,19 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   // فلاتر قائمة العدادات عند المسؤول
   String? _adminZone;
   String? _adminSquare;
+  // صفحة العدادات: أزرار الفلترة ظاهرة أو مطوية (زر الفلتر جنب البحث)
+  bool _metersControlsOpen = true;
   // فلاتر الرقابة: null = الكل
-  int? _auditYear = DateTime.now().year;
-  String? _auditMonth = kArabicMonthNames[DateTime.now().month - 1];
+  // الافتراضي «الكل» (والاختيار ينحفظ)
+  int? _auditYear;
+  String? _auditMonth;
+  int? _auditDay;
+  Map<String, int>? _auditCounts;
+  List<Map<String, dynamic>> _auditRecent = [];
+  String _auditKey = '';
+  bool _auditLoading = false;
+  String? _auditError;
+  bool _auditPrefsLoaded = false;
   String _auditSectionFilter = 'الكل';
 
   String _adminActiveModule = 'dashboard';
@@ -422,6 +434,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
       },
       notify: (msg, {bool isError = false}) => _showSnack(msg, isError: isError),
     );
+    sync.afterPull = () => _rescheduleReminders();
     sync.onSessionEnded = () async {
       if (_session == null || !mounted) return;
       await _logout();

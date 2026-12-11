@@ -1,0 +1,484 @@
+// الدخول والجلسات
+part of 'app.dart';
+
+extension AuthApi on DawadiyaApi {
+  Future<Response> _login(Request req) async {
+    final b = await _body(req);
+    final type = (b['type'] ?? '').toString();
+    final password = (b['password'] ?? '').toString();
+    if (password.isEmpty) throw ApiError(400, 'أدخل كلمة المرور.');
+
+    final deviceId = _clip(b['deviceId'], 64);
+    final deviceLabel = _clip(b['deviceLabel'], 60);
+    final ip = _clientIp(req);
+    // للتنبيهات بعد المعاملة
+    String? alertNewDevice;
+    String? alertLocked;
+    final result = await pool.runTx((tx) async {
+      final store = await _loadStore(tx, lock: true);
+      // قفل على الجهاز: يغلط كثير بأي أسماء
+      final deviceKey = deviceId.isEmpty ? '' : 'd:$deviceId';
+      if (deviceKey.isNotEmpty) {
+        final dl = store.accountLocks[deviceKey];
+        if (dl != null && dl.isLocked) {
+          return {'locked': true, 'minutes': dl.remainingLock.inMinutes + 1, 'device': true};
+        }
+      }
+      // قفل على الشبكة: محاولات كثيرة خلال ساعة
+      if (ip.isNotEmpty) {
+        final n = await tx.execute(
+          Sql.named("SELECT count(*) FROM login_failures WHERE ip = @ip AND at > now() - interval '1 hour'"),
+          parameters: {'ip': ip},
+        );
+        if ((n.first[0] as int) >= ipFailLimit) {
+          return {'locked': true, 'minutes': 60, 'network': true};
+        }
+      }
+      // جهاز سبق ودخل منه نفس الحساب بنجاح: محاولات المهاجم على الحساب ما تقفله
+      // عن صاحبه (يبقى قفل الجهاز والشبكة)
+      var trusted = false;
+      final wantUser = (b['username'] ?? '').toString().trim();
+      if ((type == 'admin' || type == 'staff') && deviceId.isNotEmpty && wantUser.isNotEmpty) {
+        final t = await tx.execute(
+          Sql.named('''
+            SELECT 1 FROM sessions WHERE lower(username) = lower(@u) AND device_id = @d
+            AND role IN ('owner','admin','staff') LIMIT 1
+          '''),
+          parameters: {'u': wantUser, 'd': deviceId},
+        );
+        trusted = t.isNotEmpty;
+      }
+      var known = false;
+      String lockKey;
+      String? role;
+      var mustSetPin = false;
+      String displayName = '';
+      String username = '';
+      String? meterId;
+      MeterRecord? meter;
+      var mustChange = false;
+
+      if (type == 'admin') {
+        username = (b['username'] ?? '').toString().trim();
+        lockKey = 'a:${username.toLowerCase()}';
+        final lock = trusted ? null : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey]);
+        if (lock != null && lock.isLocked) {
+          return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
+        }
+        known = username == store.adminUsername.trim() ||
+            store.adminAccounts.any(
+                (a) => !a.isDismissed && a.username.trim().toLowerCase() == username.toLowerCase());
+        final ownerPwOk = PasswordSecurityUtil.verifyPassword(password, store.adminPassword);
+        if (username == store.adminUsername.trim() && ownerPwOk) {
+          // رمز التحقق إجباري للمالك: إذا محطوط لازم يطابق، وإذا ما انحط يطلب يحطه
+          // رمز قديم محفوظ والتحقق مقفول = كأنه ما فيه رمز (يحط واحد جديد)
+          final hasPin = store.adminTwoFactorEnabled && store.adminTwoFactorPin.isNotEmpty;
+          final pinOk = !hasPin ||
+              PasswordSecurityUtil.verifyPassword(
+                  (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin);
+          if (pinOk) {
+            mustSetPin = strictAuth && !hasPin;
+            role = 'owner';
+            mustChange = !store.ownerPasswordChanged;
+            displayName = store.adminDisplayName;
+            if (PasswordSecurityUtil.needsUpgrade(store.adminPassword)) {
+              store.adminPassword = PasswordSecurityUtil.hashPassword(password);
+            }
+          }
+        } else {
+          var checked = false;
+          for (final a in store.adminAccounts) {
+            if (a.isActive && a.username.trim().toLowerCase() == username.toLowerCase()) {
+              checked = true;
+              if (!PasswordSecurityUtil.verifyPassword(password, a.password)) break;
+              final hasPin = a.pin.isNotEmpty;
+              if (hasPin &&
+                  !PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), a.pin)) {
+                break;
+              }
+              mustSetPin = strictAuth && !hasPin;
+              role = 'admin';
+              mustChange = !a.passwordChanged;
+              displayName = a.name;
+              username = a.username;
+              if (PasswordSecurityUtil.needsUpgrade(a.password)) {
+                a.password = PasswordSecurityUtil.hashPassword(password);
+              }
+              break;
+            }
+          }
+          // نفس وقت الرد سواء الاسم موجود أو لا
+          if (!checked) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
+        }
+      } else if (type == 'staff') {
+        username = (b['username'] ?? '').toString().trim();
+        lockKey = 's:${username.toLowerCase()}';
+        final lock = trusted ? null : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey]);
+        if (lock != null && lock.isLocked) {
+          return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
+        }
+        known = store.staffAccounts.any(
+            (st) => !st.isDismissed && st.username.trim().toLowerCase() == username.toLowerCase());
+        if (!known) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
+        for (final st in store.staffAccounts) {
+          if (st.isActive &&
+              st.username.trim().toLowerCase() == username.toLowerCase() &&
+              PasswordSecurityUtil.verifyPassword(password, st.password)) {
+            role = 'staff';
+            mustChange = !st.passwordChanged;
+            displayName = st.name;
+            username = st.username;
+            if (PasswordSecurityUtil.needsUpgrade(st.password)) {
+              st.password = PasswordSecurityUtil.hashPassword(password);
+            }
+            break;
+          }
+        }
+      } else if (type == 'client') {
+        final number = (b['meterNumber'] ?? '').toString().trim();
+        final name = (b['clientName'] ?? '').toString().trim();
+        username = number;
+        lockKey = 'c:$number';
+        final lock = store.accountLocks[lockKey] ?? _ghostLocks[lockKey];
+        if (lock != null && lock.isLocked) {
+          return {'locked': true, 'minutes': lock.remainingLock.inMinutes + 1};
+        }
+        final r = await tx.execute(
+          Sql.named('SELECT doc::text FROM meters WHERE meter_number = @n FOR UPDATE'),
+          parameters: {'n': number},
+        );
+        known = r.isNotEmpty;
+        if (r.isEmpty) PasswordSecurityUtil.verifyPassword(password, PasswordSecurityUtil.default1234);
+        if (r.isNotEmpty) {
+          final m = MeterRecord.fromJson(
+              jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+          // العميل المؤرشف يدخل عادي: يشوف فواتيره ويشحن ويسدد (الأرشفة تشيله من المحصّل بس)
+          // كلمة المرور تنفحص دايماً (حتى لو الاسم غلط) عشان الوقت ما يكشف صحة الاسم
+          final pwOk = PasswordSecurityUtil.verifyPassword(password, m.password);
+          if (m.clientName.trim() == name && pwOk) {
+            role = 'client';
+            displayName = m.clientName;
+            meterId = m.id;
+            meter = m;
+          }
+        }
+      } else {
+        throw ApiError(400, 'نوع الدخول غير معروف.');
+      }
+
+      if (role == null) {
+        // الأسماء غير الموجودة ما تنحفظ في الأقفال (القفل عليها بالجهاز والشبكة)
+        int? left;
+        var lockedNow = false;
+        var deviceLocked = false;
+        if (!trusted) {
+          // الاسم الموجود ينحفظ قفله في الإعدادات، وغير الموجود في الذاكرة: نفس الرد بالضبط
+          if (_ghostLocks.length > 5000) _ghostLocks.clear();
+          final lock = known
+              ? store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState())
+              : _ghostLocks.putIfAbsent(lockKey, () => SecurityLockState());
+          lock.failedAttempts += 1;
+          if (lock.failedAttempts >= 5) {
+            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
+            lock.lockedUntil = DateTime.now().add(type == 'client'
+                ? _lockDuration(lock.escalationLevel)
+                : _staffLockDuration(lock.escalationLevel));
+            lock.failedAttempts = 0;
+            lockedNow = true;
+          } else {
+            left = 5 - lock.failedAttempts;
+          }
+        }
+        if (deviceKey.isNotEmpty) {
+          final dl = store.accountLocks.putIfAbsent(deviceKey, () => SecurityLockState());
+          dl.failedAttempts += 1;
+          if (dl.failedAttempts >= deviceFailLimit) {
+            dl.escalationLevel = (dl.escalationLevel + 1).clamp(1, 4);
+            dl.lockedUntil = DateTime.now().add(_lockDuration(dl.escalationLevel));
+            dl.failedAttempts = 0;
+            lockedNow = true;
+            deviceLocked = true;
+          } else {
+            final dLeft = deviceFailLimit - dl.failedAttempts;
+            if (left == null || dLeft < left) left = dLeft;
+          }
+        }
+        await _saveStore(tx, store);
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO login_failures (kind, account, known, device_id, device_label, ip)
+            VALUES (@k, @a, @kn, @d, @dl, @ip)
+          '''),
+          parameters: {
+            'k': type, 'a': _clip(username, 80), 'kn': known,
+            'd': deviceId, 'dl': deviceLabel, 'ip': ip,
+          },
+        );
+        await tx.execute("DELETE FROM login_failures WHERE at < now() - interval '30 days'");
+        await appendEvent(tx,
+            actor: username.isEmpty ? '-' : _clip(username, 80),
+            role: type,
+            type: 'login_failed',
+            payload: {
+              'account': known ? lockKey : '(غير موجود)',
+              if (deviceLabel.isNotEmpty) 'device': deviceLabel,
+            });
+        if (lockedNow) {
+          alertLocked = deviceLocked
+              ? 'جهاز انقفل بعد محاولات دخول خاطئة كثيرة'
+              : 'حساب انقفل مؤقتاً بعد 5 محاولات خاطئة';
+          alertLocked = '🔒 $alertLocked\nالحساب: ${username.isEmpty ? '-' : username} (${_typeLabel(type)})'
+              '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
+          final mins = deviceLocked
+              ? store.accountLocks[deviceKey]?.remainingLock.inMinutes
+              : (store.accountLocks[lockKey] ?? _ghostLocks[lockKey])?.remainingLock.inMinutes;
+          return {'locked': true, 'minutes': (mins ?? 30) + 1, 'device': deviceLocked};
+        }
+        return {'failed': true, 'left': left};
+      }
+
+      // دخول صاحب الحساب من جهازه الموثوق ما يفك القفل عن المهاجم
+      if (!trusted) store.accountLocks.remove(lockKey);
+      _ghostLocks.remove(lockKey);
+      if (deviceKey.isNotEmpty) store.accountLocks.remove(deviceKey);
+      // كلمة مرور قديمة ضعيفة (قبل سياسة الكلمات القوية): لازم يغيّرها الحين
+      if (strictAuth && role != 'client' && staffPasswordProblem(password) != null) {
+        mustChange = true;
+        if (role == 'owner') {
+          store.ownerPasswordChanged = false;
+        } else if (role == 'admin') {
+          for (final a in store.adminAccounts) {
+            if (a.username == username) a.passwordChanged = false;
+          }
+        } else if (role == 'staff') {
+          for (final st in store.staffAccounts) {
+            if (st.username == username) st.passwordChanged = false;
+          }
+        }
+      }
+      await _saveStore(tx, store);
+      if (meter != null && PasswordSecurityUtil.needsUpgrade(meter.password)) {
+        meter.password = PasswordSecurityUtil.hashPassword(password);
+        await tx.execute(
+          Sql.named('UPDATE meters SET doc = @doc::jsonb WHERE id = @id'),
+          parameters: {'doc': jsonEncode(meter.toJson()), 'id': meter.id},
+        );
+      }
+      // دخول المالك أو المسؤول أو المحصّل من جهاز أول مرة
+      if ((role == 'owner' || role == 'admin' || role == 'staff') && deviceId.isNotEmpty) {
+        final seen = await tx.execute(
+          Sql.named('SELECT 1 FROM sessions WHERE username = @u AND role = @r AND device_id = @d LIMIT 1'),
+          parameters: {'u': username, 'r': role, 'd': deviceId},
+        );
+        if (seen.isEmpty) {
+          alertNewDevice = '📱 دخول من جهاز جديد\n'
+              '${role == 'owner' ? 'المالك' : role == 'admin' ? 'المسؤول' : 'المحصّل'}: ${displayName.isEmpty ? username : displayName} ($username)'
+              '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
+        }
+      }
+      final sid = newId('S');
+      final ttl = role == 'client' ? clientTokenTtl : staffTokenTtl;
+      final exp = DateTime.now().toUtc().add(ttl);
+      // نفس الجوال يدخل مرة ثانية: الجلسة القديمة منه تنقفل (ما تتكرر في القائمة)
+      if (deviceId.isNotEmpty) {
+        await tx.execute(
+          Sql.named('''
+            UPDATE sessions SET revoked = true
+            WHERE username = @u AND role = @r AND device_id = @d AND NOT revoked
+          '''),
+          parameters: {'u': username, 'r': role, 'd': deviceId},
+        );
+      }
+      await tx.execute(
+        Sql.named('''
+          INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip)
+          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip)
+        '''),
+        parameters: {
+          'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String(),
+          'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
+        },
+      );
+      final claims = TokenClaims(
+        sessionId: sid,
+        username: username,
+        role: role,
+        displayName: displayName,
+        meterId: meterId,
+        expiresAt: exp,
+      );
+      return {
+        'token': signer.sign(claims),
+        'role': role,
+        'displayName': displayName,
+        if (meterId != null) 'meterId': meterId,
+        'mustChangePassword': meter != null ? !meter.passwordChanged : mustChange,
+        if (mustSetPin) 'mustSetPin': true,
+      };
+    });
+
+    final o = ops;
+    if (o != null) {
+      if (alertNewDevice != null) o.security(alertNewDevice!);
+      if (alertLocked != null) o.security(alertLocked!, dedupeKey: alertLocked);
+      if (result['network'] == true) {
+        o.security('🌐 شبكة انقفلت بعد محاولات دخول كثيرة خلال ساعة${ip.isEmpty ? '' : '\nالشبكة: $ip'}',
+            dedupeKey: 'ip:$ip');
+      }
+    }
+    if (result['locked'] == true) {
+      final where = result['network'] == true
+          ? 'من هذي الشبكة'
+          : result['device'] == true
+              ? 'من هذا الجوال'
+              : 'لهذا الحساب';
+      throw ApiError(429,
+          'تم إيقاف الدخول $where مؤقتاً بسبب محاولات خاطئة كثيرة. حاول بعد ${result['minutes']} دقيقة.');
+    }
+    if (result['failed'] == true) {
+      final left = result['left'] as int?;
+      throw ApiError(
+          401,
+          left == null
+              ? 'بيانات الدخول غير صحيحة.'
+              : 'بيانات الدخول غير صحيحة. متبقي $left ${left == 1 ? 'محاولة' : 'محاولات'} قبل الإيقاف المؤقت.');
+    }
+    return _json({'ok': true, ...result});
+  }
+
+  Future<Response> _logout(Request req, TokenClaims c) async {
+    await pool.execute(
+      Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+      parameters: {'id': c.sessionId},
+    );
+    return _json({'ok': true});
+  }
+
+  // ---------------------------------------------------------- demo data
+
+  Future<Response> _demoSeed(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    final b = await _body(req);
+    await pool.runTx((tx) => _checkOwnerPassword(tx, b));
+    if (demo.running) throw ApiError(409, 'التوليد شغّال الحين.');
+    final count = (b['count'] is num ? (b['count'] as num).toInt() : 200).clamp(1, 500);
+    await pool.runTx((tx) => appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'seed_demo', payload: {'count': count}));
+    unawaited(seedDemo(count: count, parallel: 4, progress: demo).then((_) {}, onError: (_) {}));
+    return _json({'ok': true, 'count': count});
+  }
+
+  Future<Response> _demoStatus(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    return _json({'ok': true, ...demo.toJson()});
+  }
+
+  // --------------------------------------------------------------- sessions
+
+  /// المالك يشوف جلسات المالك والمسؤولين والموظفين، والمسؤول يشوف جلساته
+  /// وجلسات الموظفين، والموظف جلساته.
+  Future<Response> _listSessions(Request req, TokenClaims c) async {
+    if (c.isClient) throw ApiError(403, 'غير مسموح.');
+    final where = c.isOwner
+        ? "role IN ('owner','admin','staff')"
+        : c.isAdmin
+            ? "((role = 'admin' AND username = @u) OR role = 'staff')"
+            : "(role = 'staff' AND username = @u)";
+    final rows = await pool.execute(
+      Sql.named('''
+        SELECT id, username, role, display_name, device_id, device_label,
+               created_at, last_seen
+        FROM sessions WHERE NOT revoked AND expires_at > now() AND $where
+        ORDER BY last_seen DESC LIMIT 100
+      '''),
+      parameters: c.isOwner ? null : {'u': c.username},
+    );
+    final failures = <Map<String, dynamic>>[];
+    if (c.isAdmin) {
+      final fw = c.isOwner ? "kind IN ('admin','staff')" : "kind = 'staff'";
+      final f = await pool.execute('''
+        SELECT at, kind, account, known, device_label FROM login_failures
+        WHERE $fw AND at > now() - interval '7 days' ORDER BY at DESC LIMIT 30
+      ''');
+      for (final x in f) {
+        failures.add({
+          'at': (x[0] as DateTime).toUtc().toIso8601String(),
+          'kind': x[1], 'account': x[2], 'known': x[3], 'device': x[4],
+        });
+      }
+    }
+    return _json({
+      'ok': true,
+      'sessions': [
+        for (final r in rows)
+          {
+            'id': r[0], 'username': r[1], 'role': r[2], 'displayName': r[3],
+            'deviceId': r[4], 'device': r[5],
+            'createdAt': (r[6] as DateTime).toUtc().toIso8601String(),
+            'lastSeen': (r[7] as DateTime).toUtc().toIso8601String(),
+            'current': r[0] == c.sessionId,
+          }
+      ],
+      'failures': failures,
+    });
+  }
+
+  Future<Response> _revokeSession(Request req, TokenClaims c) async {
+    final b = await _body(req);
+    final id = _clip(b['id'], 80);
+    final r = await pool.execute(
+      Sql.named('SELECT username, role FROM sessions WHERE id = @id AND NOT revoked'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'الجلسة منتهية.');
+    final u = r.first[0] as String;
+    final role = r.first[1] as String;
+    final own = u == c.username && role == c.role;
+    final allowed = own ||
+        (c.isOwner && role != 'client') ||
+        (c.isAdmin && role == 'staff');
+    if (!allowed) throw ApiError(403, 'ما تقدر تنهي هذي الجلسة.');
+    await pool.runTx((tx) async {
+      await tx.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+          parameters: {'id': id});
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_session',
+          payload: {'username': u, 'role': role});
+    });
+    return _json({'ok': true});
+  }
+
+  Future<Response> _revokeOtherSessions(Request req, TokenClaims c) async {
+    final n = await pool.runTx((tx) async {
+      final r = await tx.execute(
+        Sql.named('''
+          UPDATE sessions SET revoked = true
+          WHERE username = @u AND role = @r AND id <> @id AND NOT revoked
+          RETURNING id
+        '''),
+        parameters: {'u': c.username, 'r': c.role, 'id': c.sessionId},
+      );
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'revoke_other_sessions',
+          payload: {'count': r.length});
+      return r.length;
+    });
+    return _json({'ok': true, 'revoked': n});
+  }
+
+  // ------------------------------------------------------------------ reads
+
+  Future<Response> _me(Request req, TokenClaims c) async {
+    final out = <String, dynamic>{
+      'ok': true,
+      'role': c.role,
+      'username': c.username,
+      'displayName': c.displayName,
+    };
+    if (c.isClient && c.meterId != null) {
+      final m = await _loadMeter(pool, c.meterId!);
+      out['meter'] = _publicMeter(m.toJson());
+    }
+    return _json(out);
+  }
+}

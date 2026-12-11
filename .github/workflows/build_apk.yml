@@ -62,6 +62,10 @@ jobs:
           cat > "$MA" <<KT
           package $PKG
 
+          import android.app.DownloadManager
+          import android.content.Context
+          import android.net.Uri
+          import android.os.Environment
           import android.provider.Settings
           import io.flutter.embedding.android.FlutterFragmentActivity
           import io.flutter.embedding.engine.FlutterEngine
@@ -83,6 +87,60 @@ jobs:
                               result.notImplemented()
                           }
                       }
+                  // تنزيل التحديث بمدير التنزيلات: يكمل بالخلفية ومن حيث وقف
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dawadiya/download")
+                      .setMethodCallHandler { call, result ->
+                          val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                          try {
+                              when (call.method) {
+                                  "enqueue" -> {
+                                      val name = call.argument<String>("fileName") ?: "update.apk"
+                                      val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                      java.io.File(dir, name).delete()
+                                      val req = DownloadManager.Request(Uri.parse(call.argument<String>("url")))
+                                          .setTitle(call.argument<String>("title") ?: "")
+                                          .setDescription(call.argument<String>("description") ?: "")
+                                          .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                          .setAllowedOverMetered(true)
+                                          .setAllowedOverRoaming(true)
+                                          .setMimeType("application/vnd.android.package-archive")
+                                          .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
+                                      result.success(dm.enqueue(req))
+                                  }
+                                  "query" -> {
+                                      val id = (call.argument<Any>("id") as Number).toLong()
+                                      val c = dm.query(DownloadManager.Query().setFilterById(id))
+                                      val out = HashMap<String, Any?>()
+                                      if (c != null && c.moveToFirst()) {
+                                          val st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                          out["status"] = when (st) {
+                                              DownloadManager.STATUS_SUCCESSFUL -> "success"
+                                              DownloadManager.STATUS_FAILED -> "failed"
+                                              DownloadManager.STATUS_PAUSED -> "paused"
+                                              DownloadManager.STATUS_PENDING -> "pending"
+                                              else -> "running"
+                                          }
+                                          out["done"] = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                          out["total"] = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                          out["path"] = Uri.parse(c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: "").path ?: ""
+                                          out["reason"] = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                      } else {
+                                          out["status"] = "missing"
+                                      }
+                                      c?.close()
+                                      result.success(out)
+                                  }
+                                  "remove" -> {
+                                      val id = (call.argument<Any>("id") as Number).toLong()
+                                      dm.remove(id)
+                                      result.success(true)
+                                  }
+                                  else -> result.notImplemented()
+                              }
+                          } catch (e: Exception) {
+                              result.error("download", e.message, null)
+                          }
+                      }
               }
           }
           KT
@@ -95,6 +153,39 @@ jobs:
           grep -q 'androidx.appcompat:appcompat' android/app/build.gradle || printf '\ndependencies {\n    implementation "androidx.appcompat:appcompat:1.6.1"\n}\n' >> android/app/build.gradle
           grep -q 'USE_BIOMETRIC' android/app/src/main/AndroidManifest.xml || sed -i 's#<application#<uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application#' android/app/src/main/AndroidManifest.xml
           tail -5 android/app/build.gradle
+
+      - name: Local notifications support (التذكيرات)
+        run: |
+          python3 - <<'PY'
+          import re
+          g = 'android/app/build.gradle'
+          s = open(g).read()
+          if 'coreLibraryDesugaringEnabled' not in s:
+              s = re.sub(r'compileOptions\s*\{', 'compileOptions {\n        coreLibraryDesugaringEnabled true', s, count=1)
+          if 'desugar_jdk_libs' not in s:
+              s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
+          open(g, 'w').write(s)
+          m = 'android/app/src/main/AndroidManifest.xml'
+          x = open(m).read()
+          for perm in ['android.permission.POST_NOTIFICATIONS', 'android.permission.RECEIVE_BOOT_COMPLETED']:
+              if perm not in x:
+                  x = x.replace('<application', '<uses-permission android:name="%s"/>\n    <application' % perm, 1)
+          if 'ScheduledNotificationReceiver' not in x:
+              recv = '''        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+          '''
+              x = x.replace('</application>', recv + '    </application>', 1)
+          open(m, 'w').write(x)
+          PY
+          grep -n "Desugaring\|desugar" android/app/build.gradle
+          grep -n "NOTIFICATIONS\|BOOT\|Receiver" android/app/src/main/AndroidManifest.xml
 
       - name: Configure Gradle memory and settings
         run: |

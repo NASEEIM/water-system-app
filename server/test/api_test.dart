@@ -645,6 +645,24 @@ void main() {
     expect((ea['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isFalse);
     final (_, eo) = await call('GET', '/api/events?limit=500', token: owner);
     expect((eo['events'] as List).any((e) => (e as Map)['role'] == 'owner'), isTrue);
+
+    // فلترة بالنوع، وعدد كل نوع في الفترة
+    final (_, ef) = await call('GET', '/api/events?types=save_announcement,end_announcement', token: owner);
+    final types = {for (final e in ef['events'] as List) (e as Map)['type']};
+    expect(types, {'save_announcement', 'end_announcement'});
+    final counts = ef['counts'] as Map;
+    expect((counts['end_announcement'] as num) >= 1, isTrue);
+    expect((counts['save_announcement'] as num) >= 2, isTrue);
+    expect(((ef['events'] as List).first as Map)['atIso'], isA<String>());
+    // فترة في المستقبل: ما فيه شي
+    final future = DateTime.now().toUtc().add(const Duration(days: 2)).toIso8601String();
+    final (_, ez) = await call('GET', '/api/events?from=$future', token: owner);
+    expect(ez['events'], isEmpty);
+    expect(ez['counts'], isEmpty);
+    // البحث
+    final (_, eq) = await call('GET', '/api/events?q=ANN-zone', token: owner);
+    expect((eq['events'] as List).isNotEmpty, isTrue);
+    expect((eq['events'] as List).every((e) => jsonEncode(e).contains('ANN-zone')), isTrue);
   });
 
   test('تحديث التطبيق: GitHub يرفع، المالك ينشر، والكل ينزّل الملف مباشرة', () async {
@@ -689,6 +707,16 @@ void main() {
     final got = await res.read().expand((x) => x).toList();
     expect(got, apk);
     expect(j['sha256'], sha256.convert(apk).toString());
+
+    // التكملة بعد انقطاع النت: يرجع الباقي بس
+    final part = await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/50'),
+        headers: {'range': 'bytes=10-'}));
+    expect(part.statusCode, 206);
+    expect(part.headers['content-range'], 'bytes 10-${apk.length - 1}/${apk.length}');
+    expect(await part.read().expand((x) => x).toList(), apk.sublist(10));
+    final bad = await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/50'),
+        headers: {'range': 'bytes=${apk.length + 5}-'}));
+    expect(bad.statusCode, 416);
 
     // نشر إجباري للأحدث
     await cmd(owner, 'publish_release', {'versionCode': 51, 'forced': true});
@@ -1362,6 +1390,10 @@ void main() {
     });
     var (_, j) = await call('GET', '/api/announcements', token: cl);
     expect((j['announcements'] as List).any((a) => a['id'] == 'sched-1'), isFalse);
+    // بس يوصل الجوال كموعد عشان يجدول التذكير عنده (بدون النص الكامل)
+    final up = (j['upcoming'] as List).firstWhere((a) => a['id'] == 'sched-1') as Map;
+    expect(up['title'], 'مجدول');
+    expect(up.containsKey('body'), isFalse);
     (_, j) = await call('GET', '/api/announcements', token: admin);
     expect((j['announcements'] as List).any((a) => a['id'] == 'sched-1'), isTrue);
     // بعيد جداً: مرفوض

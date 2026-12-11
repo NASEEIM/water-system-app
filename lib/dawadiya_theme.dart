@@ -225,7 +225,24 @@ class DawadiyaHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       child: Row(
         children: [
-          const DawadiyaLogo(size: 46, showTitle: false),
+          // الشعار فوق رذاذ ماء خفيف
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(colors: [
+                    const Color(0xFF64B5F6).withOpacity(0.35),
+                    const Color(0xFF64B5F6).withOpacity(0.0),
+                  ]),
+                ),
+              ),
+              const DawadiyaLogo(size: 46, showTitle: false),
+            ],
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -554,9 +571,31 @@ class DawadiyaBottomNav extends StatelessWidget {
             ),
           ],
         ),
-        child: Row(
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
           children: [
-            for (int i = 0; i < items.length; i++)
+            // موجة خفيفة تحت الشريط
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: SoftWavePainter(
+                    color: (DawadiyaTheme.isDark ? DawadiyaColors.sky : const Color(0xFF1E88E5))
+                        .withOpacity(0.08),
+                  ),
+                ),
+              ),
+            ),
+            Row(
+          children: [
+            for (int i = 0; i < items.length; i++) ...[
+              if (i > 0)
+                Container(
+                  width: 1,
+                  height: 30,
+                  color: (i == index || i - 1 == index)
+                      ? Colors.transparent
+                      : (DawadiyaTheme.isDark ? Colors.white24 : const Color(0xFFD3E3F5)),
+                ),
               Expanded(
                 child: InkWell(
                   borderRadius: BorderRadius.circular(20),
@@ -600,9 +639,35 @@ class DawadiyaBottomNav extends StatelessWidget {
                   ),
                 ),
               ),
+            ],
+          ],
+        ),
           ],
         ),
       ),
     );
   }
+}
+
+/// موجة ناعمة في أسفل المساحة (زينة)
+class SoftWavePainter extends CustomPainter {
+  final Color color;
+  const SoftWavePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final h = size.height;
+    final w = size.width;
+    final p = Path()
+      ..moveTo(0, h * 0.72)
+      ..quadraticBezierTo(w * 0.25, h * 0.52, w * 0.5, h * 0.70)
+      ..quadraticBezierTo(w * 0.75, h * 0.88, w, h * 0.66)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(p, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant SoftWavePainter old) => old.color != color;
 }
