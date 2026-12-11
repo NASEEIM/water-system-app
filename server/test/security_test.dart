@@ -85,6 +85,20 @@ void main() {
 
   late String owner;
 
+  test('رمز قديم محفوظ والتحقق مقفول: المالك يدخل ويُطلب منه رمز جديد', () async {
+    final r = await pool.execute('SELECT doc::text FROM store_settings WHERE id = 1');
+    final doc = jsonDecode(r.first[0] as String) as Map<String, dynamic>;
+    doc['adminTwoFactorPin'] = PasswordSecurityUtil.hashPassword('7391');
+    doc['adminTwoFactorEnabled'] = false;
+    await pool.execute(Sql.named('UPDATE store_settings SET doc = @d::jsonb WHERE id = 1'),
+        parameters: {'d': jsonEncode(doc)});
+    final (s, j) = await loginRaw(
+        {'type': 'admin', 'username': 'owner', 'password': 'owner-pass', 'deviceId': 'owner-phone'},
+        ip: '10.1.0.9');
+    expect(s, 200, reason: '$j');
+    expect(j['mustSetPin'], isTrue);
+  });
+
   test('المالك: كلمة ضعيفة لازم تتغير، ورمز التحقق إجباري قبل أي عملية', () async {
     var (s, j) = await loginRaw(
         {'type': 'admin', 'username': 'owner', 'password': 'owner-pass', 'deviceId': 'owner-phone'},

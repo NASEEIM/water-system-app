@@ -450,7 +450,8 @@ class DawadiyaApi {
         final ownerPwOk = PasswordSecurityUtil.verifyPassword(password, store.adminPassword);
         if (username == store.adminUsername.trim() && ownerPwOk) {
           // رمز التحقق إجباري للمالك: إذا محطوط لازم يطابق، وإذا ما انحط يطلب يحطه
-          final hasPin = store.adminTwoFactorPin.isNotEmpty;
+          // رمز قديم محفوظ والتحقق مقفول = كأنه ما فيه رمز (يحط واحد جديد)
+          final hasPin = store.adminTwoFactorEnabled && store.adminTwoFactorPin.isNotEmpty;
           final pinOk = !hasPin ||
               PasswordSecurityUtil.verifyPassword(
                   (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin);
@@ -1017,7 +1018,7 @@ class DawadiyaApi {
 
   Future<bool> _hasPin(TxSession tx, TokenClaims c) async {
     final store = await _loadStore(tx);
-    if (c.isOwner) return store.adminTwoFactorPin.isNotEmpty;
+    if (c.isOwner) return store.adminTwoFactorEnabled && store.adminTwoFactorPin.isNotEmpty;
     for (final a in store.adminAccounts) {
       if (a.username == c.username) return a.pin.isNotEmpty;
     }
