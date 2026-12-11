@@ -428,27 +428,50 @@ class OpsNotifier {
     }
   }
 
+  /// كل 10 دقايق: إذا عدت 12:05 وتقرير أمس ما انرسل، نرسله.
+  /// كذا إعادة تشغيل السيرفر (أو توقفه وقت التقرير) ما تضيّع تقرير.
   void _scheduleDaily() {
-    final now = riyadhNow();
-    var next = DateTime.utc(now.year, now.month, now.day, 0, 5);
-    if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
-    final wait = next.difference(now);
-    _daily = Timer(wait, () async {
-      await sendDailyReport();
-      _scheduleDaily();
-    });
+    _daily = Timer.periodic(const Duration(minutes: 10), (_) => _dailyIfDue());
+    unawaited(_dailyIfDue());
   }
 
-  /// تقرير أمس (حسب توقيت الرياض)
-  Future<void> sendDailyReport() async {
+  bool _dailyRunning = false;
+  Future<void> _dailyIfDue() async {
+    if (_dailyRunning) return;
+    final now = riyadhNow();
+    if (now.hour == 0 && now.minute < 5) return;
+    final today = now.toIso8601String().substring(0, 10);
+    _dailyRunning = true;
+    try {
+      await pool.execute(
+          'CREATE TABLE IF NOT EXISTS ops_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      final r = await pool.execute("SELECT value FROM ops_state WHERE key = 'daily_report'");
+      if (r.isNotEmpty && r.first[0] == today) return;
+      if (await sendDailyReport()) {
+        await pool.execute(
+          Sql.named("INSERT INTO ops_state (key, value) VALUES ('daily_report', @v) "
+              'ON CONFLICT (key) DO UPDATE SET value = excluded.value'),
+          parameters: {'v': today},
+        );
+      }
+    } catch (e) {
+      stderr.writeln('جدولة التقرير: $e');
+    } finally {
+      _dailyRunning = false;
+    }
+  }
+
+  /// تقرير أمس (حسب توقيت الرياض). يرجع true إذا انرسل
+  Future<bool> sendDailyReport() async {
     try {
       final today = riyadhNow();
       final start = riyadhDayStartUtc(today).subtract(const Duration(days: 1));
       final text = await buildDailyReport(pool, start, backupsDir: cfg.backupsDir);
-      await send(cfg.reportsChat.isEmpty ? cfg.securityChat : cfg.reportsChat, text);
+      return await send(cfg.reportsChat.isEmpty ? cfg.securityChat : cfg.reportsChat, text);
     } catch (e) {
       stderr.writeln('التقرير اليومي: $e');
       await send(cfg.securityChat, '⚠️ التقرير اليومي ما انرسل: $e');
+      return false;
     }
   }
 }
