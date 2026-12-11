@@ -134,8 +134,7 @@ extension CommandsApi on DawadiyaApi {
             'role': r[3],
             'type': r[4],
             'meterId': r[5],
-            // نسخة العداد المحذوف (فيها بيانات حساسة) ما تطلع في السجل
-            'payload': (jsonDecode(r[6] as String) as Map<String, dynamic>)..remove('snapshot'),
+            'payload': _eventPayloadFor(c, jsonDecode(r[6] as String) as Map<String, dynamic>),
             'atIso': (r[7] as DateTime).toUtc().toIso8601String(),
           }
       ],
@@ -460,4 +459,19 @@ void _notFutureMonth(String month) {
   if (rank != null && rank > limit) {
     throw ApiError(400, 'ما يصير تسجيل شهر $month لأنه في المستقبل.');
   }
+}
+
+/// نسخة العداد المحذوف للمالك بس، وبدون كلمة المرور ورمز الاستعادة
+Map<String, dynamic> _eventPayloadFor(TokenClaims c, Map<String, dynamic> p) {
+  final snap = p['snapshot'];
+  if (snap is Map) {
+    if (!c.isOwner) {
+      p.remove('snapshot');
+    } else {
+      p['snapshot'] = Map<String, dynamic>.from(snap)
+        ..remove('password')
+        ..remove('recoveryCode');
+    }
+  }
+  return p;
 }
