@@ -23,17 +23,28 @@ class AssistantConfig {
 
   bool get enabled => apiKey.length > 10;
 
-  factory AssistantConfig.fromEnv(Map<String, String> env) => AssistantConfig(
-        apiKey: env['ANTHROPIC_API_KEY'] ?? '',
-        model: (env['ASSISTANT_MODEL'] ?? '').isEmpty
-            ? 'claude-haiku-5-5'
-            : env['ASSISTANT_MODEL']!,
-        baseUrl: (env['ANTHROPIC_BASE_URL'] ?? '').isEmpty
-            ? 'https://api.anthropic.com'
-            : env['ANTHROPIC_BASE_URL']!,
+  /// عن طريق OpenRouter (يقبل الدفع بالعملات الرقمية) بدل Anthropic مباشرة
+  bool get viaOpenRouter => baseUrl.contains('openrouter.ai');
+
+  factory AssistantConfig.fromEnv(Map<String, String> env) {
+    final base = (env['ANTHROPIC_BASE_URL'] ?? '').trim().isEmpty
+        ? 'https://api.anthropic.com'
+        : env['ANTHROPIC_BASE_URL']!.trim().replaceAll(RegExp(r'/+$'), '');
+    final router = base.contains('openrouter.ai');
+    final model = (env['ASSISTANT_MODEL'] ?? '').trim();
+    return AssistantConfig(
+        apiKey: (env['ANTHROPIC_API_KEY'] ?? '').trim(),
+        // أسماء النماذج في OpenRouter فيها اسم الشركة
+        model: model.isNotEmpty
+            ? model
+            : router
+                ? 'anthropic/claude-haiku-5.5'
+                : 'claude-haiku-5-5',
+        baseUrl: base,
         clientDailyLimit: int.tryParse(env['ASSISTANT_CLIENT_DAILY'] ?? '') ?? 30,
         adminDailyLimit: int.tryParse(env['ASSISTANT_ADMIN_DAILY'] ?? '') ?? 200,
       );
+  }
 }
 
 class AssistantError implements Exception {
@@ -400,6 +411,8 @@ class Assistant {
               Uri.parse('${config.baseUrl}/v1/messages'),
               headers: {
                 'x-api-key': config.apiKey,
+                // OpenRouter يتحقق بالمفتاح بهذي الطريقة
+                if (config.viaOpenRouter) 'authorization': 'Bearer ${config.apiKey}',
                 'anthropic-version': '2023-06-01',
                 'content-type': 'application/json',
               },
