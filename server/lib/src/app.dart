@@ -18,6 +18,7 @@ import 'package:shelf_router/shelf_router.dart';
 import 'assistant.dart';
 import 'auth.dart';
 import 'db.dart';
+import 'ops.dart';
 
 part 'demo.dart';
 
@@ -67,6 +68,9 @@ class DawadiyaApi {
   /// المساعد الذكي (null أو بدون مفتاح = غير مفعّل)
   final Assistant? assistant;
 
+  /// تنبيهات تيليجرام للمالك (null = بدون تنبيهات)
+  final OpsNotifier? ops;
+
   DawadiyaApi(
     this.pool,
     this.signer, {
@@ -74,6 +78,7 @@ class DawadiyaApi {
     this.clientTokenTtl = const Duration(days: 30),
     this.releaseUploadToken = '',
     this.assistant,
+    this.ops,
     this.deviceFailLimit = 10,
     this.ipFailLimit = 20,
   });
@@ -94,6 +99,13 @@ class DawadiyaApi {
     if (info is HttpConnectionInfo) return info.remoteAddress.address;
     return '';
   }
+
+  static String _typeLabel(String type) => switch (type) {
+        'admin' => 'إدارة',
+        'staff' => 'محصّل',
+        'client' => 'عميل',
+        _ => type,
+      };
 
   static String _clip(Object? v, int max) {
     final t = (v ?? '').toString().trim();
@@ -331,6 +343,9 @@ class DawadiyaApi {
     final deviceId = _clip(b['deviceId'], 64);
     final deviceLabel = _clip(b['deviceLabel'], 60);
     final ip = _clientIp(req);
+    // للتنبيهات بعد المعاملة
+    String? alertNewDevice;
+    String? alertLocked;
     final result = await pool.runTx((tx) async {
       final store = await _loadStore(tx, lock: true);
       // قفل على الجهاز: يغلط كثير بأي أسماء
@@ -503,7 +518,14 @@ class DawadiyaApi {
               'account': known ? lockKey : '(غير موجود)',
               if (deviceLabel.isNotEmpty) 'device': deviceLabel,
             });
-        if (lockedNow) return {'locked': true, 'minutes': 30, 'device': deviceLocked};
+        if (lockedNow) {
+          alertLocked = deviceLocked
+              ? 'جهاز انقفل بعد محاولات دخول خاطئة كثيرة'
+              : 'حساب انقفل مؤقتاً بعد 5 محاولات خاطئة';
+          alertLocked = '🔒 $alertLocked\nالحساب: ${username.isEmpty ? '-' : username} (${_typeLabel(type)})'
+              '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
+          return {'locked': true, 'minutes': 30, 'device': deviceLocked};
+        }
         return {'failed': true, 'left': left};
       }
 
@@ -516,6 +538,18 @@ class DawadiyaApi {
           Sql.named('UPDATE meters SET doc = @doc::jsonb WHERE id = @id'),
           parameters: {'doc': jsonEncode(meter.toJson()), 'id': meter.id},
         );
+      }
+      // دخول المالك أو المسؤول من جهاز أول مرة
+      if ((role == 'owner' || role == 'admin') && deviceId.isNotEmpty) {
+        final seen = await tx.execute(
+          Sql.named('SELECT 1 FROM sessions WHERE username = @u AND role = @r AND device_id = @d LIMIT 1'),
+          parameters: {'u': username, 'r': role, 'd': deviceId},
+        );
+        if (seen.isEmpty) {
+          alertNewDevice = '📱 دخول من جهاز جديد\n'
+              '${role == 'owner' ? 'المالك' : 'المسؤول'}: ${displayName.isEmpty ? username : displayName} ($username)'
+              '${deviceLabel.isEmpty ? '' : '\nالجهاز: $deviceLabel'}${ip.isEmpty ? '' : '\nالشبكة: $ip'}';
+        }
       }
       final sid = newId('S');
       final ttl = role == 'client' ? clientTokenTtl : staffTokenTtl;
@@ -557,6 +591,15 @@ class DawadiyaApi {
       };
     });
 
+    final o = ops;
+    if (o != null) {
+      if (alertNewDevice != null) o.security(alertNewDevice!);
+      if (alertLocked != null) o.security(alertLocked!);
+      if (result['network'] == true) {
+        o.security('🌐 شبكة انقفلت بعد محاولات دخول كثيرة خلال ساعة${ip.isEmpty ? '' : '\nالشبكة: $ip'}',
+            dedupeKey: 'ip:$ip');
+      }
+    }
     if (result['locked'] == true) {
       final where = result['network'] == true
           ? 'من هذي الشبكة'
