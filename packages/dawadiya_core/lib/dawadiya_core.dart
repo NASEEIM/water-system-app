@@ -2240,6 +2240,164 @@ class ProjectFinance {
   }
 }
 
+/// ملخص الإيرادات لفترة: سنة (أو كل السنوات) + شهر (أو كل الشهور).
+/// كل المبالغ بالهللة. الفلوس تشمل العدادات المؤرشفة (دخلت الصندوق)،
+/// وأعداد العدادات (المشغّلة/المسددة/لم تدفع) للعدادات المشغّلة بس.
+class RevenueSummary {
+  final int activeMeters;
+  final int archivedMeters;
+
+  /// عدادات سددت كل فواتيرها في الفترة (فاتورة فيها مبلغ)
+  final int paidMeters;
+
+  /// عدادات عليها فاتورة وحدة أو أكثر باقي عليها مبلغ في الفترة (يشمل الجزئي)
+  final int unpaidMeters;
+
+  /// المحصّل من فواتير الفترة (ومن الرصيد السابق في «كل السنوات»)
+  final int collectedHalalas;
+
+  /// أرصدة المحافظ (مدفوع مقدماً) — في «كل السنوات» بس
+  final int walletHalalas;
+
+  /// مجموع فواتير الفترة
+  final int billedHalalas;
+
+  /// المتبقي على فواتير الفترة نفسها
+  final int remainingHalalas;
+
+  /// كل اللي ما تحصّل لين نهاية الفترة (الرصيد السابق + كل الشهور لين آخر شهر في الفترة)
+  final int arrearsHalalas;
+
+  final int expensesHalalas;
+  final int expenseCount;
+
+  const RevenueSummary({
+    required this.activeMeters,
+    required this.archivedMeters,
+    required this.paidMeters,
+    required this.unpaidMeters,
+    required this.collectedHalalas,
+    required this.walletHalalas,
+    required this.billedHalalas,
+    required this.remainingHalalas,
+    required this.arrearsHalalas,
+    required this.expensesHalalas,
+    required this.expenseCount,
+  });
+
+  /// كل اللي دخل الصندوق في الفترة
+  int get cashInHalalas => collectedHalalas + walletHalalas;
+
+  /// الصافي بعد الصيانة (قد يكون سالباً)
+  int get netHalalas => cashInHalalas - expensesHalalas;
+
+  /// هل الشهر [label] (مثل «مارس 2026») داخل الفترة؟ null = الكل
+  static bool inScope(String label, {int? year, String? monthName}) {
+    if (year == null && monthName == null) return true;
+    final parts = label.trim().split(RegExp(r'\s+'));
+    if (parts.length < 2) return false;
+    final y = int.tryParse(parts.last);
+    if (y == null) return false;
+    final name = parts.sublist(0, parts.length - 1).join(' ');
+    if (year != null && y != year) return false;
+    if (monthName != null && name != monthName) return false;
+    return true;
+  }
+
+  static int _h(num v) => riyalsToHalalas(v);
+
+  static RevenueSummary compute(
+    List<MeterRecord> meters,
+    List<MaintenanceExpense> expenses, {
+    int? year,
+    String? monthName,
+  }) {
+    final allTime = year == null && monthName == null;
+    bool scoped(String k) => inScope(k, year: year, monthName: monthName);
+
+    // آخر شهر في الفترة (للمتأخرات التراكمية). null = بدون حد
+    int? endRank;
+    if (year != null) {
+      endRank = monthSortRank('${monthName ?? kArabicMonthNames.last} $year');
+    }
+    bool upToEnd(String k) {
+      if (endRank == null) return true;
+      final r = monthSortRank(k);
+      return r == null || r <= endRank;
+    }
+
+    var active = 0, archived = 0, paid = 0, unpaid = 0;
+    var collected = 0, wallet = 0, billed = 0, remaining = 0, arrears = 0;
+
+    for (final m in meters) {
+      final billedKeys = {...m.billedMonths, ...m.customMonthAmounts.keys};
+      final allKeys = {...billedKeys, ...m.paidMonths, ...m.monthPayments.keys};
+
+      for (final k in allKeys) {
+        if (scoped(k)) collected += _h(m.paidForMonth(k));
+      }
+      for (final k in billedKeys) {
+        if (scoped(k)) {
+          billed += _h(m.amountForMonth(k));
+          remaining += _h(m.remainingForMonth(k));
+        }
+        if (upToEnd(k)) arrears += _h(m.remainingForMonth(k));
+      }
+      // الرصيد السابق قبل أي شهر، فيدخل في المتأخرات دايماً
+      arrears += _h(m.openingRemaining);
+      if (allTime) {
+        collected += _h(m.openingPaid);
+        wallet += _h(m.walletBalance);
+        billed += _h(m.openingBalance);
+        remaining += _h(m.openingRemaining);
+      }
+
+      if (m.isArchived) {
+        archived++;
+        continue;
+      }
+      active++;
+      var hasUnpaid = allTime && _h(m.openingRemaining) > 0;
+      var hasPaid = false;
+      // شهر بدون مبلغ (مثل ديسمبر الافتراضي أو استهلاك صفر) ما ينحسب لا مسدد ولا متأخر
+      for (final k in billedKeys) {
+        if (!scoped(k) || _h(m.amountForMonth(k)) <= 0) continue;
+        if (_h(m.remainingForMonth(k)) > 0) {
+          hasUnpaid = true;
+        } else {
+          hasPaid = true;
+        }
+      }
+      if (hasUnpaid) {
+        unpaid++;
+      } else if (hasPaid) {
+        paid++;
+      }
+    }
+
+    var exp = 0, count = 0;
+    for (final e in expenses) {
+      if (!scoped(e.monthKey)) continue;
+      exp += _h(e.amount);
+      count++;
+    }
+
+    return RevenueSummary(
+      activeMeters: active,
+      archivedMeters: archived,
+      paidMeters: paid,
+      unpaidMeters: unpaid,
+      collectedHalalas: collected,
+      walletHalalas: wallet,
+      billedHalalas: billed,
+      remainingHalalas: remaining,
+      arrearsHalalas: arrears,
+      expensesHalalas: exp,
+      expenseCount: count,
+    );
+  }
+}
+
 /// تنبيه للعملاء (عطل، صيانة، إعلان) من المالك أو المسؤول
 class Announcement {
   final String id;

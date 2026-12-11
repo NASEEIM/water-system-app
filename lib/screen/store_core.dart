@@ -5,8 +5,6 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
   List<String> _collectKnownMonths({bool includeNextYearAfterDecember = false}) {
     final extra = <String>[
       _selectedMonthFilter,
-      _revenueSpecificMonth,
-      _auditMonthFilter,
       for (final m in _store.meters) ...[
         ...m.billedMonths,
         ...m.paidMonths,
@@ -19,7 +17,7 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       for (final l in _store.logs) l.monthKey,
     ];
     return availableMonthsSequence(
-      maxYear: 2026,
+      maxYear: DateTime.now().year,
       extraMonths: extra,
       includeNextYearAfterDecember: includeNextYearAfterDecember,
     );

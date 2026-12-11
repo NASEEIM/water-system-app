@@ -372,9 +372,10 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   int _staffTab = 1; // الرئيسية
   String _invoiceFilter = 'all';
   String _selectedMonthFilter = 'ديسمبر 2026';
-  bool _revenueAllMonths = false;
-  String _revenueSpecificMonth = 'ديسمبر 2026';
-  String _revenueCategoryFilter = 'جميع الأصناف';
+  // فلاتر الإيرادات: null = الكل (تبدأ بالسنة والشهر الحاليين)
+  int? _revYear = DateTime.now().year;
+  String? _revMonth = kArabicMonthNames[DateTime.now().month - 1];
+  String _revenueCategoryFilter = 'الكل';
   String _searchQuery = '';
   // فلاتر شاشة الموظف (تُحفظ ويتذكرها التطبيق)
   String? _staffZone;
@@ -385,7 +386,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   // فلاتر قائمة العدادات عند المسؤول
   String? _adminZone;
   String? _adminSquare;
-  String _auditMonthFilter = 'الكل';
+  // فلاتر الرقابة: null = الكل
+  int? _auditYear = DateTime.now().year;
+  String? _auditMonth = kArabicMonthNames[DateTime.now().month - 1];
   String _auditSectionFilter = 'الكل';
 
   String _adminActiveModule = 'dashboard';
