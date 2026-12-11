@@ -1160,4 +1160,45 @@ void main() {
     await cmd(owner, 'restore_account', {'kind': 'admin', 'username': 'gone2'});
     await login({'type': 'admin', 'username': 'gone2', 'password': 'temp-99'});
   });
+
+  test('المتلاعب: كلمة حالية مطلوبة، حسابات التحويل للمالك، ما فيه شهور مستقبلية، والطرد بعد تغيير الكلمة', () async {
+    // جلسة مفتوحة ما تكفي لتغيير الكلمة
+    await cmd(admin, 'change_password', {'newPassword': 'hijack-1234'}, expectStatus: 400);
+    // المسؤول ما يغيّر حسابات التحويل، والمالك يقدر
+    await cmd(admin, 'patch_settings', {'fields': {'kuraimiAccount': '999-حسابي'}}, expectStatus: 403);
+    await cmd(owner, 'patch_settings', {'fields': {'kuraimiAccount': '111-المشروع'}});
+    final ev = await pool.execute(
+        "SELECT payload::text FROM events WHERE type = 'patch_settings' ORDER BY id DESC LIMIT 1");
+    expect(ev.first[0] as String, contains('111-المشروع'));
+    // قراءة لشهر بعيد في المستقبل (تقفل الشهور اللي قبله) مرفوضة
+    await cmd(admin, 'record_reading', {'meterId': meterId, 'month': 'ديسمبر 2030', 'reading': 999},
+        expectStatus: 400);
+    await cmd(admin, 'set_month_fees',
+        {'meterId': meterId, 'month': 'يناير 2031', 'sub': 1, 'other': 0}, expectStatus: 400);
+    // المالك يغيّر كلمة محصّل: جلساته تنقفل
+    await cmd(owner, 'save_staff', {
+      'staff': {'name': 'مطرود', 'employeeNumber': '78', 'username': 'kicky', 'password': '7392', 'phone': '', 'isActive': true}
+    });
+    final k1 = await login({'type': 'staff', 'username': 'kicky', 'password': '7392', 'deviceId': 'k-1'});
+    await cmd(k1, 'change_password', {'oldPassword': '7392', 'newPassword': 'kicky-77'});
+    expect((await call('GET', '/api/me', token: k1)).$1, 200);
+    await cmd(owner, 'save_staff', {
+      'staff': {'name': 'مطرود', 'employeeNumber': '78', 'username': 'kicky', 'password': 'new-temp-5', 'phone': '', 'isActive': true}
+    });
+    expect((await call('GET', '/api/me', token: k1)).$1, 401);
+    // تغيير الكلمة يطرد الجوالات الثانية بس
+    final k2 = await login({'type': 'staff', 'username': 'kicky', 'password': 'new-temp-5', 'deviceId': 'k-2'});
+    final k3 = await login({'type': 'staff', 'username': 'kicky', 'password': 'new-temp-5', 'deviceId': 'k-3'});
+    await cmd(k3, 'change_password', {'oldPassword': 'new-temp-5', 'newPassword': 'kicky-88'});
+    expect((await call('GET', '/api/me', token: k2)).$1, 401);
+    expect((await call('GET', '/api/me', token: k3)).$1, 200);
+    // تخمين الكلمة الحالية: بعد 5 أغلاط الجلسة تنقفل
+    for (var i = 0; i < 5; i++) {
+      await cmd(k3, 'change_password', {'oldPassword': 'wrong-$i', 'newPassword': 'kicky-99'},
+          expectStatus: 403);
+    }
+    await cmd(k3, 'change_password', {'oldPassword': 'kicky-88', 'newPassword': 'kicky-99'},
+        expectStatus: 401);
+    expect((await call('GET', '/api/me', token: k3)).$1, 401);
+  });
 }
