@@ -55,7 +55,7 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
           final paidVal = double.tryParse(paidPeriodCtrl.text.trim()) ?? 0.0;
 
           final selectableMonths = availableMonthsSequence(
-            maxYear: 2026,
+            maxYear: DateTime.now().year,
             extraMonths: [...selectedMonths, chosenMonth, ..._collectKnownMonths()],
             includeNextYearAfterDecember: chosenMonth.startsWith('ديسمبر'),
           );
@@ -988,7 +988,7 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final selectableMonths = availableMonthsSequence(
-            maxYear: 2026,
+            maxYear: DateTime.now().year,
             extraMonths: [...baseMonths, chosenMonth],
             includeNextYearAfterDecember: true,
           );

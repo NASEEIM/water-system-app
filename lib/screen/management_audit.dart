@@ -91,7 +91,7 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
                   _store.customPaymentAccount = customPayCtrl.text.trim();
                   _addLog(
                     category: 'general',
-                    monthKey: _revenueSpecificMonth,
+                    monthKey: _currentMonthLabel,
                     title: 'تحديث سعر الوحدات وحسابات الدفع — المسؤول',
                     details:
                         'تم تعيين سعر الوحدة: ${parsed.toStringAsFixed(2)} ر.ي وتحديث حسابات الدفع للعملاء.',
@@ -147,7 +147,7 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
                   adminPassCtrl.clear();
                   _addLog(
                     category: 'password',
-                    monthKey: _revenueSpecificMonth,
+                    monthKey: _currentMonthLabel,
                     title: 'تحديث بيانات حساب المسؤول',
                     details:
                         'تم تحديث بيانات حساب المسؤول${newEmail.isNotEmpty ? ' (البريد: $newEmail)' : ''}${newPass.isNotEmpty ? ' وكلمة المرور' : ''}.',
@@ -397,15 +397,12 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
   }
 
   Widget _buildAuditTab() {
-    final monthsList = _collectKnownMonths();
-    if (_auditMonthFilter != 'الكل' && !monthsList.contains(_auditMonthFilter)) {
-      _auditMonthFilter = 'الكل';
-    }
     if (!_auditSections.containsKey(_auditSectionFilter)) {
       _auditSectionFilter = 'الكل';
     }
     final monthScoped = _store.logs
-        .where((e) => _auditMonthFilter == 'الكل' || e.monthKey == _auditMonthFilter)
+        .where((e) => RevenueSummary.inScope(e.monthKey,
+            year: _auditYear, monthName: _auditMonth))
         // دخول وخروج المسؤول لا يظهران في الرقابة (مكانهما الجلسات)
         .where((e) => !(e.title.startsWith('تسجيل دخول المسؤول') ||
             e.title.startsWith('تسجيل خروج المسؤول')))
@@ -419,8 +416,7 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
     final added = monthScoped.where((e) => e.category == 'meter_add').length;
     final archived = monthScoped.where((e) => e.category == 'meter_archive').length;
     final passwords = monthScoped.where((e) => e.category == 'password').length;
-    final monthLabel =
-        _auditMonthFilter == 'الكل' ? 'جميع الشهور' : _auditMonthFilter;
+    final monthLabel = _periodLabel(_auditYear, _auditMonth);
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -437,35 +433,22 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
           ],
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _filterPill(
-                icon: Icons.calendar_month,
-                label: monthLabel,
-                onTap: () async {
-                  final v = await _pickFromList('الشهر والسنوات',
-                      ['جميع الشهور', ...monthsList], monthLabel);
-                  if (v != null) {
-                    setState(() =>
-                        _auditMonthFilter = v == 'جميع الشهور' ? 'الكل' : v);
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _filterPill(
-                icon: Icons.sell_outlined,
-                label: _auditSectionFilter,
-                onTap: () async {
-                  final v = await _pickFromList(
-                      'القسم', _auditSections.keys.toList(), _auditSectionFilter);
-                  if (v != null) setState(() => _auditSectionFilter = v);
-                },
-              ),
-            ),
-          ],
+        _yearMonthFilters(
+          year: _auditYear,
+          month: _auditMonth,
+          onChanged: (y, m) => setState(() {
+            _auditYear = y;
+            _auditMonth = m;
+          }),
+          third: _filterPill(
+            icon: Icons.sell_outlined,
+            label: _auditSectionFilter,
+            onTap: () async {
+              final v = await _pickFromList(
+                  'القسم', _auditSections.keys.toList(), _auditSectionFilter);
+              if (v != null) setState(() => _auditSectionFilter = v);
+            },
+          ),
         ),
         const SizedBox(height: 12),
         _revStat(Icons.fact_check, 'عدد العمليات ($monthLabel)',
