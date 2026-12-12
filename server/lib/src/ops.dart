@@ -5,8 +5,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dawadiya_core/dawadiya_core.dart' show formatFullTimestamp;
+import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:postgres/postgres.dart';
+
+part 'period_report.dart';
 
 /// الإعدادات من البيئة
 class OpsConfig {
@@ -15,8 +17,12 @@ class OpsConfig {
   /// قناة الأمان (المالك بس)
   final String securityChat;
 
-  /// قناة التقارير
+  /// قناة التقارير (اليومي)
   final String reportsChat;
+
+  /// قناة التقرير الأسبوعي والشهري (فاضية = ما ينرسل)
+  final String weeklyChat;
+  final String monthlyChat;
 
   /// مجلد النسخ الاحتياطية (للقراءة بس)
   final String backupsDir;
@@ -25,6 +31,8 @@ class OpsConfig {
     this.botToken = '',
     this.securityChat = '',
     this.reportsChat = '',
+    this.weeklyChat = '',
+    this.monthlyChat = '',
     this.backupsDir = '/backups',
   });
 
@@ -32,6 +40,8 @@ class OpsConfig {
         botToken: (env['TELEGRAM_BOT_TOKEN'] ?? '').trim(),
         securityChat: (env['TG_SECURITY_CHAT'] ?? '').trim(),
         reportsChat: (env['TG_REPORTS_CHAT'] ?? '').trim(),
+        weeklyChat: (env['TG_WEEKLY_CHAT'] ?? '').trim(),
+        monthlyChat: (env['TG_MONTHLY_CHAT'] ?? '').trim(),
         backupsDir: (env['BACKUPS_DIR'] ?? '/backups').trim(),
       );
 
@@ -231,7 +241,10 @@ Future<String> buildDailyReport(Session db, DateTime dayStartUtc,
     {String backupsDir = '/backups'}) async {
   final end = dayStartUtc.add(const Duration(days: 1));
   final range = {'s': dayStartUtc.toIso8601String(), 'e': end.toIso8601String()};
-  final dayLabel = riyadhStamp(dayStartUtc).substring(0, 10);
+  // «الجمعة 11-12-2026» (بدون الساعة)
+  final stamp = riyadhStamp(dayStartUtc);
+  final cut = stamp.indexOf(' الساعة');
+  final dayLabel = cut > 0 ? stamp.substring(0, cut) : stamp;
 
   Future<List<List<Object?>>> q(String sql) async {
     final r = await db.execute(Sql.named(sql), parameters: range);
@@ -411,7 +424,7 @@ class OpsNotifier {
     _lastEventId = r.first[0] as int;
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _pollEvents());
     _scheduleDaily();
-    unawaited(send(cfg.securityChat, '🟢 السيرفر اشتغل (${riyadhStamp(DateTime.now())})'));
+    unawaited(announceServer(true));
   }
 
   void stop() {
@@ -437,6 +450,61 @@ class OpsNotifier {
     } catch (e) {
       // الخطأ ممكن يحتوي الرابط، والرابط فيه مفتاح البوت: ما يطلع في السجلات
       stderr.writeln('تيليجرام: ${'$e'.replaceAll(cfg.botToken, '***')}');
+      return false;
+    }
+  }
+
+  /// رسالة غنية (جداول وعناوين). لو تيليجرام رفضها نرسلها نص عادي
+  Future<bool> sendRich(String chat, String markdown) async {
+    if (!enabled || chat.isEmpty) return false;
+    try {
+      final req = await _http.postUrl(
+          Uri.parse('https://api.telegram.org/bot${cfg.botToken}/sendRichMessage'));
+      req.headers.contentType = ContentType.json;
+      req.add(utf8.encode(jsonEncode({
+        'chat_id': chat,
+        'rich_message': {'markdown': markdown, 'is_rtl': true},
+      })));
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 200) return true;
+      stderr.writeln('تيليجرام (غني): ${res.statusCode} ${body.length > 300 ? body.substring(0, 300) : body}');
+    } catch (e) {
+      stderr.writeln('تيليجرام (غني): ${'$e'.replaceAll(cfg.botToken, '***')}');
+    }
+    // البديل: نص عادي مقسّم
+    final plain = plainFromRich(markdown);
+    var ok = true;
+    for (var i = 0; i < plain.length; i += 3900) {
+      ok = await send(chat, plain.substring(i, i + 3900 > plain.length ? plain.length : i + 3900)) && ok;
+    }
+    return ok;
+  }
+
+  /// جدول حالة السيرفر لقناة الأمان: لما يشتغل ولما يتوقف
+  Future<bool> announceServer(bool up) => sendRich(cfg.securityChat, serverStatusMarkdown(up, DateTime.now()));
+
+  String chatFor(ReportKind k) => switch (k) {
+        ReportKind.daily => cfg.reportsChat.isEmpty ? cfg.securityChat : cfg.reportsChat,
+        ReportKind.weekly => cfg.weeklyChat,
+        ReportKind.monthly => cfg.monthlyChat,
+      };
+
+  /// يبني تقرير الفترة ويرسله لقناته (كم رسالة لو طويل). يرجع true إذا انرسل
+  Future<bool> sendPeriodReport(ReportPeriod p) async {
+    final chat = chatFor(p.kind);
+    if (chat.isEmpty) return false;
+    try {
+      final parts = await buildPeriodReport(pool, p, backupsDir: cfg.backupsDir);
+      var ok = true;
+      for (var i = 0; i < parts.length; i++) {
+        if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 1500));
+        ok = await sendRich(chat, parts[i]) && ok;
+      }
+      return ok;
+    } catch (e) {
+      stderr.writeln('التقرير: $e');
+      await send(cfg.securityChat, '⚠️ ${p.title} ما انرسل: $e');
       return false;
     }
   }
@@ -506,6 +574,9 @@ class OpsNotifier {
   }
 
   bool _dailyRunning = false;
+
+  /// اليومي بعد 12:05 لتقرير أمس، والأسبوعي يوم السبت لأسبوع (سبت ← جمعة) اللي فات،
+  /// والشهري أول الشهر للشهر اللي فات. وإذا السيرفر كان طافي وقتها، يرسله أول ما يشتغل.
   Future<void> _dailyIfDue() async {
     if (_dailyRunning) return;
     final now = riyadhNow();
@@ -515,14 +586,40 @@ class OpsNotifier {
     try {
       await pool.execute(
           'CREATE TABLE IF NOT EXISTS ops_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-      final r = await pool.execute("SELECT value FROM ops_state WHERE key = 'daily_report'");
-      if (r.isNotEmpty && r.first[0] == today) return;
-      if (await sendDailyReport()) {
-        await pool.execute(
-          Sql.named("INSERT INTO ops_state (key, value) VALUES ('daily_report', @v) "
-              'ON CONFLICT (key) DO UPDATE SET value = excluded.value'),
-          parameters: {'v': today},
-        );
+      Future<String?> state(String k) async {
+        final r = await pool.execute(Sql.named('SELECT value FROM ops_state WHERE key = @k'),
+            parameters: {'k': k});
+        return r.isEmpty ? null : r.first[0] as String;
+      }
+
+      Future<void> mark(String k, String v) => pool.execute(
+            Sql.named('INSERT INTO ops_state (key, value) VALUES (@k, @v) '
+                'ON CONFLICT (key) DO UPDATE SET value = excluded.value'),
+            parameters: {'k': k, 'v': v},
+          );
+
+      final todayStart = riyadhDayStartUtc(now);
+      if (await state('daily_report') != today) {
+        if (await sendPeriodReport(ReportPeriod.day(todayStart.subtract(const Duration(days: 1))))) {
+          await mark('daily_report', today);
+        }
+      }
+      // بداية الأسبوع الحالي (السبت)، والتقرير للأسبوع اللي قبله
+      final sinceSat = (now.weekday - DateTime.saturday + 7) % 7;
+      final weekStart = todayStart.subtract(Duration(days: sinceSat));
+      final weekKey = _riyadh(weekStart).toIso8601String().substring(0, 10);
+      if (cfg.weeklyChat.isNotEmpty && await state('weekly_report') != weekKey) {
+        if (await sendPeriodReport(ReportPeriod.week(weekStart.subtract(const Duration(days: 7))))) {
+          await mark('weekly_report', weekKey);
+        }
+      }
+      final monthKey = today.substring(0, 7);
+      if (cfg.monthlyChat.isNotEmpty && await state('monthly_report') != monthKey) {
+        final y = now.month == 1 ? now.year - 1 : now.year;
+        final m = now.month == 1 ? 12 : now.month - 1;
+        if (await sendPeriodReport(ReportPeriod.month(y, m))) {
+          await mark('monthly_report', monthKey);
+        }
       }
     } catch (e) {
       stderr.writeln('جدولة التقرير: $e');
@@ -545,3 +642,8 @@ class OpsNotifier {
     }
   }
 }
+
+/// | السيرفر | الحالة | الوقت |
+String serverStatusMarkdown(bool up, DateTime at) => '### 🖥️ حالة السيرفر\n\n'
+    '| السيرفر | الحالة | الوقت |\n|---|---|---|\n'
+    '| سيرفر المشروع | ${up ? '🟢 شغّال' : '🔴 متوقف'} | ${riyadhStamp(at)} |';

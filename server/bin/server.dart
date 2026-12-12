@@ -48,4 +48,22 @@ Future<void> main() async {
     await ops.start();
     stdout.writeln('تنبيهات تيليجرام: مفعّلة');
   }
+
+  // لما يتوقف (تحديث أو إعادة تشغيل): نعلم قناة الأمان قبل ما يطفي
+  var stopping = false;
+  Future<void> shutdown(ProcessSignal _) async {
+    if (stopping) return;
+    stopping = true;
+    if (ops.enabled) {
+      ops.stop();
+      try {
+        await ops.announceServer(false).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    await server.close(force: true);
+    exit(0);
+  }
+
+  ProcessSignal.sigterm.watch().listen(shutdown);
+  ProcessSignal.sigint.watch().listen(shutdown);
 }

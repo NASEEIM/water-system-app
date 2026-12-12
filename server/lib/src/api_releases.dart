@@ -2,6 +2,33 @@
 part of 'app.dart';
 
 extension ReleasesApi on DawadiyaApi {
+  /// المالك: يرسل تقرير (يومي/أسبوعي/شهري) لقناته الحين، للتجربة
+  Future<Response> _opsReport(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك بس.');
+    final o = ops;
+    if (o == null) throw ApiError(409, 'تيليجرام مو مفعّل في السيرفر.');
+    if (_rateLimited('ops_report', c.username, 6, const Duration(hours: 1))) {
+      throw ApiError(429, 'جرّب بعد شوي.');
+    }
+    final b = await _body(req);
+    final kind = '${b['kind'] ?? 'daily'}';
+    final now = riyadhNow();
+    final todayStart = riyadhDayStartUtc(now);
+    final ReportPeriod p;
+    switch (kind) {
+      case 'weekly':
+        final sinceSat = (now.weekday - DateTime.saturday + 7) % 7;
+        p = ReportPeriod.week(todayStart.subtract(Duration(days: sinceSat + 7)));
+      case 'monthly':
+        p = ReportPeriod.month(now.month == 1 ? now.year - 1 : now.year, now.month == 1 ? 12 : now.month - 1);
+      default:
+        p = ReportPeriod.day(todayStart.subtract(const Duration(days: 1)));
+    }
+    if (o.chatFor(p.kind).isEmpty) throw ApiError(409, 'قناة هذا التقرير مو مضبوطة في السيرفر.');
+    final ok = await o.sendPeriodReport(p);
+    return _json({'ok': ok, 'title': p.title});
+  }
+
   /// GitHub يرفع النسخة الجديدة بعد البناء (بمفتاح الرفع)، وتبقى «جاهزة»
   /// لين المالك ينشرها
   Future<Response> _uploadRelease(Request req) async {

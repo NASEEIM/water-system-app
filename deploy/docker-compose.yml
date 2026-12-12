@@ -53,6 +53,8 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TG_SECURITY_CHAT: ${TG_SECURITY_CHAT:-}
       TG_REPORTS_CHAT: ${TG_REPORTS_CHAT:-}
+      TG_WEEKLY_CHAT: ${TG_WEEKLY_CHAT:-}
+      TG_MONTHLY_CHAT: ${TG_MONTHLY_CHAT:-}
       BACKUPS_DIR: /backups
     volumes:
       # يقرأ حالة النسخ الاحتياطية للتقرير اليومي (قراءة بس)
