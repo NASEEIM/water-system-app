@@ -540,7 +540,7 @@ void main() {
     final after = (j['meter'] as Map)['notifications'] as List;
     expect(after.length, notes.length);
     expect(jsonEncode(after).contains('FAKE-XYZ'), isFalse);
-    expect(jsonEncode(after).contains('معدّل'), isFalse);
+    expect(jsonEncode(after).contains('معدّل'), isFalse, reason: 'before=${jsonEncode(notes)} after=${jsonEncode(after)}');
     expect(after.every((n) => (n as Map)['read'] == true), isTrue);
     // نفس الإيصال بأرقام عربية أو رموز: مكرر
     await cmd(cl, 'submit_deposit', {'amount': 50, 'channel': 'جيب', 'receiptLabel': 'TX-12345'});
