@@ -1,0 +1,213 @@
+// المبالغ اللي يستلمها المحصّل من العملاء (العُهدة)، وتوثيق الجوال لرمز التحقق
+part of 'app.dart';
+
+/// بصمة رمز توثيق الجوال (ما نحفظ الرمز نفسه)
+String _trustHash(String token) => sha256.convert(utf8.encode(token)).toString();
+
+extension CashApi on DawadiyaApi {
+  // ------------------------------------------------------- trusted devices
+
+  /// هل هذا الجوال موثّق لهذا الحساب (دخل قبل برمز التحقق)؟
+  Future<bool> _isTrusted(TxSession tx, String role, String username, String deviceId, String token) async {
+    if (token.isEmpty || deviceId.isEmpty || token.length > 100) return false;
+    final r = await tx.execute(
+      Sql.named('''
+        UPDATE trusted_devices SET last_used = now()
+        WHERE token_hash = @h AND role = @r AND lower(username) = lower(@u) AND device_id = @d
+          AND created_at > now() - interval '180 days'
+        RETURNING 1
+      '''),
+      parameters: {'h': _trustHash(token), 'r': role, 'u': username, 'd': deviceId},
+    );
+    return r.isNotEmpty;
+  }
+
+  /// يوثّق الجوال للحساب ويرجع الرمز (ينحفظ في الجوال بس)
+  Future<String> _trustDevice(TxSession tx, String role, String username, String deviceId) async {
+    final token = newId('T') + newId('');
+    await tx.execute(
+      Sql.named('DELETE FROM trusted_devices WHERE role = @r AND lower(username) = lower(@u) AND device_id = @d'),
+      parameters: {'r': role, 'u': username, 'd': deviceId},
+    );
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO trusted_devices (token_hash, role, username, device_id)
+        VALUES (@h, @r, @u, @d)
+      '''),
+      parameters: {'h': _trustHash(token), 'r': role, 'u': username, 'd': deviceId},
+    );
+    return token;
+  }
+
+  /// يلغي توثيق جوالات الحساب (كلها، أو كلها ما عدا جوال الجلسة [exceptSession])
+  Future<void> _untrust(TxSession tx, String role, String username,
+      {String? exceptSession, String? onlyDevice}) async {
+    await tx.execute(
+      Sql.named('''
+        DELETE FROM trusted_devices
+        WHERE role = @r AND lower(username) = lower(@u)
+          AND (@only = '' OR device_id = @only)
+          AND device_id NOT IN (SELECT device_id FROM sessions WHERE id = @x AND device_id <> '')
+      '''),
+      parameters: {'r': role, 'u': username, 'x': exceptSession ?? '', 'only': onlyDevice ?? ''},
+    );
+  }
+
+  // ------------------------------------------------------------ custody
+
+  /// المحصّل (أو المسؤول) يستلم مبلغ من العميل: الدين ينقص فوراً، والمبلغ
+  /// يبقى «عند المحصّل» لين يسلّمه للإدارة.
+  Future<Map<String, dynamic>> _collectCash(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final meterId = _str(b, 'meterId');
+    final amount = _money(b, 'amount', max: 2000000);
+    final note = _clip(_str(b, 'note', required: false), 200);
+    final m = await _loadMeter(tx, meterId, lock: true);
+    if (m.isArchived) throw ApiError(409, 'العداد مؤرشف.');
+    final id = newId('CASH');
+    final who = c.isOwner ? 'المالك' : c.displayName.isEmpty ? c.username : c.displayName;
+    final List<Map<String, dynamic>> parts;
+    try {
+      parts = m.applyPayment(amount, method: 'collector', by: c.actorLabel, ref: id);
+    } on StateError catch (e) {
+      throw ApiError(409, e.message);
+    }
+    m.addNotification('استلام مبلغ 💵',
+        'استلم المحصّل $who منك ${amount.toStringAsFixed(2)} ر.ي نقداً '
+            '(رقم العملية: ${id.substring(4, 12).toUpperCase()}). احتفظ بهذا الإشعار.');
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel,
+        role: c.role,
+        type: 'pay',
+        meterId: meterId,
+        payload: {
+          'amount': amount,
+          'fromWallet': false,
+          'method': 'collector',
+          'custody': id,
+          'parts': parts,
+          'walletAfter': m.walletBalance,
+          if (note.isNotEmpty) 'note': note,
+        });
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO cash_custody (id, collector, collector_name, collector_role, meter_id,
+          meter_number, client_name, halalas, note, event_id)
+        VALUES (@id, @u, @n, @r, @m, @mn, @cn, @h, @note, @e)
+      '''),
+      parameters: {
+        'id': id, 'u': c.username, 'n': who, 'r': c.role, 'm': meterId,
+        'mn': m.meterNumber, 'cn': m.clientName, 'h': riyalsToHalalas(amount),
+        'note': note, 'e': ev,
+      },
+    );
+    final held = await tx.execute(
+      Sql.named("SELECT coalesce(sum(halalas), 0), count(*) FROM cash_custody "
+          "WHERE status = 'held' AND collector = @u AND collector_role = @r"),
+      parameters: {'u': c.username, 'r': c.role},
+    );
+    return {
+      'custodyId': id,
+      'received': amount,
+      'heldTotal': double.parse(halalasToRiyalsText((held.first[0] as num).toInt())),
+      'heldCount': (held.first[1] as num).toInt(),
+      'meter': await _saveMeter(tx, m, ev),
+    };
+  }
+
+  /// المسؤول استلم الفلوس من المحصّل: كل المبالغ اللي عنده (أو المحددة)
+  Future<Map<String, dynamic>> _handOverCash(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final collector = _str(b, 'collector');
+    final role = _str(b, 'collectorRole', required: false).isEmpty
+        ? 'staff'
+        : _str(b, 'collectorRole');
+    final ids = (b['ids'] is List)
+        ? [for (final x in b['ids'] as List) x.toString()]
+        : <String>[];
+    final r = await tx.execute(
+      Sql.named('''
+        UPDATE cash_custody SET status = 'handed', handed_at = now(), handed_by = @by
+        WHERE status = 'held' AND collector = @u AND collector_role = @r
+          AND (cardinality(@ids::text[]) = 0 OR id = ANY(@ids::text[]))
+        RETURNING halalas, collector_name
+      '''),
+      parameters: {
+        'by': c.actorLabel, 'u': collector, 'r': role,
+        'ids': TypedValue(Type.textArray, ids),
+      },
+    );
+    if (r.isEmpty) throw ApiError(409, 'ما فيه مبالغ عند هذا المحصّل.');
+    final total = r.fold<int>(0, (s, x) => s + (x[0] as num).toInt());
+    final amount = double.parse(halalasToRiyalsText(total));
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'hand_over_cash',
+        payload: {
+          'collector': collector, 'name': r.first[1], 'count': r.length, 'amount': amount,
+        });
+    return {'count': r.length, 'amount': amount};
+  }
+
+  /// إلغاء مبلغ سجّله المحصّل غلط (للمسؤول والمالك، وقبل التسليم بس)
+  Future<Map<String, dynamic>> _cancelCash(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'custodyId');
+    final reason = _clip(_str(b, 'reason'), 200);
+    final r = await tx.execute(
+      Sql.named('SELECT meter_id, halalas, status, collector_name FROM cash_custody WHERE id = @id FOR UPDATE'),
+      parameters: {'id': id},
+    );
+    if (r.isEmpty) throw ApiError(404, 'العملية غير موجودة.');
+    if (r.first[2] != 'held') {
+      throw ApiError(409, 'هذا المبلغ انسلّم للإدارة أو انلغى، وما يتلغى من هنا.');
+    }
+    final meterId = r.first[0] as String;
+    final amount = double.parse(halalasToRiyalsText((r.first[1] as num).toInt()));
+    final m = await _loadMeter(tx, meterId, lock: true);
+    final err = m.cancelPaymentRef(id);
+    if (err != null) throw ApiError(409, err);
+    m.addNotification('تصحيح مبلغ',
+        'انلغى تسجيل مبلغ ${amount.toStringAsFixed(2)} ر.ي (المحصّل ${r.first[3]}): $reason.');
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'cancel_cash', meterId: meterId,
+        payload: {'custody': id, 'amount': amount, 'collector': r.first[3], 'reason': reason});
+    await tx.execute(
+      Sql.named("UPDATE cash_custody SET status = 'cancelled', handed_at = now(), handed_by = @by, "
+          "note = @n WHERE id = @id"),
+      parameters: {'by': c.actorLabel, 'n': reason, 'id': id},
+    );
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
+  /// العُهد: المحصّل يشوف مبالغه، والمسؤول والمالك يشوفون الكل
+  Future<Response> _custody(Request req, TokenClaims c) async {
+    if (c.isClient) throw ApiError(403, 'غير مسموح.');
+    final mine = c.isStaff || req.url.queryParameters['mine'] == '1';
+    final rows = await pool.execute(
+      Sql.named('''
+        SELECT id, collector, collector_name, collector_role, meter_id, meter_number,
+               client_name, halalas, at, status, handed_at, handed_by, note
+        FROM cash_custody
+        WHERE (status = 'held' OR at > now() - interval '30 days')
+          ${mine ? 'AND collector = @u AND collector_role = @r' : ''}
+        ORDER BY at DESC LIMIT 500
+      '''),
+      parameters: mine ? {'u': c.username, 'r': c.role} : null,
+    );
+    return _json({
+      'ok': true,
+      'items': [
+        for (final x in rows)
+          {
+            'id': x[0], 'collector': x[1], 'collectorName': x[2], 'collectorRole': x[3],
+            'meterId': x[4], 'meterNumber': x[5], 'clientName': x[6],
+            'amount': double.parse(halalasToRiyalsText((x[7] as num).toInt())),
+            'at': (x[8] as DateTime).toUtc().toIso8601String(),
+            'status': x[9],
+            'handedAt': (x[10] as DateTime?)?.toUtc().toIso8601String(),
+            'handedBy': x[11], 'note': x[12],
+          }
+      ],
+    });
+  }
+}

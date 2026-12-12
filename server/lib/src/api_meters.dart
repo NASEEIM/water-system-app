@@ -253,6 +253,23 @@ extension MetersApi on DawadiyaApi {
       return {'changed': true};
     }
     final store = await _loadStore(tx, lock: true);
+    // المالك والمسؤول: تغيير الكلمة يحتاج رمز التحقق (لو عنده رمز)،
+    // عشان جوال موثّق مفتوح ما يكفي لتغيير الكلمة
+    if (c.isAdmin) {
+      var pinHash = '';
+      if (c.isOwner) {
+        if (store.adminTwoFactorEnabled) pinHash = store.adminTwoFactorPin;
+      } else {
+        for (final a in store.adminAccounts) {
+          if (a.username == c.username) pinHash = a.pin;
+        }
+      }
+      if (pinHash.isNotEmpty &&
+          !PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), pinHash)) {
+        _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
+        throw ApiError(403, 'رمز التحقق (PIN) غير صحيح.');
+      }
+    }
     var ok = false;
     bool match(String stored) => PasswordSecurityUtil.verifyPassword(oldP, stored);
     if (c.isOwner) {

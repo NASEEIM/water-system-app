@@ -147,7 +147,12 @@ services:
         backup
         while true; do
           now=$$(date +%s); next=$$(date -d 'tomorrow 00:00' +%s 2>/dev/null || echo $$((now + 86400)))
-          sleep $$((next - now))
+          # بين النسخ الليلية: نسخة فورية لو طلبها السيرفر (قبل مسح بيانات التجربة)
+          while [ "$$(date +%s)" -lt "$$next" ]; do
+            sleep 30
+            req=$$(psql -h dawadiya-db -U dawadiya -d dawadiya -tAc "DELETE FROM ops_state WHERE key = 'backup_request' RETURNING 1" 2>/dev/null)
+            [ -n "$$req" ] && backup
+          done
           backup
         done
     cpus: "0.2"

@@ -66,6 +66,10 @@ extension WalletApi on DawadiyaApi {
       if (i >= 0 && (incoming.password != current || !incoming.isActive)) {
         await _revokeAll(tx, 'admin', store.adminAccounts[i].username);
       }
+      // تاريخ الإضافة ما يتغير بعد ما ينحط
+      incoming.createdAt = i >= 0
+          ? store.adminAccounts[i].createdAt
+          : DateTime.now().toUtc().toIso8601String();
       if (i >= 0) {
         store.adminAccounts[i] = incoming;
       } else {
@@ -139,6 +143,11 @@ extension WalletApi on DawadiyaApi {
       }
       if (image.length > 400 * 1024) throw ApiError(413, 'صورة الإيصال كبيرة جداً.');
     }
+    // تحويل لسداد فاتورة شهر: لازم الشهر يكون عليه مبلغ
+    final forMonth = _str(b, 'forMonth', required: false);
+    if (forMonth.isNotEmpty && m.remainingFor(forMonth) <= 0) {
+      throw ApiError(409, 'فاتورة $forMonth مسددة أو ما عليها مبلغ.');
+    }
     final sub = DepositReceiptSubmission(
       id: id,
       clientId: m.id,
@@ -149,6 +158,7 @@ extension WalletApi on DawadiyaApi {
       amount: amount,
       receiptLabel: receipt,
       timestamp: formatFullTimestamp(DateTime.now()),
+      forMonth: forMonth,
     );
     await tx.execute(
       Sql.named('''
@@ -163,7 +173,10 @@ extension WalletApi on DawadiyaApi {
     );
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'submit_deposit', meterId: m.id,
-        payload: {'id': id, 'amount': amount, 'channel': sub.channel});
+        payload: {
+          'id': id, 'amount': amount, 'channel': sub.channel,
+          if (forMonth.isNotEmpty) 'forMonth': forMonth,
+        });
     return {'deposit': sub.toJson()};
   }
 
@@ -189,9 +202,34 @@ extension WalletApi on DawadiyaApi {
       final m = await _loadMeter(tx, meterId, lock: true);
       m.creditWallet(sub.amount, channel: sub.channel, receipt: sub.receiptLabel);
       sub.status = 'مؤكد';
-      final ev = await appendEvent(tx,
+      var ev = await appendEvent(tx,
           actor: c.actorLabel, role: c.role, type: 'confirm_deposit', meterId: meterId,
           payload: {'id': id, 'amount': sub.amount, 'walletAfter': m.walletBalance});
+      // تحويل لسداد فاتورة: نسدد من المحفظة مباشرة (الشهر أولاً ثم الأقدم)
+      final due = riyalsToHalalas(m.totalUnpaidAmount);
+      final have = riyalsToHalalas(sub.amount);
+      final payH = have < due ? have : due;
+      if (sub.forMonth.isNotEmpty && payH > 0) {
+        final pay = double.parse(halalasToRiyalsText(payH));
+        final parts = m.applyPayment(pay,
+            preferKey: m.remainingFor(sub.forMonth) > 0 ? sub.forMonth : null,
+            method: sub.channel,
+            by: c.actorLabel,
+            fromWallet: true);
+        m.addNotification('تم سداد فاتورتك ✅',
+            'تم اعتماد تحويلك (${sub.receiptLabel}) وسداد ${pay.toStringAsFixed(2)} ر.ي من فاتورة ${sub.forMonth}.'
+            '${m.walletBalance > 0 ? ' الباقي في محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : ''}');
+        ev = await appendEvent(tx,
+            actor: c.actorLabel, role: c.role, type: 'pay', meterId: meterId,
+            payload: {
+              'amount': pay,
+              'fromWallet': true,
+              'method': sub.channel,
+              'parts': parts,
+              'walletAfter': m.walletBalance,
+              'deposit': id,
+            });
+      }
       meterOut = await _saveMeter(tx, m, ev);
     } else {
       sub.status = 'مرفوض';

@@ -172,6 +172,7 @@ extension ReportsApi on DawadiyaApi {
         await appendEvent(tx,
             actor: 'المالك', role: 'owner', type: 'recover_password', payload: {});
         await tx.execute("UPDATE sessions SET revoked = true WHERE role = 'owner'");
+        await tx.execute("DELETE FROM trusted_devices WHERE role = 'owner'");
       }
       return {'ok': true};
     });
@@ -496,6 +497,7 @@ extension ReportsApi on DawadiyaApi {
         Sql.named('UPDATE sessions SET revoked = true WHERE role = @r AND username = @u'),
         parameters: {'r': kind, 'u': username},
       );
+      await _untrust(tx, kind, username);
     }
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role,

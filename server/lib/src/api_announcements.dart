@@ -27,13 +27,42 @@ extension AnnouncementsApi on DawadiyaApi {
     return {'deleted': id};
   }
 
-  /// مسح بيانات التجربة: العدادات والمصروفات والتنبيهات والإيداعات.
-  /// الحسابات والإعدادات تبقى. سجل العمليات يبقى (للإضافة فقط).
+  /// هل فيه نسخة احتياطية ناجحة خلال آخر 20 دقيقة؟ (null = نظام النسخ مو موجود)
+  bool? _freshBackup() {
+    final dir = ops?.cfg.backupsDir ?? '';
+    if (dir.isEmpty) return null;
+    final f = File('$dir/status.json');
+    if (!f.existsSync()) return null;
+    try {
+      final s = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      final at = DateTime.tryParse('${s['at'] ?? ''}');
+      return s['ok'] == true &&
+          at != null &&
+          DateTime.now().toUtc().difference(at.toUtc()) < const Duration(minutes: 20);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// مسح بيانات التجربة: العدادات والمصروفات والتنبيهات والإيداعات والعُهد،
+  /// ومعها سجل الرقابة (تصفير كامل). الحسابات والإعدادات تبقى.
+  /// قبل المسح لازم نسخة احتياطية جديدة (تنطلب تلقائياً).
   Future<Map<String, dynamic>> _wipeTestData(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
     await _checkOwnerPassword(tx, b);
     if ((b['confirm'] ?? '').toString().trim() != 'مسح') {
       throw ApiError(400, 'اكتب كلمة «مسح» للتأكيد.');
+    }
+    if (_freshBackup() == false) {
+      // نطلب نسخة من حاوي النسخ (يشيّك كل دقيقة)، وبرّا المعاملة عشان تبقى
+      await pool.execute(
+          'CREATE TABLE IF NOT EXISTS ops_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      await pool.execute('''
+        INSERT INTO ops_state (key, value) VALUES ('backup_request', now()::text)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+      ''');
+      throw ApiError(409,
+          'قبل المسح لازم نسخة احتياطية جديدة. طلبناها الحين، وتجهز خلال دقيقتين تقريباً. جرّب المسح بعدها.');
     }
     final ids = [for (final r in await tx.execute('SELECT id FROM meters')) r[0] as String];
     final store = await _loadStore(tx, lock: true);
@@ -44,6 +73,18 @@ extension AnnouncementsApi on DawadiyaApi {
     await tx.execute('DELETE FROM expense_images');
     await tx.execute('DELETE FROM deposits');
     await tx.execute('DELETE FROM meters');
+    await tx.execute('DELETE FROM cash_custody');
+    await tx.execute('DELETE FROM reports');
+    await tx.execute('DELETE FROM approval_requests');
+    await tx.execute('DELETE FROM processed_ops');
+    // سجل الرقابة ونسخ العدادات: للإضافة فقط، فنوقف الحماية داخل هذي المعاملة بس
+    final events = await tx.execute('SELECT count(*) FROM events');
+    await tx.execute('ALTER TABLE events DISABLE TRIGGER events_append_only');
+    await tx.execute('ALTER TABLE meter_history DISABLE TRIGGER history_append_only');
+    await tx.execute('DELETE FROM events');
+    await tx.execute('DELETE FROM meter_history');
+    await tx.execute('ALTER TABLE events ENABLE TRIGGER events_append_only');
+    await tx.execute('ALTER TABLE meter_history ENABLE TRIGGER history_append_only');
     for (final id in ids) {
       await tx.execute(
         Sql.named('''
@@ -55,7 +96,10 @@ extension AnnouncementsApi on DawadiyaApi {
     }
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'wipe_test_data',
-        payload: {'meters': ids.length, 'expenses': expenses, 'announcements': ann.length});
+        payload: {
+          'meters': ids.length, 'expenses': expenses, 'announcements': ann.length,
+          'events': (events.first[0] as num).toInt(),
+        });
     return {'meters': ids.length, 'expenses': expenses, 'announcements': ann.length};
   }
 

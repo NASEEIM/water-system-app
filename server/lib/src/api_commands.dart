@@ -92,6 +92,12 @@ extension CommandsApi on DawadiyaApi {
     final params = <String, Object?>{'l': limit};
     // تحركات المالك ما تظهر في سجلات المسؤولين
     if (!c.isOwner) where.add("role <> 'owner'");
+    // المسؤول يشوف السجل من يوم ما انضاف وبعده بس
+    final since = await _adminSince(pool, c);
+    if (since != null) {
+      where.add('at >= @since');
+      params['since'] = since;
+    }
     if (from != null) {
       where.add('at >= @from');
       params['from'] = from.toUtc();
@@ -195,6 +201,26 @@ extension CommandsApi on DawadiyaApi {
     return _json({'ok': true, ...out});
   }
 
+  /// بداية سجل الرقابة للمسؤول: تاريخ إضافته (null للمالك)
+  Future<DateTime?> _adminSince(Session s, TokenClaims c) async {
+    if (c.isOwner || !c.isAdmin) return null;
+    final store = await _loadStore(s);
+    for (final a in store.adminAccounts) {
+      if (a.username.toLowerCase() != c.username.toLowerCase()) continue;
+      final d = DateTime.tryParse(a.createdAt);
+      if (d != null) return d.toUtc();
+    }
+    // مسؤول قديم بدون تاريخ: من أول مرة انحفظ حسابه
+    final r = await s.execute(
+      Sql.named("SELECT min(at) FROM events WHERE type = 'save_admin' "
+          "AND role = 'owner' AND lower(payload->>'username') = lower(@u)"),
+      parameters: {'u': c.username},
+    );
+    final at = r.isEmpty ? null : r.first[0] as DateTime?;
+    // ما لقينا شي: من الحين (ما يشوف أي شي قبل)
+    return (at ?? DateTime.now()).toUtc();
+  }
+
   Future<bool> _hasPin(TxSession tx, TokenClaims c) async {
     final store = await _loadStore(tx);
     if (c.isOwner) return store.adminTwoFactorEnabled && store.adminTwoFactorPin.isNotEmpty;
@@ -240,20 +266,31 @@ extension CommandsApi on DawadiyaApi {
     }
     await _saveStore(tx, store);
     // الجوالات الثانية المفتوحة على الحساب تطلع
+    // رمز جديد: كل الجوالات (حتى الموثقة) ترجع تطلبه، وهذا الجوال يتوثّق
+    await _untrust(tx, c.role, c.username);
     await _revokeAll(tx, c.role, c.username, except: c.sessionId);
     await appendEvent(tx, actor: c.actorLabel, role: c.role, type: 'set_pin', payload: {});
-    return {'pinSet': true};
+    final dev = await tx.execute(Sql.named('SELECT device_id FROM sessions WHERE id = @id'),
+        parameters: {'id': c.sessionId});
+    final deviceId = dev.isEmpty ? '' : dev.first[0] as String;
+    return {
+      'pinSet': true,
+      if (deviceId.isNotEmpty) 'trustToken': await _trustDevice(tx, c.role, c.username, deviceId),
+    };
   }
 
   /// يطلّع الحساب من كل الجوالات (ما عدا الجلسة [except] إن وُجدت)
-  Future<void> _revokeAll(TxSession tx, String role, String username, {String? except}) =>
-      tx.execute(
-        Sql.named('''
-          UPDATE sessions SET revoked = true
-          WHERE role = @r AND lower(username) = lower(@u) AND NOT revoked AND id <> @x
-        '''),
-        parameters: {'r': role, 'u': username, 'x': except ?? ''},
-      );
+  /// ويلغي توثيق جوالاته لرمز التحقق (ما عدا جوال الجلسة [except])
+  Future<void> _revokeAll(TxSession tx, String role, String username, {String? except}) async {
+    await _untrust(tx, role, username, exceptSession: except);
+    await tx.execute(
+      Sql.named('''
+        UPDATE sessions SET revoked = true
+        WHERE role = @r AND lower(username) = lower(@u) AND NOT revoked AND id <> @x
+      '''),
+      parameters: {'r': role, 'u': username, 'x': except ?? ''},
+    );
+  }
 
   /// هل صاحب الجلسة لسا على كلمة مؤقتة؟
   Future<bool> _mustChange(TxSession tx, TokenClaims c) async {
@@ -294,6 +331,15 @@ extension CommandsApi on DawadiyaApi {
         _need(c.isAdmin ||
             (c.isClient && b['fromWallet'] == true && b['meterId'] == c.meterId));
         return _pay(tx, c, b);
+      case 'collect_cash':
+        _need(c.isAdmin || c.isStaff);
+        return _collectCash(tx, c, b);
+      case 'hand_over_cash':
+        _need(c.isAdmin);
+        return _handOverCash(tx, c, b);
+      case 'cancel_cash':
+        _need(c.isAdmin);
+        return _cancelCash(tx, c, b);
       case 'set_month_fees':
         _need(c.isAdmin);
         return _setFees(tx, c, b);

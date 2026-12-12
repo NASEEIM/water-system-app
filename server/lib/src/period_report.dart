@@ -485,6 +485,32 @@ Future<List<String>> buildPeriodReport(Session db, ReportPeriod p, {String backu
     ],
   ));
 
+  // العُهد: مبالغ استلمها المحصّلين من العملاء ولسا ما سلّموها للإدارة
+  try {
+    final held = await db.execute('''
+      SELECT collector_name, count(*), sum(halalas), min(at) FROM cash_custody
+      WHERE status = 'held' GROUP BY collector_name ORDER BY min(at)
+    ''');
+    final nowUtc = DateTime.now().toUtc();
+    units.add(_Table(
+      '💵 مبالغ عند المحصّلين (ما انسلّمت للإدارة)',
+      ['المحصّل', 'العمليات', 'المبلغ', 'أقدمها من'],
+      [
+        for (final r in held)
+          () {
+            final days = nowUtc.difference((r[3] as DateTime).toUtc()).inDays;
+            return [
+              _cell(r[0]),
+              _num((r[1] as num).toInt()),
+              money(double.parse(halalasToRiyalsText((r[2] as num).toInt()))),
+              days >= 3 ? '⚠️ $days يوم' : days == 0 ? 'اليوم' : '$days يوم',
+            ];
+          }()
+      ],
+      empty: 'ما فيه مبالغ معلّقة، كل شي انسلّم ✅',
+    ));
+  } catch (_) {}
+
   // المحصّلين اللي اشتغلوا بدون نت ورفعوا بعدين
   final off = now.offline.entries.toList()..sort((a, c) => c.value.count.compareTo(a.value.count));
   String ago(Duration d) => d.inDays >= 1

@@ -782,6 +782,7 @@ class MeterRecord {
     required String method,
     required String by,
     bool fromWallet = false,
+    String? ref,
   }) {
     int left = riyalsToHalalas(amount);
     if (left <= 0) throw StateError('المبلغ يجب أن يكون أكبر من صفر.');
@@ -810,6 +811,7 @@ class MeterRecord {
         'method': method,
         'date': date,
         'by': by,
+        if (ref != null) 'ref': ref,
       };
       if (key == kOpeningKey) {
         openingPayments.add(entry);
@@ -845,6 +847,7 @@ class MeterRecord {
         'method': method,
         'date': date,
         'by': by,
+        if (ref != null) 'ref': ref,
       };
       if (target == kOpeningKey) {
         openingPayments.add(credit);
@@ -857,6 +860,51 @@ class MeterRecord {
     lastPaidAmount = amount;
     lastPaidDate = date;
     return parts;
+  }
+
+  /// يلغي دفعة واحدة بمرجعها [ref] (مثل مبلغ استلمه المحصّل وطلع غلط)،
+  /// ويعكس أثرها على المحفظة. يرجع رسالة خطأ أو null.
+  String? cancelPaymentRef(String ref) {
+    if (ref.isEmpty) return 'مرجع الدفعة مطلوب.';
+    int wallet = riyalsToHalalas(walletBalance);
+    var found = false;
+    final touched = <String>[];
+    void scan(List<Map<String, dynamic>> list) {
+      for (final p in list) {
+        if (p['ref'] != ref) continue;
+        found = true;
+        final wd = p['wd'];
+        final wc = p['wc'];
+        wallet += riyalsToHalalas((wd is num) ? wd.toDouble() : 0.0);
+        wallet -= riyalsToHalalas((wc is num) ? wc.toDouble() : 0.0);
+      }
+    }
+
+    scan(openingPayments);
+    monthPayments.forEach((k, v) {
+      final before = found;
+      found = false;
+      scan(v);
+      if (found) touched.add(k);
+      found = found || before;
+    });
+    if (!found) return 'الدفعة غير موجودة.';
+    if (wallet < 0) {
+      return 'لا يمكن الإلغاء: العميل استخدم الزيادة التي أُضيفت لمحفظته.';
+    }
+    walletBalance = double.parse(halalasToRiyalsText(wallet));
+    openingPayments.removeWhere((p) => p['ref'] == ref);
+    for (final k in touched) {
+      monthPayments[k]!.removeWhere((p) => p['ref'] == ref);
+      if (monthPayments[k]!.isEmpty) {
+        monthPayments.remove(k);
+        paidMonths.remove(k);
+      } else {
+        final amount = amountForMonth(k);
+        if (paidForMonth(k) + 0.001 < amount) paidMonths.remove(k);
+      }
+    }
+    return null;
   }
 
   bool isMonthPaid(String month) => paidMonths.contains(month);
