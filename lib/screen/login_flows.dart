@@ -566,11 +566,18 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                         final passwordMatch = ownerPass || matchedAdmin != null;
                         // السيرفر تحقق من الرمز (لو مربوط وشغّال)، والمحلي للدخول بدون نت
                         final serverChecked = _sync != null && _sync!.enabled && _sync!.online;
-                        final twoFactorMatch = matchedAdmin != null ||
-                            serverChecked ||
-                            !_store.adminTwoFactorEnabled ||
-                            PasswordSecurityUtil.verifyPassword(
-                                twoFactorCtrl.text.trim(), _store.adminTwoFactorPin);
+                        // بدون نت: المسؤول لازم يدخل رمزه (المحفوظ من آخر دخول بالنت)
+                        final adminPinOk = matchedAdmin != null &&
+                            (!(_sync?.enabled ?? false) ||
+                                (matchedAdmin.pin.isNotEmpty &&
+                                    PasswordSecurityUtil.verifyPassword(
+                                        twoFactorCtrl.text.trim(), matchedAdmin.pin)));
+                        final twoFactorMatch = serverChecked ||
+                            adminPinOk ||
+                            (matchedAdmin == null &&
+                                (!_store.adminTwoFactorEnabled ||
+                                    PasswordSecurityUtil.verifyPassword(
+                                        twoFactorCtrl.text.trim(), _store.adminTwoFactorPin)));
 
                         if (usernameMatch && passwordMatch && twoFactorMatch) {
                           aLock.failedAttempts = 0;

@@ -295,7 +295,11 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       if (pin.isNotEmpty) _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
     } else {
       for (final a in _store.adminAccounts) {
-        if (a.username.trim().toLowerCase() == username.toLowerCase()) a.password = hash;
+        if (a.username.trim().toLowerCase() == username.toLowerCase()) {
+          a.password = hash;
+          // رمز التحقق ينحفظ مشفّر عشان الدخول بدون نت يطلبه بعد
+          if (pin.isNotEmpty) a.pin = PasswordSecurityUtil.hashPassword(pin);
+        }
       }
     }
     await _saveStore(persistOnly: true);
