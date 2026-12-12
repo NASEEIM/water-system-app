@@ -98,6 +98,12 @@ void main() {
     final start = riyadhDayStartUtc(riyadhNow());
     final text = await buildDailyReport(pool, start, backupsDir: dir.path);
     expect(text, contains('المحصّل (نقد وتحويل): 1,500.50 ر.ي — 2 عملية'));
+    // العنوان فيه التاريخ كامل بدون الساعة
+    final t = riyadhNow();
+    String two(int v) => v.toString().padLeft(2, '0');
+    expect(text, contains('تقرير يوم ${formatFullTimestamp(t).split(' الساعة').first}'));
+    expect(text, contains('${two(t.day)}-${two(t.month)}-${t.year}'));
+    expect(text.split('\n').first, isNot(contains('الساعة')));
     expect(text, contains('سداد من المحافظ: 200 ر.ي — 1 عملية'));
     expect(text, contains('إلغاء سداد: 1 (300 ر.ي)'));
     expect(text, contains('✅ اعتُمد: 2 (7,500 ر.ي)'));

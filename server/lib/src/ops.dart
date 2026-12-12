@@ -231,7 +231,10 @@ Future<String> buildDailyReport(Session db, DateTime dayStartUtc,
     {String backupsDir = '/backups'}) async {
   final end = dayStartUtc.add(const Duration(days: 1));
   final range = {'s': dayStartUtc.toIso8601String(), 'e': end.toIso8601String()};
-  final dayLabel = riyadhStamp(dayStartUtc).substring(0, 10);
+  // «الجمعة 11-12-2026» (بدون الساعة)
+  final stamp = riyadhStamp(dayStartUtc);
+  final cut = stamp.indexOf(' الساعة');
+  final dayLabel = cut > 0 ? stamp.substring(0, cut) : stamp;
 
   Future<List<List<Object?>>> q(String sql) async {
     final r = await db.execute(Sql.named(sql), parameters: range);
