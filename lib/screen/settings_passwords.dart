@@ -231,7 +231,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                   decoration: InputDecoration(
                       labelText: 'كلمة المرور الجديدة',
                       helperText: s.role == UserRoleType.client
-                          ? '6 أرقام أو أحرف على الأقل، وما تكون سهلة'
+                          ? '4 أرقام أو أحرف على الأقل، وما تكون سهلة'
                           : '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
                       helperMaxLines: 3,
                       border: const OutlineInputBorder()),

@@ -129,11 +129,11 @@ bool isValidAdminUsername(String input) {
   return RegExp(r'^[a-zA-Z0-9\u0600-\u06FF@#_.-]+$').hasMatch(trimmed);
 }
 
-/// قواعد كلمة مرور العميل: 6 أحرف أو أرقام على الأقل، وما تكون سهلة
+/// قواعد كلمة مرور العميل: 4 أحرف أو أرقام على الأقل، وما تكون سهلة
 /// (أرقام متكررة أو متسلسلة، أو رقم العداد، أو رقم الجوال). null = مقبولة.
 String? clientPasswordProblem(String p, {String meterNumber = '', String phone = ''}) {
   final v = p.trim();
-  if (v.length < 6) return 'كلمة المرور 6 أحرف أو أرقام على الأقل.';
+  if (v.length < 4) return 'كلمة المرور 4 أرقام أو أحرف على الأقل.';
   if (DawadiyaStore.knownDefaultPasswords.contains(v)) {
     return 'كلمة المرور هذي سهلة ومعروفة، اختر غيرها.';
   }
@@ -142,7 +142,8 @@ String? clientPasswordProblem(String p, {String meterNumber = '', String phone =
   const rev = '09876543210';
   if (seq.contains(v) || rev.contains(v)) return 'الأرقام المتسلسلة سهلة التخمين، اختر غيرها.';
   String digits(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
-  if (meterNumber.trim().isNotEmpty && v == meterNumber.trim()) {
+  final mn = meterNumber.trim();
+  if (mn.isNotEmpty && (v == mn || (v.length >= 4 && mn.endsWith(v)))) {
     return 'لا تستخدم رقم العداد ككلمة مرور.';
   }
   final ph = digits(phone);

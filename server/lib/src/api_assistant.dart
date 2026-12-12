@@ -2,6 +2,72 @@
 part of 'app.dart';
 
 extension AssistantApi on DawadiyaApi {
+  /// مساعد شاشة الدخول: بدون حساب، ما يشوف أي بيانات، يرشد ويرفع طلب للإدارة.
+  /// المحادثة تنحفظ في الجوال (ما تنحفظ هنا)، وأسئلة محدودة لكل جوال ولكل شبكة.
+  Future<Response> _assistantGuest(Request req) async {
+    final a = assistant;
+    if (a == null || !a.config.enabled) throw ApiError(503, 'المساعد مو مفعّل الحين.');
+    final b = await _body(req);
+    final device = _clip(b['deviceId'], 80);
+    if (device.length < 8) throw ApiError(400, 'الجهاز غير معروف.');
+    final raw = b['messages'];
+    if (raw is! List || raw.isEmpty || raw.length > 12) throw ApiError(400, 'المحادثة غير صالحة.');
+    final messages = <Map<String, dynamic>>[];
+    for (final m in raw) {
+      if (m is! Map) throw ApiError(400, 'المحادثة غير صالحة.');
+      final role = m['role'] == 'assistant' ? 'assistant' : 'user';
+      final text = '${m['content'] ?? ''}'.trim();
+      if (text.isEmpty) continue;
+      messages.add({'role': role, 'content': text.length > 600 ? text.substring(0, 600) : text});
+    }
+    if (messages.isEmpty || messages.last['role'] != 'user') throw ApiError(400, 'اكتب سؤالك.');
+    final ip = _clientIp(req);
+    final key = 'guest:$device';
+    if (_rateLimited('guest_ai', ip, 30, const Duration(hours: 24)) || !a.takeQuota(key, 'guest')) {
+      throw ApiError(429,
+          'خلصت أسئلتك لليوم. لو تحتاج مساعدة: من شاشة الدخول اضغط «نسيت كلمة المرور؟» ← «ما عندي رمز»، ويوصل طلبك للإدارة.');
+    }
+    final now = DateTime.now().toUtc();
+    final today = formatFullTimestamp(now.add(const Duration(hours: 3)));
+    var requested = false;
+    try {
+      final answer = await a.ask(
+        system: Assistant.guestPrompt(today),
+        messages: messages,
+        tools: Assistant.guestTools,
+        runTool: (name, input) async {
+          if (name != 'request_admin_help') return {'error': 'أداة غير معروفة'};
+          if (requested) return {'ok': true, 'note': 'الطلب انرفع من قبل في هالمحادثة'};
+          final number = _clip(input['meterNumber'], 30);
+          final nm = _clip(input['clientName'], 80);
+          final phone = _clip(input['phone'], 30);
+          if (number.isEmpty || nm.isEmpty || phone.isEmpty) {
+            return {'error': 'نحتاج الاسم المسجّل ورقم العداد ورقم الجوال'};
+          }
+          if (_rateLimited('forgot', ip, 10, const Duration(hours: 1))) {
+            return {'error': 'طلبات كثيرة من نفس الشبكة، يحاول بعد ساعة'};
+          }
+          await _forgotRequest(
+            number: number,
+            name: nm,
+            phone: phone,
+            note: 'عن طريق مساعد الدخول. ${_clip(input['note'], 200)}'.trim(),
+            actor: 'مساعد الدخول',
+          );
+          requested = true;
+          ops?.security('🆘 طلب استرجاع كلمة مرور من مساعد الدخول\nالعداد: $number • جوال التواصل: $phone',
+              dedupeKey: 'guest_help:$number', every: const Duration(hours: 6));
+          // نفس الرد دايماً: ما يكشف إذا الاسم أو الرقم صحيح
+          return {'ok': true};
+        },
+      );
+      return _json({'ok': true, 'answer': answer, 'remaining': a.remaining(key, 'guest')});
+    } on AssistantError catch (e) {
+      a.refund(key);
+      throw ApiError(e.status, e.message);
+    }
+  }
+
   // محادثة الحساب: تنمسح بعد 12 ساعة من آخر رسالة
   Future<void> _cleanChats() => pool.execute('''
         DELETE FROM assistant_chats a WHERE NOT EXISTS (

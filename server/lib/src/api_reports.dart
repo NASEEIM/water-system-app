@@ -196,6 +196,19 @@ extension ReportsApi on DawadiyaApi {
     final phone = _clip(b['phone'], 30);
     final note = _clip(b['note'], 300);
     if (number.isEmpty || name.isEmpty) throw ApiError(400, 'اكتب الاسم ورقم العداد.');
+    await _forgotRequest(number: number, name: name, phone: phone, note: note);
+    // نفس الرد دايماً: ما يكشف إذا العداد أو الاسم صحيح
+    return _json({'ok': true});
+  }
+
+  /// طلب «نسيت كلمة المرور» للإدارة (لو الاسم ورقم العداد متطابقين، ومافيه طلب مفتوح)
+  Future<void> _forgotRequest({
+    required String number,
+    required String name,
+    String phone = '',
+    String note = '',
+    String actor = 'شاشة الدخول',
+  }) async {
     var created = false;
     await pool.runTx((tx) async {
       final r = await tx.execute(
@@ -222,11 +235,10 @@ extension ReportsApi on DawadiyaApi {
             if (note.isNotEmpty) note,
           ].join('\n'),
           source: 'forgot',
-          actor: 'شاشة الدخول');
+          actor: actor);
       created = true;
     });
     if (created) _bumpChanges();
-    return _json({'ok': true});
   }
 
   /// المسؤول يعطي العميل كلمة مؤقتة (بعد ما يتأكد منه)، والعميل يغيّرها أول دخول

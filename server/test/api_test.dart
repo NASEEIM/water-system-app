@@ -900,6 +900,80 @@ void main() {
     await login({'type': 'staff', 'username': 'ali', 'password': '5555'});
   });
 
+  test('مساعد الدخول: بدون حساب، ما يكشف شي، يرفع طلب للإدارة، وأسئلته محدودة', () async {
+    final fake = await io.serve((Request r) async {
+      final body = jsonDecode(await r.readAsString()) as Map<String, dynamic>;
+      final msgs = body['messages'] as List;
+      final last = msgs.last as Map;
+      final hasToolResult = last['content'] is List &&
+          (last['content'] as List).any((c) => (c as Map)['type'] == 'tool_result');
+      if (!hasToolResult) {
+        final q = '${last['content']}';
+        final name = q.contains('غلط') ? 'اسم غلط' : 'نسيت1';
+        return Response.ok(jsonEncode({
+          'stop_reason': 'tool_use',
+          'content': [
+            {'type': 'tool_use', 'id': 'g1', 'name': 'request_admin_help',
+             'input': {'clientName': name, 'meterNumber': '9301', 'phone': '777111222'}},
+          ],
+        }));
+      }
+      final out = ((last['content'] as List).first as Map)['content'] as String;
+      return Response.ok(jsonEncode({
+        'stop_reason': 'end_turn',
+        'content': [
+          {'type': 'text', 'text': 'نتيجة: $out'}
+        ],
+      }));
+    }, InternetAddress.loopbackIPv4, 0);
+    final hg = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
+            assistant: Assistant(AssistantConfig(
+                apiKey: 'test-key-1234567890', baseUrl: 'http://127.0.0.1:${fake.port}')))
+        .handler;
+    Future<(int, Map<String, dynamic>)> guest(String q, {String device = 'guest-phone-0001'}) async {
+      final res = await hg(Request('POST', Uri.parse('http://localhost/api/assistant/guest'),
+          body: jsonEncode({
+            'deviceId': device,
+            'messages': [
+              {'role': 'user', 'content': q}
+            ]
+          }),
+          headers: {'content-type': 'application/json'}));
+      return (res.statusCode, jsonDecode(await res.readAsString()) as Map<String, dynamic>);
+    }
+
+    await cmd(admin, 'create_meter',
+        {'meterNumber': '9301', 'clientName': 'نسيت1', 'password': '5813'});
+    Future<int> passwordReports() async {
+      final r = await pool.execute(
+          "SELECT count(*) FROM reports r JOIN meters m ON m.id = r.meter_id "
+          "WHERE m.meter_number = '9301' AND r.doc->>'kind' = 'password'");
+      return r.first[0] as int;
+    }
+
+    // اسم غلط: نفس الرد بالضبط، وما ينرفع طلب (ما يكشف إن الاسم غلط)
+    var (s, j) = await guest('نسيت كلمتي والاسم غلط');
+    expect(s, 200, reason: '$j');
+    expect(j['answer'], 'نتيجة: {"ok":true}');
+    expect(await passwordReports(), 0);
+    // الاسم الصحيح: نفس الرد، والطلب يوصل الإدارة
+    (s, j) = await guest('نسيت كلمة المرور');
+    expect(j['answer'], 'نتيجة: {"ok":true}');
+    expect(await passwordReports(), 1);
+    // ما يتكرر الطلب المفتوح
+    await guest('نسيت كلمة المرور');
+    expect(await passwordReports(), 1);
+    // بدون جهاز: مرفوض
+    expect((await guest('x', device: 'a')).$1, 400);
+    // الحد اليومي لكل جوال
+    var last = 200;
+    for (var i = 0; i < 8; i++) {
+      last = (await guest('سؤال $i', device: 'guest-phone-0002')).$1;
+    }
+    expect(last, 429);
+    await fake.close(force: true);
+  });
+
   test('المساعد الذكي: العميل يشوف بياناته بس، والإدارة بأدوات قراءة فقط', () async {
     // سيرفر Claude وهمي: يسجل الطلبات ويرد
     final seen = <Map<String, dynamic>>[];
