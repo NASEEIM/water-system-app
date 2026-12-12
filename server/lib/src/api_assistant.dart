@@ -242,14 +242,16 @@ extension AssistantApi on DawadiyaApi {
         final type = s('type');
         final limit = ((input['limit'] as num?)?.toInt() ?? 20).clamp(1, 40);
         final hidden = _ownerPrivateEvents.map((t) => "'$t'").join(',');
+        final since = await _adminSince(pool, c);
         final rows = await pool.execute(
           Sql.named('''
             SELECT at_text, actor, role, type, payload_text FROM events
             WHERE ${type == null ? 'true' : 'type = @t'}
               ${hideOwner ? "AND role <> 'owner' AND type NOT IN ($hidden)" : ''}
+              ${since == null ? '' : 'AND at >= @since'}
             ORDER BY id DESC LIMIT @n
           '''),
-          parameters: {if (type != null) 't': type, 'n': limit},
+          parameters: {if (type != null) 't': type, 'n': limit, if (since != null) 'since': since},
         );
         return {
           'events': [

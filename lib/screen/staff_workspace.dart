@@ -110,7 +110,17 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
       ),
     );
     if (saved == true && mounted) {
-      _showSnack('تم حفظ قراءة ${meter.clientName} (عداد ${meter.meterNumber}).');
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('تم حفظ قراءة ${meter.clientName} (عداد ${meter.meterNumber}).'),
+        duration: const Duration(seconds: 6),
+        action: (_sync?.loggedIn ?? false)
+            ? SnackBarAction(
+                label: 'استلام مبلغ',
+                onPressed: () => _openCollectCashDialog(session, meter),
+              )
+            : null,
+      ));
     }
   }
 
@@ -204,11 +214,29 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('قراءات شهر $month — $staffName',
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('قراءات شهر $month — $staffName',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16)),
+                    ),
+                    // المبالغ اللي استلمها من العملاء ولسا ما سلّمها
+                    if (_sync?.loggedIn ?? false)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          backgroundColor: Colors.white.withOpacity(0.14),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: _openMyCustodyPage,
+                        icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                        label: const Text('المبالغ اللي معي'),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -317,7 +345,16 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
                       return _meterListCard(
                         m,
                         onTap: () => _openStaffReadingScreen(session, m, month),
-                        badge: Container(
+                        badge: Row(mainAxisSize: MainAxisSize.min, children: [
+                          // استلام مبلغ من العميل (نقداً)
+                          if (_sync?.loggedIn ?? false)
+                            IconButton(
+                              tooltip: 'استلام مبلغ',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.payments_outlined, color: Color(0xFF2E7D32)),
+                              onPressed: () => _openCollectCashDialog(session, m),
+                            ),
+                          Container(
                           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                           decoration: BoxDecoration(
                             color: read
@@ -336,6 +373,7 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
                             ),
                           ),
                         ),
+                        ]),
                       );
                     },
                   ),

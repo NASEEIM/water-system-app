@@ -115,6 +115,8 @@ class DepositReceiptSubmission {
   final String timestamp;
   String status;
   String reviewNote;
+  // تحويل لسداد فاتورة شهر معيّن: لما ينعتمد يتسدد الشهر مباشرة
+  final String forMonth;
 
   DepositReceiptSubmission({
     required this.id,
@@ -129,6 +131,7 @@ class DepositReceiptSubmission {
     required this.timestamp,
     this.status = 'قيد المراجعة',
     this.reviewNote = '',
+    this.forMonth = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -144,6 +147,7 @@ class DepositReceiptSubmission {
         'timestamp': timestamp,
         'status': status,
         'reviewNote': reviewNote,
+        if (forMonth.isNotEmpty) 'forMonth': forMonth,
       };
 
   factory DepositReceiptSubmission.fromJson(Map<String, dynamic> json) =>
@@ -161,6 +165,7 @@ class DepositReceiptSubmission {
             .toString(),
         status: (json['status'] ?? 'قيد المراجعة').toString(),
         reviewNote: (json['reviewNote'] ?? '').toString(),
+        forMonth: (json['forMonth'] ?? '').toString(),
       );
 }
 
@@ -287,6 +292,8 @@ class AdminAccount {
   bool get isDismissed => dismissedAt.isNotEmpty;
   // رمز التحقق (PIN) مشفّر: إجباري للمسؤول، يطلبه السيرفر مع كلمة المرور
   String pin;
+  // تاريخ إضافة المسؤول (UTC): سجل الرقابة يظهر له من هذا التاريخ وبعده
+  String createdAt;
 
   AdminAccount({
     required this.id,
@@ -300,6 +307,7 @@ class AdminAccount {
     this.dismissedAt = '',
     this.dismissedBy = '',
     this.pin = '',
+    this.createdAt = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -314,6 +322,7 @@ class AdminAccount {
         'dismissedAt': dismissedAt,
         'dismissedBy': dismissedBy,
         if (pin.isNotEmpty) 'pin': pin,
+        if (createdAt.isNotEmpty) 'createdAt': createdAt,
       };
 
   factory AdminAccount.fromJson(Map<String, dynamic> j) => AdminAccount(
@@ -328,6 +337,7 @@ class AdminAccount {
         dismissedAt: (j['dismissedAt'] ?? '').toString(),
         dismissedBy: (j['dismissedBy'] ?? '').toString(),
         pin: (j['pin'] ?? '').toString(),
+        createdAt: (j['createdAt'] ?? '').toString(),
       );
 }
 

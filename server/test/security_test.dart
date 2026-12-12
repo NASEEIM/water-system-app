@@ -329,4 +329,144 @@ void main() {
     expect(j['mustSetPin'], isNot(true));
     await cmd(j['token'] as String, 'pay', {'meterId': 'M-sec-1', 'amount': 1});
   });
+
+  test('الجوال الموثّق: رمز التحقق أول مرة بس، وينلغي مع تغيير الكلمة', () async {
+    Map<String, dynamic> ownerLogin(String device, {String? pin, String? trust, String pw = 'Owner2026x'}) => {
+          'type': 'admin', 'username': 'owner', 'password': pw, 'deviceId': device,
+          if (pin != null) 'pin': pin,
+          if (trust != null) 'trustToken': trust,
+        };
+    // أول دخول بالرمز من جوالين: كل جوال ياخذ رمز توثيق
+    var (s, j) = await loginRaw(ownerLogin('owner-tab', pin: '4827'), ip: '10.12.0.1');
+    expect(s, 200, reason: '$j');
+    final trust = j['trustToken'] as String;
+    (s, j) = await loginRaw(ownerLogin('owner-old', pin: '4827'), ip: '10.12.0.2');
+    expect(s, 200, reason: '$j');
+    final trustOld = j['trustToken'] as String;
+    expect(trustOld, isNot(trust));
+    // بعدها نفس الجوال بدون الرمز
+    (s, j) = await loginRaw(ownerLogin('owner-tab', trust: trust), ip: '10.12.0.1');
+    expect(s, 200, reason: '$j');
+    expect(j.containsKey('trustToken'), isFalse);
+    final tok = j['token'] as String;
+    // نفس رمز التوثيق من جوال ثاني، أو رمز مزوّر: ما ينفع
+    (s, _) = await loginRaw(ownerLogin('thief-phone', trust: trust), ip: '10.12.0.3');
+    expect(s, 401);
+    (s, _) = await loginRaw(ownerLogin('owner-tab', trust: 'Tfake-token-123'), ip: '10.12.0.4');
+    expect(s, 401);
+    // الرمز الموثّق ما يغني عن كلمة المرور
+    (s, _) = await loginRaw(ownerLogin('owner-tab', trust: trust, pw: 'Wrong2026x'), ip: '10.12.0.5');
+    expect(s, 401);
+    // تغيير الكلمة يحتاج رمز التحقق
+    final bad = await cmd(tok, 'change_password',
+        {'oldPassword': 'Owner2026x', 'newPassword': 'Owner2027x'}, expect: 403);
+    expect('${bad['error']}', contains('رمز التحقق'));
+    await cmd(tok, 'change_password',
+        {'oldPassword': 'Owner2026x', 'newPassword': 'Owner2027x', 'pin': '4827'});
+    // الجوال اللي غيّر الكلمة يبقى موثّق، والثاني يرجع يطلب الرمز
+    (s, j) = await loginRaw(ownerLogin('owner-tab', trust: trust, pw: 'Owner2027x'), ip: '10.12.0.6');
+    expect(s, 200, reason: '$j');
+    owner = j['token'] as String;
+    (s, _) = await loginRaw(ownerLogin('owner-old', trust: trustOld, pw: 'Owner2027x'), ip: '10.12.0.7');
+    expect(s, 401);
+  });
+
+  test('المحصّل يستلم مبلغ: الدين ينقص فوراً، والمبلغ عنده لين يسلّمه', () async {
+    await cmd(owner, 'create_meter', {
+      'id': 'M-cash-1', 'meterNumber': '5101', 'clientName': 'عميل نقدي', 'password': '5813',
+      'openingBalance': 1000
+    });
+    Future<double> unpaid() async {
+      final (_, one) = await call('GET', '/api/meters/M-cash-1', token: owner);
+      return MeterRecord.fromJson(Map<String, dynamic>.from(one['meter'] as Map)).totalUnpaidAmount;
+    }
+
+    final (s, j) = await loginRaw(
+        {'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-phone'},
+        ip: '10.13.0.1');
+    expect(s, 200, reason: '$j');
+    final staff = j['token'] as String;
+    final got = await cmd(staff, 'collect_cash', {'meterId': 'M-cash-1', 'amount': 400});
+    expect(got['heldTotal'], 400);
+    expect(((got['meter'] as Map)['doc'] as Map).containsKey('openingPayments'), isFalse,
+        reason: 'المحصّل ما يستلم المبالغ');
+    expect(await unpaid(), 600);
+    final second = await cmd(staff, 'collect_cash', {'meterId': 'M-cash-1', 'amount': 100});
+    expect(second['heldTotal'], 500);
+    expect(await unpaid(), 500);
+    // العميل وصله إشعار
+    final (_, one) = await call('GET', '/api/meters/M-cash-1', token: owner);
+    expect(jsonEncode(one).contains('استلام مبلغ'), isTrue);
+
+    var (_, mine) = await call('GET', '/api/custody', token: staff);
+    expect((mine['items'] as List).where((x) => x['status'] == 'held').length, 2);
+    // المحصّل ما يسلّم لنفسه ولا يلغي
+    await cmd(staff, 'hand_over_cash', {'collector': 'ali'}, expect: 403);
+    await cmd(staff, 'cancel_cash', {'custodyId': second['custodyId'], 'reason': 'x'}, expect: 403);
+    // المالك يلغي المبلغ الغلط: الدين يرجع
+    await cmd(owner, 'cancel_cash', {'custodyId': second['custodyId'], 'reason': 'انكتب مرتين'});
+    expect(await unpaid(), 600);
+    await cmd(owner, 'cancel_cash', {'custodyId': second['custodyId'], 'reason': 'مرة ثانية'},
+        expect: 409);
+
+    // مسؤول جديد يشوف السجل من يوم ما انضاف بس
+    await cmd(owner, 'save_admin', {
+      'admin': {
+        'id': 'ADM-late-1', 'name': 'مسؤول متأخر', 'username': 'late',
+        'password': PasswordSecurityUtil.hashPassword('Late2026x'), 'isActive': true,
+      }
+    });
+    await cmd(staff, 'collect_cash', {'meterId': 'M-cash-1', 'amount': 50});
+    final (ls, lj) = await loginRaw(
+        {'type': 'admin', 'username': 'late', 'password': 'Late2026x', 'deviceId': 'late-phone'},
+        ip: '10.13.0.2');
+    expect(ls, 200, reason: '$lj');
+    final (_, ev) = await call('GET', '/api/events?types=pay&limit=100', token: lj['token'] as String);
+    expect((ev['events'] as List).length, 1, reason: 'سداد واحد بعد إضافته');
+    final (_, evo) = await call('GET', '/api/events?types=pay&limit=100', token: owner);
+    expect((evo['events'] as List).length, greaterThan(3));
+
+    // المالك استلم من المحصّل: كل اللي عنده
+    final h = await cmd(owner, 'hand_over_cash', {'collector': 'ali'});
+    expect(h['count'], 2);
+    expect(h['amount'], 450);
+    (_, mine) = await call('GET', '/api/custody', token: staff);
+    expect((mine['items'] as List).where((x) => x['status'] == 'held'), isEmpty);
+    await cmd(owner, 'hand_over_cash', {'collector': 'ali'}, expect: 409);
+  });
+
+  test('تحويل لسداد فاتورة: لما ينعتمد تتسدد الفاتورة مباشرة', () async {
+    final now = DateTime.now();
+    final month = '${kArabicMonthNames[now.month - 1]} ${now.year}';
+    await cmd(owner, 'set_unit_price', {'price': 50});
+    await cmd(owner, 'record_reading', {'meterId': 'M-cash-1', 'month': month, 'reading': 20});
+    final (s, j) = await loginRaw(
+        {'type': 'client', 'meterNumber': '5101', 'clientName': 'عميل نقدي', 'password': '5813',
+         'deviceId': 'cl-cash'}, ip: '10.14.0.1');
+    expect(s, 200, reason: '$j');
+    final cl = j['token'] as String;
+    await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': '582047'});
+    final dep = await cmd(cl, 'submit_deposit', {
+      'amount': 5000, 'channel': 'الكريمي', 'receiptLabel': 'KR-5101-1', 'forMonth': month,
+    });
+    expect((dep['deposit'] as Map)['forMonth'], month);
+    final ok = await cmd(owner, 'confirm_deposit', {'depositId': (dep['deposit'] as Map)['id']});
+    final m = MeterRecord.fromJson(Map<String, dynamic>.from((ok['meter'] as Map)['doc'] as Map));
+    expect(m.totalUnpaidAmount, 0);
+    expect(m.isMonthPaid(month), isTrue);
+    expect(m.walletBalance, greaterThan(0), reason: 'الزايد يروح للمحفظة');
+  });
+
+  test('مسح التجارب يصفّر سجل الرقابة، والسجل يبقى سليم بعده', () async {
+    await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'});
+    final n = await pool.execute('SELECT count(*), min(type) FROM events');
+    expect(n.first[0], 1);
+    expect(n.first[1], 'wipe_test_data');
+    final c = await pool.execute('SELECT count(*) FROM cash_custody');
+    expect(c.first[0], 0);
+    final (_, v) = await call('GET', '/api/events/verify', token: owner);
+    expect(v['ok'], isTrue, reason: '$v');
+    // السجل يرجع للإضافة فقط بعد المسح
+    expect(() => pool.execute('DELETE FROM events'), throwsA(anything));
+  });
 }

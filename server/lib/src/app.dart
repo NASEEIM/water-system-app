@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io' show HttpConnectionInfo;
+import 'dart:io' show HttpConnectionInfo, File;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -30,6 +30,7 @@ part 'api_reports.dart';
 part 'api_announcements.dart';
 part 'api_releases.dart';
 part 'api_wallet.dart';
+part 'api_cash.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -223,6 +224,7 @@ class DawadiyaApi {
       ..get('/api/deposits/<id>/image',
           (Request req, String id) => _guard((rq, c) => _depositImage(rq, c, id))(req))
       ..get('/api/events', _guard(_events))
+      ..get('/api/custody', _guard(_custody))
       ..post('/api/ops/report', _guard(_opsReport))
       ..get('/api/events/verify', _guard(_verify))
       ..post('/api/commands/<type>', (Request req, String type) => _guard((rq, c) => _command(rq, c, type))(req));

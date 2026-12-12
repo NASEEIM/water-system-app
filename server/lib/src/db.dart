@@ -280,6 +280,38 @@ const List<String> kMigrations = [
   )
   ''',
   'CREATE INDEX IF NOT EXISTS assistant_chats_acc ON assistant_chats (role, username, at)',
+  // جوالات موثّقة: دخلت مرة برمز التحقق، فما ينطلب الرمز منها كل مرة
+  '''
+  CREATE TABLE IF NOT EXISTS trusted_devices (
+    token_hash TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    username TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS trusted_devices_acc ON trusted_devices (role, lower(username))',
+  // المبالغ اللي استلمها المحصّل من العملاء ولسا ما سلّمها للإدارة (العُهدة)
+  '''
+  CREATE TABLE IF NOT EXISTS cash_custody (
+    id TEXT PRIMARY KEY,
+    collector TEXT NOT NULL,
+    collector_name TEXT NOT NULL DEFAULT '',
+    collector_role TEXT NOT NULL,
+    meter_id TEXT NOT NULL,
+    meter_number TEXT NOT NULL DEFAULT '',
+    client_name TEXT NOT NULL DEFAULT '',
+    halalas BIGINT NOT NULL,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status TEXT NOT NULL DEFAULT 'held',
+    handed_at TIMESTAMPTZ,
+    handed_by TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    event_id BIGINT
+  )
+  ''',
+  'CREATE INDEX IF NOT EXISTS cash_custody_held ON cash_custody (status, collector_role, collector)',
 ];
 
 Future<void> migrate(Session db) async {

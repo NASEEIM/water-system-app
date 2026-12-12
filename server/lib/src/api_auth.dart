@@ -10,6 +10,8 @@ extension AuthApi on DawadiyaApi {
 
     final deviceId = _clip(b['deviceId'], 64);
     final deviceLabel = _clip(b['deviceLabel'], 60);
+    // رمز توثيق الجوال: جوال دخل قبل برمز التحقق ما ينطلب منه الرمز كل مرة
+    final trustToken = _clip(b['trustToken'], 100);
     final ip = _clientIp(req);
     // للتنبيهات بعد المعاملة
     String? alertNewDevice;
@@ -52,6 +54,8 @@ extension AuthApi on DawadiyaApi {
       String lockKey;
       String? role;
       var mustSetPin = false;
+      // دخل بالرمز نفسه (مو بتوثيق الجوال): نوثّق الجوال بعد الدخول
+      var issueTrust = false;
       String displayName = '';
       String username = '';
       String? meterId;
@@ -73,10 +77,14 @@ extension AuthApi on DawadiyaApi {
           // رمز التحقق إجباري للمالك: إذا محطوط لازم يطابق، وإذا ما انحط يطلب يحطه
           // رمز قديم محفوظ والتحقق مقفول = كأنه ما فيه رمز (يحط واحد جديد)
           final hasPin = store.adminTwoFactorEnabled && store.adminTwoFactorPin.isNotEmpty;
-          final pinOk = !hasPin ||
+          final pinTyped = hasPin &&
               PasswordSecurityUtil.verifyPassword(
                   (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin);
+          final pinOk = !hasPin ||
+              pinTyped ||
+              await _isTrusted(tx, 'owner', username, deviceId, trustToken);
           if (pinOk) {
+            issueTrust = pinTyped;
             mustSetPin = strictAuth && !hasPin;
             role = 'owner';
             mustChange = !store.ownerPasswordChanged;
@@ -92,10 +100,14 @@ extension AuthApi on DawadiyaApi {
               checked = true;
               if (!PasswordSecurityUtil.verifyPassword(password, a.password)) break;
               final hasPin = a.pin.isNotEmpty;
+              final pinTyped = hasPin &&
+                  PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), a.pin);
               if (hasPin &&
-                  !PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), a.pin)) {
+                  !pinTyped &&
+                  !await _isTrusted(tx, 'admin', a.username, deviceId, trustToken)) {
                 break;
               }
+              issueTrust = pinTyped;
               mustSetPin = strictAuth && !hasPin;
               role = 'admin';
               mustChange = !a.passwordChanged;
@@ -299,6 +311,10 @@ extension AuthApi on DawadiyaApi {
           'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
         },
       );
+      String? newTrust;
+      if (issueTrust && deviceId.isNotEmpty && (role == 'owner' || role == 'admin')) {
+        newTrust = await _trustDevice(tx, role!, username, deviceId);
+      }
       final claims = TokenClaims(
         sessionId: sid,
         username: username,
@@ -314,6 +330,7 @@ extension AuthApi on DawadiyaApi {
         if (meterId != null) 'meterId': meterId,
         'mustChangePassword': meter != null ? !meter.passwordChanged : mustChange,
         if (mustSetPin) 'mustSetPin': true,
+        if (newTrust != null) 'trustToken': newTrust,
       };
     });
 
@@ -439,6 +456,13 @@ extension AuthApi on DawadiyaApi {
         (c.isAdmin && role == 'staff');
     if (!allowed) throw ApiError(403, 'ما تقدر تنهي هذي الجلسة.');
     await pool.runTx((tx) async {
+      // جلسة انقفلت من جوال ثاني: الجوال يرجع يطلب رمز التحقق
+      if (!own || c.sessionId != id) {
+        final d = await tx.execute(Sql.named('SELECT device_id FROM sessions WHERE id = @id'),
+            parameters: {'id': id});
+        final dev = d.isEmpty ? '' : d.first[0] as String;
+        if (dev.isNotEmpty) await _untrust(tx, role, u, onlyDevice: dev);
+      }
       await tx.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
           parameters: {'id': id});
       await appendEvent(tx,
@@ -458,6 +482,7 @@ extension AuthApi on DawadiyaApi {
         '''),
         parameters: {'u': c.username, 'r': c.role, 'id': c.sessionId},
       );
+      await _untrust(tx, c.role, c.username, exceptSession: c.sessionId);
       await appendEvent(tx,
           actor: c.actorLabel, role: c.role, type: 'revoke_other_sessions',
           payload: {'count': r.length});

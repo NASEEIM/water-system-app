@@ -195,8 +195,14 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
     final oldCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    // المالك والمسؤول: تغيير الكلمة يحتاج رمز التحقق (لو عنده رمز)
+    final askPin = s.role == UserRoleType.admin &&
+        (_sync?.loggedIn ?? false) &&
+        _sync?.mustSetPin != true;
     String? error;
     var changed = false;
+    var busy = false;
     await showDialog(
       context: context,
       barrierDismissible: !forced,
@@ -244,6 +250,21 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                       labelText: 'تأكيد كلمة المرور الجديدة',
                       border: OutlineInputBorder()),
                 ),
+                if (askPin) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    maxLength: 6,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                        labelText: 'رمز التحقق (PIN)',
+                        counterText: '',
+                        prefixIcon: Icon(Icons.phonelink_lock),
+                        border: OutlineInputBorder()),
+                  ),
+                ],
                 if (error != null) ...[
                   const SizedBox(height: 10),
                   Text(error!,
@@ -257,7 +278,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                 onPressed: () => Navigator.pop(ctx),
                 child: Text(forced ? 'خروج' : 'إلغاء')),
             FilledButton(
-              onPressed: () async {
+              onPressed: busy ? null : () async {
                 final oldP = oldCtrl.text;
                 final newP = newCtrl.text.trim();
                 if (newP != confirmCtrl.text.trim()) {
@@ -281,16 +302,36 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                   setLocal(() => error = rule);
                   return;
                 }
+                // المالك والمسؤول: السيرفر يتحقق من الكلمة والرمز أول (يحتاج نت)
+                var sentNow = false;
+                if (askPin) {
+                  setLocal(() {
+                    busy = true;
+                    error = null;
+                  });
+                  final err = await _sync!.sendNow('change_password', {
+                    'oldPassword': oldP,
+                    'newPassword': newP,
+                    'pin': pinCtrl.text.trim(),
+                  });
+                  if (!ctx.mounted) return;
+                  setLocal(() => busy = false);
+                  if (err != null) {
+                    setLocal(() => error = err);
+                    return;
+                  }
+                  sentNow = true;
+                }
                 if (s.role == UserRoleType.admin && s.adminAccount != null) {
                   final acc = s.adminAccount!;
-                  if (!PasswordSecurityUtil.verifyPassword(oldP, acc.password)) {
+                  if (!sentNow && !PasswordSecurityUtil.verifyPassword(oldP, acc.password)) {
                     setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
                     return;
                   }
                   acc.password = PasswordSecurityUtil.hashPassword(newP);
                   acc.passwordChanged = true;
                 } else if (s.role == UserRoleType.admin) {
-                  if (!PasswordSecurityUtil.verifyPassword(
+                  if (!sentNow && !PasswordSecurityUtil.verifyPassword(
                       oldP, _store.adminPassword)) {
                     setLocal(() => error = 'كلمة المرور الحالية غير صحيحة.');
                     return;
@@ -319,8 +360,10 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                   st.password = PasswordSecurityUtil.hashPassword(newP);
                   st.passwordChanged = true;
                 }
-                _sync?.send('change_password',
-                    {'oldPassword': oldP, 'newPassword': newP});
+                if (!sentNow) {
+                  _sync?.send('change_password',
+                      {'oldPassword': oldP, 'newPassword': newP});
+                }
                 // المسؤولون والمالك: تغيير كلمة مرورهم ما يظهر في سجل الرقابة
                 if (s.role != UserRoleType.admin) _addLog(
                   category: 'password',
@@ -428,8 +471,8 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Text(
-                'رمز من 4 إلى 6 أرقام يطلبه التطبيق مع كلمة المرور في كل دخول. '
-                'حتى لو أحد عرف كلمة مرورك، ما يقدر يدخل بدونه.',
+                'رمز من 4 إلى 6 أرقام يطلبه التطبيق أول مرة تدخل من أي جوال، '
+                'ومع تغيير كلمة المرور. حتى لو أحد عرف كلمة مرورك، ما يقدر يدخل من جواله بدونه.',
                 style: TextStyle(fontSize: 13.5),
               ),
               const SizedBox(height: 12),
@@ -498,6 +541,8 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                         return;
                       }
                       sync.mustSetPin = false;
+                      // هذا الجوال صار موثّق: ما يطلب الرمز في الدخول الجاي
+                      await sync.saveTrust(sync.username, r.body['trustToken']);
                       if (s.isOwner) {
                         _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
                         _store.adminTwoFactorEnabled = true;
@@ -512,7 +557,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                         await _saveStore(persistOnly: true);
                       }
                       if (ctx.mounted) Navigator.pop(ctx, true);
-                      _showSnack('تم حفظ رمز التحقق ✅ بيطلبه التطبيق في كل دخول.');
+                      _showSnack('تم حفظ رمز التحقق ✅ ينطلب أول مرة على أي جوال ثاني، ومع تغيير كلمة المرور.');
                     },
               child: const Text('حفظ الرمز'),
             ),

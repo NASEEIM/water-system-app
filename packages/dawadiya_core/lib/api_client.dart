@@ -97,6 +97,7 @@ class DawadiyaApiClient {
     String clientName = '',
     String deviceId = '',
     String deviceLabel = '',
+    String trustToken = '',
   }) async {
     final r = await _send('POST', '/api/auth/login', body: {
       'type': type,
@@ -107,6 +108,7 @@ class DawadiyaApiClient {
       'clientName': clientName,
       if (deviceId.isNotEmpty) 'deviceId': deviceId,
       if (deviceLabel.isNotEmpty) 'deviceLabel': deviceLabel,
+      if (trustToken.isNotEmpty) 'trustToken': trustToken,
     });
     if (r.ok) token = r.body['token'] as String?;
     return r;
@@ -195,6 +197,9 @@ class DawadiyaApiClient {
         if (types.isNotEmpty) 'types': types.join(','),
         if (q.trim().isNotEmpty) 'q': q.trim(),
       });
+  /// العُهد: مبالغ استلمها المحصّلين من العملاء
+  Future<ApiResponse> custody({bool mine = false}) =>
+      _send('GET', '/api/custody${mine ? '?mine=1' : ''}');
   Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');
 
   Future<List<int>?> depositImage(String id) async {

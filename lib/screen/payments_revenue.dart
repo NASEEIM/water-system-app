@@ -525,6 +525,22 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                   color: DawadiyaColors.text, fontWeight: FontWeight.w900, fontSize: 16)),
         ]),
         const SizedBox(height: 10),
+        // المبالغ اللي استلمها المحصّلين من العملاء ولسا ما سلّموها
+        if (isAdmin && (_sync?.loggedIn ?? false)) ...[
+          GlassCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.payments_outlined, color: Color(0xFF2E7D32), size: 30),
+              title: Text('مبالغ عند المحصّلين',
+                  style: TextStyle(fontWeight: FontWeight.w900, color: DawadiyaColors.text)),
+              subtitle: Text('استلموها من العملاء: شوفها واستلمها منهم',
+                  style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: _openCustodyAdminPage,
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (heroes.isNotEmpty) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -920,6 +936,12 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                     if (d.receiptLabel.trim().isNotEmpty)
                       Text('رقم الإيصال: ${d.receiptLabel}',
                           style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+                    if (d.forMonth.isNotEmpty)
+                      Text('لسداد فاتورة ${d.forMonth} (تتسدد مع الاعتماد)',
+                          style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: DawadiyaColors.success)),
                     Row(children: [
                       Icon(Icons.schedule, size: 13, color: DawadiyaColors.muted),
                       const SizedBox(width: 4),
@@ -1053,6 +1075,8 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                 if (d.phone.trim().isNotEmpty) row(Icons.phone, 'الجوال', d.phone),
                 if (d.receiptLabel.trim().isNotEmpty)
                   row(Icons.confirmation_number, 'رقم الإيصال', d.receiptLabel),
+                if (d.forMonth.isNotEmpty)
+                  row(Icons.receipt_long, 'لسداد فاتورة', d.forMonth),
                 row(Icons.schedule, 'التاريخ', d.timestamp),
                 if (d.status == 'مرفوض' && d.reviewNote.trim().isNotEmpty)
                   Padding(

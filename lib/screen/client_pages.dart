@@ -530,7 +530,128 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
 
   /// تسديد الفواتير من رصيد المحفظة: يختار العميل آخر شهر أو أي شهر مستحق
   /// أو الرصيد السابق، أو "تسديد الكل".
-  Future<void> _openPayBillsFromWallet(MeterRecord meter) async {
+  /// زر «سداد» على الفاتورة: من المحفظة، أو تحويل مربوط بالفاتورة، أو نقداً للمحصّل
+  Future<void> _openPayInvoiceSheet(MeterRecord meter, String month) async {
+    final remaining = meter.remainingFor(month);
+    if (remaining <= 0) {
+      _showSnack('فاتورة $month مسددة ✅');
+      return;
+    }
+    final collector = meter.collectorNameFor(month).isNotEmpty
+        ? meter.collectorNameFor(month)
+        : meter.collectorName;
+    final collectorPhone = meter.collectorPhoneFor(month).isNotEmpty
+        ? meter.collectorPhoneFor(month)
+        : meter.collectorPhone;
+    Widget option(IconData icon, Color color, String title, String sub, String value,
+            {bool enabled = true}) =>
+        Builder(
+          builder: (ctx) => Card(
+            elevation: 0,
+            color: DawadiyaColors.tint(Colors.white),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: ListTile(
+              enabled: enabled,
+              leading: CircleAvatar(
+                backgroundColor: color.withOpacity(0.12),
+                child: Icon(icon, color: color),
+              ),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(sub, style: const TextStyle(fontSize: 12.5)),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.pop(ctx, value),
+            ),
+          ),
+        );
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('سداد فاتورة $month',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+              Text('المتبقي: ${remaining.toStringAsFixed(2)} ر.ي',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.bold, color: DawadiyaColors.danger)),
+              const SizedBox(height: 10),
+              option(
+                Icons.account_balance_wallet_outlined,
+                DawadiyaColors.blue,
+                'من محفظتي',
+                meter.walletBalance > 0
+                    ? 'رصيدك ${meter.walletBalance.toStringAsFixed(2)} ر.ي — تتسدد فوراً'
+                    : 'ما عندك رصيد في المحفظة',
+                'wallet',
+                enabled: meter.walletBalance > 0,
+              ),
+              option(
+                Icons.account_balance_outlined,
+                const Color(0xFF00838F),
+                'تحويل (الكريمي / جيب)',
+                'حوّل وارفع الإيصال، ولما يعتمده المسؤول تتسدد الفاتورة',
+                'transfer',
+              ),
+              option(
+                Icons.payments_outlined,
+                DawadiyaColors.success,
+                'نقداً للمحصّل',
+                collector.isEmpty
+                    ? 'ادفع للمحصّل لما يجي يقرأ العداد'
+                    : 'المحصّل: $collector${collectorPhone.isEmpty ? '' : ' — $collectorPhone'}',
+                'cash',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'wallet':
+        await _openPayBillsFromWallet(meter, month: month);
+      case 'transfer':
+        await _startWalletTopUp(meter, forMonth: month);
+      case 'cash':
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.payments_outlined, size: 36, color: DawadiyaColors.success),
+            title: const Text('السداد نقداً للمحصّل'),
+            content: Text(
+              '${collector.isEmpty ? 'ادفع للمحصّل لما يجي يقرأ العداد.' : 'ادفع المبلغ للمحصّل $collector${collectorPhone.isEmpty ? '' : ' (جواله: $collectorPhone)'}.'}\n\n'
+              'أول ما يسجّل المبلغ في جواله ينقص دينك فوراً، ويوصلك إشعار فيه المبلغ ورقم العملية. '
+              'لا تسلّم فلوس لأحد بدون ما يوصلك هذا الإشعار.',
+              style: const TextStyle(height: 1.5),
+            ),
+            actions: [
+              if (collectorPhone.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: collectorPhone));
+                    Navigator.pop(ctx);
+                    _showSnack('تم نسخ رقم المحصّل.');
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('نسخ رقمه'),
+                ),
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+            ],
+          ),
+        );
+    }
+  }
+
+  Future<void> _openPayBillsFromWallet(MeterRecord meter, {String? month}) async {
     if (_needsNet('السداد من المحفظة')) return;
     final items = meter.dueItems();
     if (items.isEmpty) {
@@ -561,7 +682,10 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
       return;
     }
     final total = meter.totalUnpaidAmount;
-    final choice = await showModalBottomSheet<String>(
+    // من زر «سداد» على فاتورة: الشهر محدد، ما نسأل
+    final choice = month != null && meter.remainingFor(month) > 0
+        ? month
+        : await showModalBottomSheet<String>(
       context: context,
       backgroundColor: DawadiyaColors.panel,
       isScrollControlled: true,
@@ -687,8 +811,8 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
   }
 
   /// خطوات الشحن: الطريقة ← المبلغ ورقم العملية والإيصال ← إرسال للمسؤول
-  Future<void> _startWalletTopUp(MeterRecord meter) async {
-    if (_needsNet('شحن المحفظة')) return;
+  Future<void> _startWalletTopUp(MeterRecord meter, {String forMonth = ''}) async {
+    if (_needsNet(forMonth.isEmpty ? 'شحن المحفظة' : 'السداد بتحويل')) return;
     final methods = <Map<String, String>>[
       {'name': 'جيب', 'account': _store.jaibWalletAccount, 'icon': 'wallet'},
       {'name': 'الكريمي', 'account': _store.kuraimiAccount, 'icon': 'bank'},
@@ -705,8 +829,8 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('اختر طريقة الشحن',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              Text(forMonth.isEmpty ? 'اختر طريقة الشحن' : 'اختر طريقة التحويل لفاتورة $forMonth',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               for (final m in methods)
                 ListTile(
@@ -740,7 +864,8 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
     );
     if (method == null || !mounted) return;
 
-    final amountCtrl = TextEditingController();
+    final amountCtrl = TextEditingController(
+        text: forMonth.isEmpty ? '' : meter.remainingFor(forMonth).toStringAsFixed(2));
     final refCtrl = TextEditingController();
     String imagePath = '';
     String? error;
@@ -759,7 +884,9 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('الشحن عبر ${method['name']}',
+                Text(forMonth.isEmpty
+                        ? 'الشحن عبر ${method['name']}'
+                        : 'سداد فاتورة $forMonth عبر ${method['name']}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 if ((method['account'] ?? '').isNotEmpty)
@@ -857,6 +984,7 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
                       receiptLabel: ref,
                       receiptImagePath: imagePath,
                       timestamp: formatFullTimestamp(DateTime.now()),
+                      forMonth: forMonth,
                     );
                     _store.depositSubmissions.insert(0, sub);
                     _sync?.submitDeposit(sub);
@@ -870,11 +998,17 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
                           '${imagePath.isEmpty ? '' : ' مع صورة الإيصال'} — بانتظار اعتماد المسؤول.',
                       actor: meter.clientName,
                     );
-                    meter.addNotification('تم استلام طلب الشحن',
-                        'طلبك بشحن ${amt.toStringAsFixed(2)} ر.ي قيد المراجعة، وسيصلك إشعار بعد تحقق المسؤول.');
+                    meter.addNotification(
+                        forMonth.isEmpty ? 'تم استلام طلب الشحن' : 'تم استلام طلب السداد',
+                        forMonth.isEmpty
+                            ? 'طلبك بشحن ${amt.toStringAsFixed(2)} ر.ي قيد المراجعة، وسيصلك إشعار بعد تحقق المسؤول.'
+                            : 'تحويلك ${amt.toStringAsFixed(2)} ر.ي لفاتورة $forMonth قيد المراجعة، '
+                                'ولما يعتمده المسؤول تتسدد الفاتورة ويوصلك إشعار.');
                     await _saveStore();
                     if (ctx.mounted) Navigator.pop(ctx);
-                    _showSnack('تم إرسال طلب الشحن للمسؤول.');
+                    _showSnack(forMonth.isEmpty
+                        ? 'تم إرسال طلب الشحن للمسؤول.'
+                        : 'تم إرسال التحويل للمسؤول، وبتتسدد الفاتورة بعد اعتماده.');
                     if (mounted) setState(() {});
                   },
                   icon: const Icon(Icons.send, size: 18),

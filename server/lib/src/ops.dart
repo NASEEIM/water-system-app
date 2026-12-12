@@ -103,6 +103,7 @@ const securityEventTypes = {
   'archive_meter',
   'restore_meter',
   'wipe_test_data',
+  'cancel_cash',
   'reset_client_password',
   'set_invoice_start',
   'decide_approval',
@@ -189,7 +190,10 @@ String? securityText({
     case 'delete_meter':
       msg = '🗑️ حذف عداد نهائياً\nالعداد: ${payload['meterNumber']} — ${payload['clientName']}';
     case 'wipe_test_data':
-      msg = '🧹 مسح البيانات التجريبية';
+      msg = '🧹 مسح البيانات التجريبية وتصفير سجل الرقابة\n'
+          'العدادات: ${payload['meters'] ?? 0} • عمليات السجل: ${payload['events'] ?? 0}';
+    case 'cancel_cash':
+      msg = '↩️ إلغاء مبلغ سجّله محصّل$meter\nالمبلغ: ${payload['amount']} • المحصّل: ${payload['collector']}\nالسبب: ${payload['reason']}';
     case 'reset_client_password':
       msg = '🔑 كلمة مرور مؤقتة لعميل$meter';
     case 'set_invoice_start':
