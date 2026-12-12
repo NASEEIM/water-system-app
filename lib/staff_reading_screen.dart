@@ -34,6 +34,9 @@ class StaffReadingScreen extends StatefulWidget {
   /// كم استلم المحصّل من هذا العميل اليوم (null = ما نعرف، بدون نت)
   final Future<double?> Function()? loadCollectedToday;
 
+  /// متوسط استهلاك العميل في الشهور اللي قبل (للتنبيه لو القراءة غير طبيعية)
+  final double? typicalConsumption;
+
   const StaffReadingScreen({
     super.key,
     required this.clientName,
@@ -52,6 +55,7 @@ class StaffReadingScreen extends StatefulWidget {
     this.showAlertOption = true,
     this.onCollect,
     this.loadCollectedToday,
+    this.typicalConsumption,
   });
 
   @override
@@ -186,6 +190,39 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
     if (v == null || _validation != null) {
       setState(() => _error = _validation ?? 'أدخل القراءة الجديدة');
       return;
+    }
+    // استهلاك أكبر بكثير من المعتاد: غالباً رقم زايد بالغلط، والقراءة ما تتعدل بعد الحفظ
+    final typical = widget.typicalConsumption;
+    final cons = _consumption;
+    if (cons > 5000) {
+      setState(() => _error = 'الاستهلاك أكبر من 5000 ${widget.unitLabel}. تأكد من القراءة.');
+      return;
+    }
+    if (typical != null && typical > 0 && cons > math.max(typical * 3, typical + 30)) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            icon: const Icon(Icons.warning_amber_rounded, size: 38, color: Color(0xFFEF6C00)),
+            title: const Text('استهلاك غير طبيعي'),
+            content: Text(
+              'الاستهلاك ${_fmt(cons)} ${widget.unitLabel}، والمعتاد لهذا العميل حوالي '
+              '${_fmt(double.parse(typical.toStringAsFixed(0)))}.\n\n'
+              'تأكد إن الرقم صح، لأن القراءة بعد الحفظ ما تتعدل.',
+              style: const TextStyle(height: 1.5),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('أراجع الرقم')),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('الرقم صحيح'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (sure != true) return;
     }
     final amount = widget.onCollect == null ? 0.0 : _cash;
     if (amount == null) {

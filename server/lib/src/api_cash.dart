@@ -64,6 +64,12 @@ extension CashApi on DawadiyaApi {
     final note = _clip(_str(b, 'note', required: false), 200);
     final m = await _loadMeter(tx, meterId, lock: true);
     if (m.isArchived) throw ApiError(409, 'العداد مؤرشف.');
+    // المحصّل يستلم بحدود دين العميل بس: ما يشحن محافظ (الزايد يروح للمحفظة)
+    final due = m.totalUnpaidAmount;
+    if (due <= 0) throw ApiError(409, 'هذا العميل ما عليه مستحقات.');
+    if (riyalsToHalalas(amount) > riyalsToHalalas(due)) {
+      throw ApiError(409, 'المبلغ أكبر من المستحق على العميل. اكتب المبلغ بالضبط أو أقل.');
+    }
     final id = newId('CASH');
     final who = c.isOwner ? 'المالك' : c.displayName.isEmpty ? c.username : c.displayName;
     final List<Map<String, dynamic>> parts;
@@ -122,6 +128,11 @@ extension CashApi on DawadiyaApi {
     final role = _str(b, 'collectorRole', required: false).isEmpty
         ? 'staff'
         : _str(b, 'collectorRole');
+    if (!{'staff', 'admin', 'owner'}.contains(role)) throw ApiError(400, 'نوع المحصّل غير صالح.');
+    // عُهدة المسؤول أو المالك يقفلها المالك بس (المسؤول ما يقفل عُهدته بنفسه)
+    if (role != 'staff' && !c.isOwner) {
+      throw ApiError(403, 'استلام عُهدة مسؤول يكون من المالك بس.');
+    }
     final ids = (b['ids'] is List)
         ? [for (final x in b['ids'] as List) x.toString()]
         : <String>[];
@@ -154,10 +165,14 @@ extension CashApi on DawadiyaApi {
     final id = _str(b, 'custodyId');
     final reason = _clip(_str(b, 'reason'), 200);
     final r = await tx.execute(
-      Sql.named('SELECT meter_id, halalas, status, collector_name FROM cash_custody WHERE id = @id FOR UPDATE'),
+      Sql.named('SELECT meter_id, halalas, status, collector_name, collector_role FROM cash_custody '
+          'WHERE id = @id FOR UPDATE'),
       parameters: {'id': id},
     );
     if (r.isEmpty) throw ApiError(404, 'العملية غير موجودة.');
+    if (r.first[4] != 'staff' && !c.isOwner) {
+      throw ApiError(403, 'إلغاء مبالغ مسؤول يكون من المالك بس.');
+    }
     if (r.first[2] != 'held') {
       throw ApiError(409, 'هذا المبلغ انسلّم للإدارة أو انلغى، وما يتلغى من هنا.');
     }

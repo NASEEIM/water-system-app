@@ -96,6 +96,10 @@ extension MetersApi on DawadiyaApi {
     if (oldReading != null) {
       throw ApiError(409, 'قراءة $month محفوظة وفاتورتها طلعت للعميل، وما تتعدل.');
     }
+    // حد أعلى للاستهلاك: رقم زايد بالغلط يطلع فاتورة ضخمة ما تتعدل
+    if (reading > 0 && reading - m.previousReadingForMonth(month) > 5000) {
+      throw ApiError(400, 'الاستهلاك أكبر من 5000 م³ في شهر. تأكد من القراءة.');
+    }
     var phone = '';
     if (c.isStaff) {
       for (final s in store.staffAccounts) {
@@ -248,6 +252,8 @@ extension MetersApi on DawadiyaApi {
       m.password = PasswordSecurityUtil.hashPassword(newP);
       m.passwordChanged = true;
       await _revokeAll(tx, 'client', m.meterNumber, except: c.sessionId);
+      await tx.execute(Sql.named('UPDATE sessions SET must_change = false WHERE id = @id'),
+          parameters: {'id': c.sessionId});
       final ev = await appendEvent(tx,
           actor: c.actorLabel, role: c.role, type: 'change_password',
           meterId: m.id, payload: {});
@@ -362,6 +368,10 @@ extension MetersApi on DawadiyaApi {
     final id = _str(b, 'meterId');
     final month = _month(b, 'month');
     final m = await _loadMeter(tx, id, lock: true);
+    // مبالغ استلمها محصّل (عُهدة): تنلغى من سجل التحصيل بس، عشان حساب العُهدة ما يختل
+    if ((m.monthPayments[month] ?? const []).any((p) => (p['ref'] ?? '').toString().isNotEmpty)) {
+      throw ApiError(409, 'في هذا الشهر مبالغ استلمها محصّل. ألغها من «سجل التحصيل» بزر الإلغاء.');
+    }
     final amount = m.paidForMonth(month);
     final err = m.cancelMonthPayments(month);
     if (err != null) throw ApiError(409, err);
@@ -404,6 +414,21 @@ extension MetersApi on DawadiyaApi {
         if ((e.value ?? '').toString().trim().isEmpty) {
           throw ApiError(400, 'الحقل $k لا يكون فارغاً.');
         }
+      }
+      if (k == 'notifications' && c.isClient) {
+        // العميل يعلّم إشعاراته مقروءة أو يحذفها بس: نص الإشعار ينحفظ من السيرفر،
+        // وأي إشعار جديد أو معدّل منه ينرمي (ما يقدر يزوّر «استلام مبلغ»)
+        final old = {
+          for (final n in m.notifications) '${n['id']}': n,
+        };
+        doc[k] = [
+          if (e.value is List)
+            for (final n in e.value as List)
+              if (n is Map && old.containsKey('${n['id']}'))
+                {...old['${n['id']}']!, 'read': n['read'] == true || old['${n['id']}']!['read'] == true},
+        ];
+        changed.add(k);
+        continue;
       }
       doc[k] = e.value;
       changed.add(k);
@@ -640,6 +665,7 @@ const _adminMeterKeys = {
   'receiptSerial',
 };
 const _clientMeterKeys = {'phone', 'email', 'avatarPreset', 'notifications'};
+// الإشعارات: العميل يقدر يعلّمها مقروءة أو يحذفها بس، ما يضيف ولا يعدّل نصها
 
 // حسابات التحويل يغيّرها المسؤول (هو المسؤول عنها)، وكل تغيير يوصل المالك فوراً
 const _adminSettingKeys = {

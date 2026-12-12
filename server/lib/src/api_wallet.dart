@@ -92,7 +92,8 @@ extension WalletApi on DawadiyaApi {
         SELECT 1 FROM deposits
         WHERE status IN ('pending', 'confirmed') AND id <> @x
           AND doc->>'channel' = @c
-          AND upper(regexp_replace(doc->>'receiptLabel', '\\s+', '', 'g')) = @r
+          AND upper(regexp_replace(translate(doc->>'receiptLabel', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'),
+                                   '[^A-Za-z0-9]', '', 'g')) = @r
         LIMIT 1
       '''),
       parameters: {'x': exceptId ?? '', 'c': channel, 'r': _receiptKey(receipt)},
@@ -110,7 +111,8 @@ extension WalletApi on DawadiyaApi {
     }
     final channel = _str(b, 'channel');
     final receipt = _str(b, 'receiptLabel');
-    if (channel.length > 40) throw ApiError(400, 'اسم وسيلة الدفع طويل.');
+    if (!_depositChannels.contains(channel)) throw ApiError(400, 'وسيلة الدفع غير معروفة.');
+    if (_receiptKey(receipt).length < 3) throw ApiError(400, 'رقم العملية غير صالح.');
     if (receipt.length > 64) throw ApiError(400, 'رقم الإيصال طويل.');
     // نفس الطلب انرسل مرتين (ضعف الشبكة): نرجع نفسه بدون تكرار
     final same = await tx.execute(
@@ -298,4 +300,16 @@ double _money(Map<String, dynamic> b, String k, {double max = 10000000}) {
 }
 
 /// رقم الإيصال بعد التنظيف (بدون مسافات، وحروف كبيرة) للمقارنة
-String _receiptKey(String s) => s.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+/// رقم الإيصال بشكل واحد: الأرقام العربية إنجليزية، وبدون رموز ومسافات
+String _receiptKey(String s) {
+  const ar = '٠١٢٣٤٥٦٧٨٩', fa = '۰۱۲۳۴۵۶۷۸۹';
+  final b = StringBuffer();
+  for (final ch in s.split('')) {
+    final i = ar.indexOf(ch), j = fa.indexOf(ch);
+    b.write(i >= 0 ? '$i' : j >= 0 ? '$j' : ch);
+  }
+  return b.toString().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+}
+
+/// وسائل الدفع المعروفة بس (عشان كشف الإيصال المكرر ما يتجاوزه اسم مختلف)
+const _depositChannels = {'جيب', 'الكريمي', 'تحويل بنكي'};

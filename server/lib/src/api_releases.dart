@@ -217,24 +217,50 @@ extension ReleasesApi on DawadiyaApi {
     return {'deleted': code};
   }
 
-  /// ملف النسخة المناسب لجوال السائل: نوع معالجه، وإلا 64 بت، وإلا الشاملة
-  Future<({List<int> apk, String sha256, int size})?> _releaseFile(
+  /// معلومات ملف النسخة المناسب لجوال السائل (بدون الملف نفسه): نوع معالجه،
+  /// وإلا 64 بت، وإلا الشاملة
+  Future<({bool perAbi, String abi, String sha256, int size})?> _releaseMeta(
       Session s, int code, String abi) async {
     for (final a in [if (_knownAbis.contains(abi)) abi, 'arm64-v8a']) {
       final r = await s.execute(
-        Sql.named('SELECT apk, sha256, size FROM app_release_files WHERE version_code = @c AND abi = @a'),
+        Sql.named('SELECT sha256, octet_length(apk) FROM app_release_files '
+            'WHERE version_code = @c AND abi = @a'),
         parameters: {'c': code, 'a': a},
       );
       if (r.isNotEmpty) {
-        return (apk: r.first[0] as List<int>, sha256: r.first[1] as String, size: r.first[2] as int);
+        return (perAbi: true, abi: a, sha256: r.first[0] as String, size: (r.first[1] as num).toInt());
       }
     }
     final u = await s.execute(
-      Sql.named('SELECT apk, sha256, size FROM app_releases WHERE version_code = @c AND apk IS NOT NULL'),
+      Sql.named('SELECT sha256, octet_length(apk) FROM app_releases '
+          'WHERE version_code = @c AND apk IS NOT NULL'),
       parameters: {'c': code},
     );
     if (u.isEmpty) return null;
-    return (apk: u.first[0] as List<int>, sha256: u.first[1] as String, size: u.first[2] as int);
+    return (perAbi: false, abi: '', sha256: u.first[0] as String, size: (u.first[1] as num).toInt());
+  }
+
+  /// يرسل الملف قطع (1 ميجا) من القاعدة: الذاكرة ما تمتلي مهما كبر الملف
+  Stream<List<int>> _apkChunks(
+      int code, ({bool perAbi, String abi, String sha256, int size}) f, int from, int end) async* {
+    const chunk = 1024 * 1024;
+    var pos = from;
+    try {
+      while (pos <= end) {
+        final len = min(chunk, end - pos + 1);
+        final r = await pool.execute(
+          Sql.named(f.perAbi
+              ? 'SELECT substring(apk from @p for @l) FROM app_release_files WHERE version_code = @c AND abi = @a'
+              : 'SELECT substring(apk from @p for @l) FROM app_releases WHERE version_code = @c'),
+          parameters: {'p': pos + 1, 'l': len, 'c': code, if (f.perAbi) 'a': f.abi},
+        );
+        if (r.isEmpty) return;
+        yield r.first[0] as List<int>;
+        pos += len;
+      }
+    } finally {
+      _activeDownloads--;
+    }
   }
 
   /// متاحة بدون دخول: حتى شاشة الدخول تعرف إن فيه تحديث
@@ -249,7 +275,7 @@ extension ReleasesApi on DawadiyaApi {
     ''');
     if (r.isEmpty) return _json({'ok': true, 'versionCode': 0});
     final x = r.first;
-    final f = await _releaseFile(pool, x[0] as int, req.url.queryParameters['abi'] ?? '');
+    final f = await _releaseMeta(pool, x[0] as int, req.url.queryParameters['abi'] ?? '');
     return _json({
       'ok': true,
       'versionCode': x[0], 'versionName': x[1], 'notes': x[2],
@@ -262,36 +288,50 @@ extension ReleasesApi on DawadiyaApi {
     // التكملة بعد انقطاع النت (Range) ما تنحسب تحميل جديد
     final range = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(req.headers['range']?.trim() ?? '');
     final from = range == null ? 0 : int.parse(range.group(1)!);
-    if (from == 0 && _rateLimited('apk', _clientIp(req), 8, const Duration(hours: 1))) {
+    final ip = _clientIp(req);
+    if (from == 0 && _rateLimited('apk', ip, 8, const Duration(hours: 1))) {
       return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
+    }
+    // التكملات بعد الانقطاع لها حد ثاني أوسع، عشان ما تصير ثغرة لتجاوز الحد
+    if (from > 0 && _rateLimited('apk-range', ip, 60, const Duration(hours: 1))) {
+      return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
+    }
+    // حد للتحميلات اللي شغّالة مع بعض (كل السيرفر)
+    if (_activeDownloads >= 6) {
+      return _json({'ok': false, 'error': 'السيرفر مشغول، جرّب بعد شوي.'}, status: 503);
     }
     final c = int.tryParse(code) ?? -1;
     final r = await pool.execute(
       Sql.named("SELECT 1 FROM app_releases WHERE version_code = @c AND status = 'published'"),
       parameters: {'c': c},
     );
-    final f = r.isEmpty ? null : await _releaseFile(pool, c, req.url.queryParameters['abi'] ?? '');
+    final f = r.isEmpty ? null : await _releaseMeta(pool, c, req.url.queryParameters['abi'] ?? '');
     if (f == null) return _json({'ok': false, 'error': 'النسخة غير متاحة.'}, status: 404);
-    final apk = f.apk;
+    final total = f.size;
     final headers = {
       'content-type': 'application/vnd.android.package-archive',
       'content-disposition': 'attachment; filename="dawadiya-$code.apk"',
       'accept-ranges': 'bytes',
       'etag': '"${f.sha256}"',
     };
+    var end = total - 1;
     if (range != null) {
       final endRaw = range.group(2)!;
-      final end = endRaw.isEmpty ? apk.length - 1 : min(int.parse(endRaw), apk.length - 1);
-      if (from >= apk.length || end < from) {
-        return Response(416, headers: {'content-range': 'bytes */${apk.length}'});
+      end = endRaw.isEmpty ? total - 1 : min(int.parse(endRaw), total - 1);
+      if (from >= total || end < from) {
+        return Response(416, headers: {'content-range': 'bytes */$total'});
       }
-      return Response(206, body: apk.sublist(from, end + 1), headers: {
+    }
+    _activeDownloads++;
+    final body = _apkChunks(c, f, from, end);
+    if (range != null) {
+      return Response(206, body: body, headers: {
         ...headers,
         'content-length': '${end - from + 1}',
-        'content-range': 'bytes $from-$end/${apk.length}',
+        'content-range': 'bytes $from-$end/$total',
       });
     }
-    return Response.ok(apk, headers: {...headers, 'content-length': '${apk.length}'});
+    return Response.ok(body, headers: {...headers, 'content-length': '$total'});
   }
 }
 
