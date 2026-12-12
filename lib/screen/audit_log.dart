@@ -17,7 +17,8 @@ const _auditCats = <_AuditCat>[
       ['patch_meter', 'reset_client_password']),
   _AuditCat('القراءات والفواتير', Icons.speed_rounded, Color(0xFF00897B),
       ['record_reading', 'set_month_fees', 'set_unit_price', 'set_invoice_start']),
-  _AuditCat('السداد', Icons.payments_outlined, Color(0xFF2E7D32), ['pay', 'cancel_month_payments']),
+  _AuditCat('السداد', Icons.payments_outlined, Color(0xFF2E7D32),
+      ['pay', 'cancel_month_payments', 'cancel_cash', 'hand_over_cash']),
   _AuditCat('الشحن والمحافظ', Icons.account_balance_wallet_outlined, Color(0xFF00838F),
       ['submit_deposit', 'confirm_deposit', 'reject_deposit']),
   _AuditCat('الصيانة', Icons.build_circle_outlined, Color(0xFFEF6C00),
@@ -185,7 +186,21 @@ extension _AuditLogPart on _DawadiyaControllerScreenState {
       case 'pay':
         return (
           title: w('سداد ${_auditMoney(p['amount'])}'),
-          detail: p['fromWallet'] == true ? 'من المحفظة' : 'طريقة الدفع: ${p['method'] ?? 'نقداً'}',
+          detail: p['fromWallet'] == true
+              ? 'من المحفظة'
+              : p['method'] == 'collector'
+                  ? 'نقداً مع المحصّل (عُهدة)'
+                  : 'طريقة الدفع: ${p['method'] ?? 'نقداً'}',
+        );
+      case 'cancel_cash':
+        return (
+          title: w('إلغاء مبلغ محصّل ${_auditMoney(p['amount'])}'),
+          detail: 'المحصّل: ${p['collector'] ?? ''} • السبب: ${p['reason'] ?? ''}',
+        );
+      case 'hand_over_cash':
+        return (
+          title: 'استلام مبالغ من المحصّل ${p['name'] ?? p['collector'] ?? ''}',
+          detail: '${p['count'] ?? 0} عملية • ${_auditMoney(p['amount'])}',
         );
       case 'cancel_month_payments':
         return (title: w('إلغاء سداد ${p['month'] ?? ''}'), detail: 'المبلغ ${_auditMoney(p['amount'])}');
@@ -234,7 +249,7 @@ extension _AuditLogPart on _DawadiyaControllerScreenState {
           detail: 'من ${p['fromMonth'] ?? ''} • قراءة البداية ${p['startReading'] ?? '-'}',
         );
       case 'wipe_test_data':
-        return (title: 'مسح بيانات التجربة', detail: '${p['meters'] ?? 0} عداد');
+        return (title: 'مسح بيانات التجربة وتصفير السجل', detail: '${p['meters'] ?? 0} عداد');
       case 'save_announcement':
         return (
           title: '${p['edit'] == true ? 'تعديل' : 'نشر'} تنبيه: ${p['title'] ?? ''}',

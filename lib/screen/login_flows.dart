@@ -443,6 +443,10 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
     final passCtrl = TextEditingController(text: prefillPass);
     final twoFactorCtrl = TextEditingController();
     String? errMsg;
+    // الجوال موثّق لهذا الاسم (دخل قبل برمز التحقق): ما نطلب الرمز.
+    // بعد أي غلط نظهر الخانة (يمكن التوثيق انلغى من السيرفر)
+    var showPinAnyway = false;
+    bool trustedFor(String u) => _sync?.hasTrust(u) ?? false;
 
     await showDialog(
       context: context,
@@ -476,6 +480,7 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                   TextField(
                     controller: userCtrl,
                     enabled: !isLockedNow,
+                    onChanged: (_) => setLocal(() {}),
                     decoration: const InputDecoration(
                       labelText: 'اسم المستخدم الخاص بالمسؤول',
                       hintText: 'يدعم العربية والإنجليزية والأرقام و @ # _ -',
@@ -492,22 +497,43 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  // رمز التحقق (PIN) إجباري للمالك والمسؤول: الخانة تطلع دايماً
-                  if (true) ...[
+                  // رمز التحقق (PIN): ينطلب أول مرة على كل جوال بس.
+                  // بعدها الجوال موثّق، ويرجع ينطلب لو تغيّرت الكلمة أو انقفلت الجلسات.
+                  if (!trustedFor(userCtrl.text) || showPinAnyway) ...[
                     const SizedBox(height: 10),
                     TextField(
                       controller: twoFactorCtrl,
                       enabled: !isLockedNow,
                       obscureText: true,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'رمز التحقق (PIN)',
-                        helperText: 'أول مرة؟ اتركه فاضي وبتحطه بعد الدخول',
-                        prefixIcon: Icon(Icons.phonelink_lock),
-                        border: OutlineInputBorder(),
+                        helperText: trustedFor(userCtrl.text)
+                            ? 'لو الجوال انلغى توثيقه اكتب رمزك هنا'
+                            : 'أول دخول على هذا الجوال؟ اكتب رمزك (ولو ما عندك رمز اتركه فاضي)',
+                        helperMaxLines: 2,
+                        prefixIcon: const Icon(Icons.phonelink_lock),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
-                  ],
+                  ] else
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.verified_user, size: 18, color: Color(0xFF2E7D32)),
+                          const SizedBox(width: 6),
+                          const Expanded(
+                            child: Text('هذا الجوال موثّق، ما يحتاج رمز التحقق',
+                                style: TextStyle(fontSize: 12.5, color: Color(0xFF2E7D32))),
+                          ),
+                          TextButton(
+                            onPressed: () => setLocal(() => showPinAnyway = true),
+                            child: const Text('اكتب الرمز'),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (errMsg != null) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -544,7 +570,11 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                             password: p,
                             username: u,
                             pin: twoFactorCtrl.text.trim(),
-                            onError: (m) => setLocal(() => errMsg = m))) {
+                            onError: (m) => setLocal(() {
+                                  errMsg = m;
+                                  // يمكن توثيق الجوال انلغى: نظهر خانة الرمز
+                                  showPinAnyway = true;
+                                }))) {
                           return;
                         }
                         // المالك: الحساب الأساسي. المسؤولون: من قائمة المالك.
@@ -567,8 +597,11 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                         // السيرفر تحقق من الرمز (لو مربوط وشغّال)، والمحلي للدخول بدون نت
                         final serverChecked = _sync != null && _sync!.enabled && _sync!.online;
                         // بدون نت: المسؤول لازم يدخل رمزه (المحفوظ من آخر دخول بالنت)
+                        // أو الجوال موثّق لهذا الحساب (دخل قبل برمز التحقق)
+                        final deviceTrusted = trustedFor(u) && twoFactorCtrl.text.trim().isEmpty;
                         final adminPinOk = matchedAdmin != null &&
                             (!(_sync?.enabled ?? false) ||
+                                deviceTrusted ||
                                 (matchedAdmin.pin.isNotEmpty &&
                                     PasswordSecurityUtil.verifyPassword(
                                         twoFactorCtrl.text.trim(), matchedAdmin.pin)));
@@ -576,6 +609,7 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
                             adminPinOk ||
                             (matchedAdmin == null &&
                                 (!_store.adminTwoFactorEnabled ||
+                                    deviceTrusted ||
                                     PasswordSecurityUtil.verifyPassword(
                                         twoFactorCtrl.text.trim(), _store.adminTwoFactorPin)));
 

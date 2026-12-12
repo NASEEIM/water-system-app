@@ -302,14 +302,25 @@ extension _ClientHomePart on _DawadiyaControllerScreenState {
             ),
           ],
           const SizedBox(height: 8),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Row(
             children: [
-              Text('عرض الفاتورة وحفظها',
+              // فاتورة عليها مبلغ: زر سداد مباشر
+              if (state != 'paid' && meter.remainingForMonth(month) > 0)
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: DawadiyaColors.success,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _openPayInvoiceSheet(meter, month),
+                  icon: const Icon(Icons.payments_outlined, size: 18),
+                  label: const Text('سداد'),
+                ),
+              const Spacer(),
+              const Text('عرض الفاتورة وحفظها',
                   style: TextStyle(
                       color: DawadiyaColors.blue, fontWeight: FontWeight.bold)),
-              SizedBox(width: 4),
-              Icon(Icons.chevron_left, color: DawadiyaColors.blue),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_left, color: DawadiyaColors.blue),
             ],
           ),
         ],
@@ -350,6 +361,9 @@ extension _ClientHomePart on _DawadiyaControllerScreenState {
                     Text('${p['date'] ?? ''}',
                         style: TextStyle(
                             fontSize: 12.5, color: DawadiyaColors.muted)),
+                    if (p['method'] == 'collector')
+                      Text('نقداً للمحصّل ${'${p['by'] ?? ''}'.replaceFirst(RegExp(r'^[^:]+:\s*'), '')}',
+                          style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
                     if (wc > 0)
                       Text('أُضيف للمحفظة: ${wc.toStringAsFixed(2)} ر.ي',
                           style: const TextStyle(

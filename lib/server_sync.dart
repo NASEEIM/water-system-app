@@ -165,6 +165,20 @@ class ServerSync {
   Set<String>? _knownReports;
   int get newReportsCount => reports.where((r) => r['status'] == 'new').length;
   Set<String> seenAnnouncements = {};
+  // رموز توثيق الجوال للمالك والمسؤولين (اسم المستخدم بالحروف الصغيرة ← الرمز):
+  // جوال دخل مرة برمز التحقق ما ينطلب منه الرمز كل مرة
+  Map<String, String> trustTokens = {};
+  bool hasTrust(String user) => trustTokens.containsKey(user.trim().toLowerCase());
+  Future<void> forgetTrust(String user) async {
+    if (trustTokens.remove(user.trim().toLowerCase()) != null) await _saveConfig();
+  }
+
+  Future<void> saveTrust(String user, Object? token) async {
+    final t = (token ?? '').toString();
+    if (t.isEmpty) return;
+    trustTokens[user.trim().toLowerCase()] = t;
+    await _saveConfig();
+  }
 
   Timer? _timer;
   bool _flushing = false;
@@ -207,6 +221,10 @@ class ServerSync {
           seenAnnouncements = {
             for (final e in j['seenAnnouncements'] as List) e.toString()
           };
+        }
+        if (j['trustTokens'] is Map) {
+          trustTokens = (j['trustTokens'] as Map)
+              .map((k, v) => MapEntry(k.toString(), v.toString()));
         }
         if (j['imageIds'] is Map) {
           imageIds = (j['imageIds'] as Map)
@@ -263,6 +281,7 @@ class ServerSync {
         ],
         'outbox': outbox.toJson(),
         'imageIds': imageIds,
+        'trustTokens': trustTokens,
         'seenAnnouncements': seenAnnouncements.toList(),
       }),
     );
@@ -322,12 +341,16 @@ class ServerSync {
       clientName: clientName,
       deviceId: await DeviceIdentity.id(),
       deviceLabel: await DeviceIdentity.label(),
+      trustToken: type == 'admin' ? (trustTokens[username.trim().toLowerCase()] ?? '') : '',
     );
     if (r.isNetworkError) {
       online = false;
       return (error: r.error, offline: true);
     }
     if (!r.ok) return (error: r.error, offline: false);
+    if (r.body['trustToken'] != null) {
+      trustTokens[username.trim().toLowerCase()] = r.body['trustToken'].toString();
+    }
     final newRole = (r.body['role'] ?? '').toString();
     mustChangePassword = r.body['mustChangePassword'] == true;
     mustSetPin = r.body['mustSetPin'] == true;
@@ -407,14 +430,29 @@ class ServerSync {
   }
 
   /// عملية حساسة تحتاج نت الحين (ما تنحفظ في الطابور)، ترجع رسالة الخطأ أو null
-  Future<String?> sendNow(String type, Map<String, dynamic> body) async {
-    if (!loggedIn) return 'سجّل الدخول للسيرفر أول.';
+  Future<String?> sendNow(String type, Map<String, dynamic> body) async =>
+      (await sendNowResult(type, body)).error;
+
+  /// مثل [sendNow] بس يرجع رد السيرفر كامل عند النجاح
+  Future<({String? error, Map<String, dynamic> body})> sendNowResult(
+      String type, Map<String, dynamic> body) async {
+    if (!loggedIn) return (error: 'سجّل الدخول للسيرفر أول.', body: const <String, dynamic>{});
     await flush();
     final r = await api.command(type, body,
         opId: 'now-${DateTime.now().microsecondsSinceEpoch}');
-    if (r.isNetworkError) return 'ما فيه اتصال بالسيرفر. جرّب لما يرجع النت.';
-    if (!r.ok) return r.error;
-    return null;
+    if (r.isNetworkError) {
+      return (error: 'ما فيه اتصال بالسيرفر. جرّب لما يرجع النت.', body: const <String, dynamic>{});
+    }
+    if (!r.ok) return (error: r.error, body: const <String, dynamic>{});
+    // عداد رجع في الرد: نحدّثه على الجوال على طول
+    final meter = r.body['meter'];
+    if (meter is Map && meter['doc'] is Map) {
+      _applyMeter(getStore(), Map<String, dynamic>.from(meter['doc'] as Map));
+      await persistStore();
+      await _saveSnapshots();
+      onChanged();
+    }
+    return (error: null, body: r.body);
   }
 
   /// تنبيهات شغّالة تخص هذا المستخدم ولسا ما شافها
@@ -506,6 +544,9 @@ class ServerSync {
   static String _label(String type) => const {
         'record_reading': 'تسجيل قراءة',
         'pay': 'سداد',
+        'collect_cash': 'استلام مبلغ',
+        'hand_over_cash': 'استلام من المحصّل',
+        'cancel_cash': 'إلغاء مبلغ محصّل',
         'create_meter': 'إضافة عداد',
         'set_month_fees': 'رسوم شهر',
         'replace_meter': 'تبديل عداد',
@@ -998,6 +1039,7 @@ class ServerSync {
       'amount': sub.amount,
       'channel': sub.channel,
       'receiptLabel': sub.receiptLabel,
+      if (sub.forMonth.isNotEmpty) 'forMonth': sub.forMonth,
       if (image.isNotEmpty) 'imageBase64': image,
     });
   }
