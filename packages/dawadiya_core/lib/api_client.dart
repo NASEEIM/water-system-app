@@ -115,8 +115,8 @@ class DawadiyaApiClient {
   }
 
   /// بيانات تجريبية (للمالك): يبدأ التوليد في السيرفر
-  Future<ApiResponse> demoSeed(int count, String password) =>
-      _send('POST', '/api/demo/seed', body: {'count': count, 'password': password});
+  Future<ApiResponse> demoSeed(int count, String password, {String pin = ''}) =>
+      _send('POST', '/api/demo/seed', body: {'count': count, 'password': password, 'pin': pin});
 
   Future<ApiResponse> demoStatus() => _send('GET', '/api/demo/status');
 

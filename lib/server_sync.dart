@@ -783,7 +783,16 @@ class ServerSync {
       var store = getStore();
       var changed = false;
 
-      final st = await api.settings();
+      // كل الطلبات تنطلق مع بعض (رحلة وحدة للسيرفر بدل 6 ورا بعض)،
+      // ونعالج الردود بنفس الترتيب القديم
+      final stF = api.settings();
+      final metersF = role == 'client' ? api.me() : api.meters(since: full ? 0 : meterRev);
+      final depositsF = role != 'staff' ? api.deposits() : null;
+      final approvalsF = isAdminRole ? api.approvals() : null;
+      final reportsF = role != 'staff' ? api.reports() : null;
+      final announcementsF = api.announcements();
+
+      final st = await stF;
       if (st.isNetworkError) {
         final was = online;
         online = false;
@@ -809,7 +818,7 @@ class ServerSync {
       }
 
       if (role == 'client') {
-        final me = await api.me();
+        final me = await metersF;
         if (me.ok && me.body['meter'] is Map) {
           final doc = Map<String, dynamic>.from(me.body['meter'] as Map);
           // جوال العميل يحمل عداده فقط
@@ -818,7 +827,7 @@ class ServerSync {
           changed = true;
         }
       } else {
-        final r = await api.meters(since: full ? 0 : meterRev);
+        final r = await metersF;
         if (r.ok) {
           final list = (r.body['meters'] as List?) ?? const [];
           if (full) {
@@ -849,16 +858,16 @@ class ServerSync {
         }
       }
 
-      if (role != 'staff') {
-        final d = await api.deposits();
+      if (depositsF != null) {
+        final d = await depositsF;
         if (d.ok) {
           await _applyDeposits(store, (d.body['deposits'] as List?) ?? const []);
           changed = true;
         }
       }
 
-      if (isAdminRole) {
-        final ap = await api.approvals();
+      if (approvalsF != null) {
+        final ap = await approvalsF;
         if (ap.ok) {
           final list = [
             for (final e in (ap.body['approvals'] as List?) ?? const [])
@@ -892,8 +901,8 @@ class ServerSync {
         }
       }
 
-      if (role != 'staff') {
-        final rp = await api.reports();
+      if (reportsF != null) {
+        final rp = await reportsF;
         if (rp.ok) {
           reports = [
             for (final e in (rp.body['reports'] as List?) ?? const [])
@@ -914,7 +923,7 @@ class ServerSync {
         }
       }
 
-      final an = await api.announcements();
+      final an = await announcementsF;
       if (an.ok) {
         announcements = [
           for (final e in (an.body['announcements'] as List?) ?? const [])

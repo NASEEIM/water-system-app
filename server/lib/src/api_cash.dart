@@ -199,6 +199,8 @@ extension CashApi on DawadiyaApi {
       where.add('collector = @col');
       params['col'] = collector;
     }
+    // تحركات المالك ما تظهر للمسؤولين
+    if (!mine && !c.isOwner) where.add("collector_role <> 'owner'");
     if (meterId.isNotEmpty) {
       where.add('meter_id = @m');
       params['m'] = meterId;

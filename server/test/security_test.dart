@@ -488,7 +488,11 @@ void main() {
   });
 
   test('مسح التجارب يصفّر سجل الرقابة، والسجل يبقى سليم بعده', () async {
-    await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'});
+    // الجوال موثّق، بس المسح يحتاج رمز التحقق كمان
+    final noPin = await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'},
+        expect: 403);
+    expect('${noPin['error']}', contains('رمز التحقق'));
+    await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح', 'pin': '4827'});
     final n = await pool.execute('SELECT count(*), min(type) FROM events');
     expect(n.first[0], 1);
     expect(n.first[1], 'wipe_test_data');

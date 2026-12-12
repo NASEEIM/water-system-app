@@ -619,6 +619,14 @@ extension ReportsApi on DawadiyaApi {
     if (!PasswordSecurityUtil.verifyPassword(p, store.adminPassword)) {
       throw ApiError(403, 'كلمة مرور المالك غير صحيحة.');
     }
+    // العمليات الخطيرة (مسح، حذف نهائي، بيانات تجريبية) تحتاج رمز التحقق كمان:
+    // الجوال الموثّق ما يطلب الرمز في الدخول، فهنا الحماية الثانية
+    if (store.adminTwoFactorEnabled &&
+        store.adminTwoFactorPin.isNotEmpty &&
+        !PasswordSecurityUtil.verifyPassword(
+            (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin)) {
+      throw ApiError(403, 'رمز التحقق (PIN) غير صحيح.');
+    }
   }
 }
 

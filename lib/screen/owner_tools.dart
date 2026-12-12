@@ -124,6 +124,9 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
   // ======================================================== حذف (المالك)
 
   /// تأكيد بكلمة مرور المالك وكلمة/رقم يكتبه بيده
+  // رمز التحقق اللي انكتب في آخر تأكيد للمالك (ينرسل مع العملية للسيرفر)
+  static String _ownerConfirmPin = '';
+
   Future<String?> _ownerConfirm({
     required String title,
     required String message,
@@ -134,6 +137,8 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
   }) async {
     final typeCtrl = TextEditingController();
     final passCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    _ownerConfirmPin = '';
     String? err;
     return showDialog<String>(
       context: context,
@@ -160,6 +165,20 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
                   decoration: const InputDecoration(
                       labelText: 'كلمة مرور المالك', border: OutlineInputBorder()),
                 ),
+                // العمليات الخطيرة تحتاج رمز التحقق حتى من الجوال الموثّق
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  maxLength: 6,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                      labelText: 'رمز التحقق (PIN)',
+                      counterText: '',
+                      prefixIcon: Icon(Icons.phonelink_lock),
+                      border: OutlineInputBorder()),
+                ),
                 if (err != null) ...[
                   const SizedBox(height: 8),
                   Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
@@ -180,6 +199,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
                   setD(() => err = 'كلمة مرور المالك غير صحيحة.');
                   return;
                 }
+                _ownerConfirmPin = pinCtrl.text.trim();
                 Navigator.pop(ctx, passCtrl.text);
               },
               child: Text(button),
@@ -205,7 +225,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     final sync = _sync;
     if (sync != null && sync.loggedIn) {
       final err = await sync.sendNow('delete_meter',
-          {'meterId': m.id, 'meterNumber': m.meterNumber.trim(), 'password': pass});
+          {'meterId': m.id, 'meterNumber': m.meterNumber.trim(), 'password': pass, 'pin': _ownerConfirmPin});
       if (err != null) {
         _showSnack(err, isError: true);
         return;
@@ -255,7 +275,8 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
         ),
       );
       if (pass == null) return;
-      final r = await sync.api.demoSeed(int.tryParse(countCtrl.text.trim()) ?? 200, pass);
+      final r = await sync.api.demoSeed(int.tryParse(countCtrl.text.trim()) ?? 200, pass,
+          pin: _ownerConfirmPin);
       if (!r.ok) {
         _showSnack(r.isNetworkError ? 'ما فيه اتصال بالسيرفر.' : r.error, isError: true);
         return;
@@ -361,7 +382,8 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     if (pass == null) return;
     final sync = _sync;
     if (sync != null && sync.loggedIn) {
-      final err = await sync.sendNow('wipe_test_data', {'confirm': 'مسح', 'password': pass});
+      final err = await sync.sendNow(
+          'wipe_test_data', {'confirm': 'مسح', 'password': pass, 'pin': _ownerConfirmPin});
       if (err != null) {
         _showSnack(err, isError: true);
         return;
