@@ -169,6 +169,9 @@ class DawadiyaApiClient {
   Future<ApiResponse> askAssistantQuestion(String question) =>
       _send('POST', '/api/assistant', body: {'question': question});
   Future<ApiResponse> clearAssistant() => _send('POST', '/api/assistant/clear', body: {});
+  /// مساعد شاشة الدخول (بدون حساب): المحادثة كاملة من الجوال
+  Future<ApiResponse> askGuestAssistant(String deviceId, List<Map<String, String>> messages) =>
+      _send('POST', '/api/assistant/guest', body: {'deviceId': deviceId, 'messages': messages});
   Future<ApiResponse> appLatest() => _send('GET', '/api/app/latest');
   Future<ApiResponse> releases() => _send('GET', '/api/releases');
 
@@ -392,6 +395,8 @@ class ServerMerge {
     final json = store.toJson();
     final localStaff = {for (final s in store.staffAccounts) s.username: s.password};
     final localAdmins = {for (final a in store.adminAccounts) a.id: a.password};
+    // رمز التحقق المحفوظ في الجوال (للدخول بدون نت): السيرفر ما يرسله
+    final localPins = {for (final a in store.adminAccounts) a.id: a.pin};
     for (final e in settings.entries) {
       if (localStoreKeys.contains(e.key)) continue;
       json[e.key] = e.value;
@@ -402,6 +407,7 @@ class ServerMerge {
     }
     for (final a in out.adminAccounts) {
       if (a.password.isEmpty) a.password = localAdmins[a.id] ?? '';
+      if (a.pin.isEmpty) a.pin = localPins[a.id] ?? '';
     }
     return out;
   }

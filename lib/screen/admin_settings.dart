@@ -174,12 +174,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
           ),
         ),
         if (s.isOwner) ...[
-          SettingsTile(
-            icon: Icons.admin_panel_settings,
-            title: 'إدارة المسؤولين',
-            subtitle: '${_store.adminAccounts.length} مسؤول — إضافة وتعديل وإيقاف وإقالة',
-            onTap: _openAdminsManagementPage,
-          ),
+
           // طلبات قديمة بس (إلغاء السداد صار مباشر للمسؤول)
           if (_pendingApprovals > 0)
           SettingsTile(
@@ -265,9 +260,12 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
         ),
         SettingsTile(
           icon: Icons.groups,
-          title: 'الموظفين',
-          subtitle: '${_store.staffAccounts.length} موظف — إضافة وتعديل وإيقاف',
-          onTap: _openStaffManagementPage,
+          title: 'الفريق',
+          subtitle: s.isOwner
+              ? '${_store.adminAccounts.where((x) => !x.isDismissed).length} مسؤول • '
+                  '${_store.staffAccounts.where((x) => !x.isDismissed).length} موظف — إضافة وتعديل وإقالة'
+              : '${_store.staffAccounts.where((x) => !x.isDismissed).length} موظف — إضافة وتعديل وإقالة',
+          onTap: _openTeamPage,
         ),
         SettingsTile(
           icon: Icons.build_circle_outlined,
@@ -826,6 +824,11 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   }
 
   Future<void> _editPaymentAccounts() async {
+    if (!(_session?.isOwner ?? false)) {
+      _showSnack('حسابات الدفع يعدّلها المالك بس (حماية لفلوس العملاء).', isError: true);
+      return;
+    }
+    if (_needsNet('تعديل حسابات الدفع')) return;
     final kuraimi = TextEditingController(text: _store.kuraimiAccount);
     final jaib = TextEditingController(text: _store.jaibWalletAccount);
     final other = TextEditingController(text: _store.customPaymentAccount);

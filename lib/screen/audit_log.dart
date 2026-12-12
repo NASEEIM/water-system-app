@@ -32,7 +32,7 @@ const _auditCats = <_AuditCat>[
   ]),
   _AuditCat('الموظفين', Icons.badge_outlined, Color(0xFF3949AB), ['save_staff', 'delete_staff']),
   _AuditCat('المسؤولين', Icons.admin_panel_settings_outlined, Color(0xFF0A2A66),
-      ['save_admin', 'request_approval', 'decide_approval', 'patch_settings'],
+      ['save_admin', 'delete_admin', 'request_approval', 'decide_approval', 'patch_settings'],
       ownerOnly: true),
 ];
 
@@ -278,6 +278,8 @@ extension _AuditLogPart on _DawadiyaControllerScreenState {
         return (title: 'حذف موظف', detail: '${p['username'] ?? ''}');
       case 'save_admin':
         return (title: 'حساب مسؤول', detail: '${p['username'] ?? ''}');
+      case 'delete_admin':
+        return (title: 'حذف مسؤول نهائياً', detail: '${p['name'] ?? ''} (${p['username'] ?? ''})');
       case 'request_approval':
         return (title: 'طلب موافقة', detail: '${p['title'] ?? ''}');
       case 'decide_approval':

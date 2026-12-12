@@ -31,6 +31,7 @@ import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'storage_sync.dart';
 import 'local_notify.dart';
+import 'guest_assistant_screen.dart';
 
 
 export 'package:dawadiya_core/dawadiya_core.dart';

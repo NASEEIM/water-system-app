@@ -98,6 +98,7 @@ const securityEventTypes = {
   'save_admin',
   'save_staff',
   'delete_staff',
+  'delete_admin',
   'delete_meter',
   'archive_meter',
   'restore_meter',
@@ -177,6 +178,8 @@ String? securityText({
           : '👤 تعديل محصّل: ${payload['username']}${active ? '' : ' (موقوف)'}';
     case 'delete_staff':
       msg = '🗑️ حذف محصّل: ${payload['username']}';
+    case 'delete_admin':
+      msg = '🗑️ حذف مسؤول نهائياً: ${payload['name'] ?? ''} (${payload['username']})';
     case 'archive_meter':
       msg = '📦 أرشفة عداد\nالعداد: ${payload['meterNumber']} — ${payload['clientName'] ?? ''}';
     case 'restore_meter':

@@ -231,7 +231,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                   decoration: InputDecoration(
                       labelText: 'كلمة المرور الجديدة',
                       helperText: s.role == UserRoleType.client
-                          ? '6 أرقام أو أحرف على الأقل، وما تكون سهلة'
+                          ? '4 أرقام أو أحرف على الأقل، وما تكون سهلة'
                           : '8 أحرف على الأقل وتحتوي حروفاً وأرقاماً',
                       helperMaxLines: 3,
                       border: const OutlineInputBorder()),
@@ -501,6 +501,14 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                       if (s.isOwner) {
                         _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
                         _store.adminTwoFactorEnabled = true;
+                        await _saveStore(persistOnly: true);
+                      } else {
+                        // المسؤول: الرمز ينحفظ مشفّر في جواله عشان الدخول بدون نت يطلبه
+                        for (final a in _store.adminAccounts) {
+                          if (a.username.trim().toLowerCase() == sync.username.trim().toLowerCase()) {
+                            a.pin = PasswordSecurityUtil.hashPassword(pin);
+                          }
+                        }
                         await _saveStore(persistOnly: true);
                       }
                       if (ctx.mounted) Navigator.pop(ctx, true);

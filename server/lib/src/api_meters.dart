@@ -497,6 +497,26 @@ extension MetersApi on DawadiyaApi {
     return {'deleted': username};
   }
 
+  /// حذف نهائي لمسؤول مُقال (للمالك بس). عملياته تبقى في السجل باسمه
+  Future<Map<String, dynamic>> _deleteAdmin(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final username = _str(b, 'username');
+    final store = await _loadStore(tx, lock: true);
+    final i = store.adminAccounts
+        .indexWhere((a) => a.username.trim().toLowerCase() == username.toLowerCase());
+    if (i < 0) throw ApiError(404, 'المسؤول غير موجود.');
+    final a = store.adminAccounts[i];
+    if (!a.isDismissed) throw ApiError(409, 'أقِل المسؤول أول، بعدها تقدر تحذفه نهائياً.');
+    store.adminAccounts.removeAt(i);
+    store.accountLocks.remove('a:${a.username.toLowerCase()}');
+    await _saveStore(tx, store);
+    await _revokeAll(tx, 'admin', a.username);
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'delete_admin',
+        payload: {'username': a.username, 'name': a.name});
+    return {'deleted': a.username};
+  }
+
   /// إضافة أو تعديل مصروف صيانة واحد (بدون ما يمسح مصروفات جوال ثاني)
   Future<Map<String, dynamic>> _saveExpense(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
@@ -605,12 +625,12 @@ const _clientMeterKeys = {'phone', 'email', 'avatarPreset', 'notifications'};
 // حسابات التحويل يغيّرها المسؤول (هو المسؤول عنها)، وكل تغيير يوصل المالك فوراً
 const _adminSettingKeys = {
   'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
-  'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
-  'customPaymentAccount', 'supportConfig',
+  'debtAlertThreshold', 'supportConfig',
 };
+// حسابات الدفع اللي يحوّل لها العملاء: للمالك بس (المسؤول ما يقدر يحوّل الفلوس لحسابه)
 const _ownerSettingKeys = {
   'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
-  'adminTwoFactorPin',
+  'adminTwoFactorPin', 'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount',
 };
 // تغييرها يوصل تنبيه بالقيمة القديمة والجديدة
 const _watchedSettingKeys = {

@@ -209,6 +209,7 @@ class DawadiyaApi {
       ..get('/api/assistant', _guard(_assistantStatus))
       ..post('/api/assistant', _guard(_assistantAsk))
       ..post('/api/assistant/clear', _guard(_assistantClear))
+      ..post('/api/assistant/guest', _assistantGuest)
       ..get('/api/app/latest', _appLatest)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)

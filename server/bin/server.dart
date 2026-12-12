@@ -8,6 +8,21 @@ import 'package:shelf/shelf_io.dart' as io;
 
 Future<void> main() async {
   final env = Platform.environment;
+  final port0 = int.tryParse(env['PORT'] ?? '') ?? 8080;
+
+  // السيرفر القديم (Render يحط RENDER=true): مرآة تحديث بس، بدون قاعدة بيانات.
+  // أي نسخة قديمة توصلها رسالة تحديث إجباري لآخر نسخة من السيرفر الجديد.
+  final mirror = (env['UPDATE_MIRROR_URL'] ??
+          (env['RENDER'] == 'true' ? 'https://dawadiya.runbots.online' : ''))
+      .trim();
+  if (mirror.isNotEmpty) {
+    final m = UpdateMirror(mirror);
+    final s = await io.serve(
+        const Pipeline().addMiddleware(logRequests()).addHandler(m.handle), InternetAddress.anyIPv4, port0);
+    stdout.writeln('مرآة التحديث على المنفذ ${s.port} ← $mirror');
+    return;
+  }
+
   final pool = openPool(DbConfig.fromEnv());
 
   // ننتظر قاعدة البيانات حتى تجهز (مهم عند التشغيل بـ Docker)

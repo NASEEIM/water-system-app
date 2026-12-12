@@ -20,6 +20,8 @@ class LocalNotify {
       channelDescription: 'تذكير السداد والتنبيهات المجدولة ومهلة العمل بدون نت',
       importance: Importance.high,
       priority: Priority.high,
+      // المبالغ ما تطلع على شاشة القفل: تبان بعد فتح القفل بس
+      visibility: NotificationVisibility.private,
     ),
   );
 

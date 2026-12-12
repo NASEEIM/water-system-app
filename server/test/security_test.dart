@@ -294,4 +294,39 @@ void main() {
     }
     expect(last, 429);
   });
+
+  test('مسؤول جديد يضيفه المالك من التطبيق يقدر يدخل، ويُطلب منه يغيّر كلمته ويحط رمزه', () async {
+    // التطبيق يرسل الكلمة المؤقتة مشفّرة
+    await cmd(owner, 'save_admin', {
+      'admin': {
+        'id': 'ADM-new-1',
+        'name': 'مسؤول جديد',
+        'username': 'newadmin',
+        'password': PasswordSecurityUtil.hashPassword('Temp2026'),
+        'phone': '777',
+        'isActive': true,
+      }
+    });
+    var (s, j) = await loginRaw(
+        {'type': 'admin', 'username': 'newadmin', 'password': 'Temp2026', 'deviceId': 'new-adm-phone'},
+        ip: '10.9.0.1');
+    expect(s, 200, reason: '$j');
+    expect(j['mustChangePassword'], isTrue);
+    expect(j['mustSetPin'], isTrue);
+    var t = j['token'] as String;
+    await cmd(t, 'change_password', {'oldPassword': 'Temp2026', 'newPassword': 'NewAdm2026x'});
+    (s, j) = await loginRaw(
+        {'type': 'admin', 'username': 'newadmin', 'password': 'NewAdm2026x', 'deviceId': 'new-adm-phone'},
+        ip: '10.9.0.1');
+    expect(s, 200, reason: '$j');
+    t = j['token'] as String;
+    await cmd(t, 'set_my_pin', {'pin': '4826', 'password': 'NewAdm2026x'});
+    (s, j) = await loginRaw({
+      'type': 'admin', 'username': 'newadmin', 'password': 'NewAdm2026x', 'pin': '4826',
+      'deviceId': 'new-adm-phone'
+    }, ip: '10.9.0.1');
+    expect(s, 200, reason: '$j');
+    expect(j['mustSetPin'], isNot(true));
+    await cmd(j['token'] as String, 'pay', {'meterId': 'M-sec-1', 'amount': 1});
+  });
 }
