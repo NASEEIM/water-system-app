@@ -9,6 +9,7 @@ on:
     paths:
       - 'server/**'
       - 'packages/dawadiya_core/**'
+      - 'deploy/**'
       - '.github/workflows/server_image.yml'
   workflow_dispatch:
 

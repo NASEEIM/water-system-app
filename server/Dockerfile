@@ -10,5 +10,7 @@ RUN cd server && dart pub get --offline && dart compile exe bin/server.dart -o /
 FROM scratch
 COPY --from=build /runtime/ /
 COPY --from=build /app/server.exe /app/server
+# نسخة من إعدادات السيرفر عشان تنسحب مع الصورة (docker cp) بدل اللصق اليدوي
+COPY deploy/docker-compose.yml /deploy/docker-compose.yml
 EXPOSE 8080
 CMD ["/app/server"]
