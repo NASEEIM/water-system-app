@@ -110,9 +110,10 @@ String formatFullTimestamp(DateTime dt) {
   return '$dayName $d-$m-$y الساعة ${formatClock12(dt)}';
 }
 
-String utcGreeting() {
-  final utcHour = DateTime.now().toUtc().hour;
-  return utcHour < 12 ? 'صباح الخير' : 'مساء الخير';
+/// التحية بتوقيت اليمن/السعودية (UTC+3): صباح من 4 الفجر إلى 11:59 الظهر.
+String utcGreeting([DateTime? now]) {
+  final h = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 3)).hour;
+  return (h >= 4 && h < 12) ? 'صباح الخير' : 'مساء الخير';
 }
 
 bool isValidMultilingualUsername(String input) {
