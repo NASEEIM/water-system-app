@@ -914,7 +914,7 @@ void main() {
           'stop_reason': 'tool_use',
           'content': [
             {'type': 'tool_use', 'id': 'g1', 'name': 'request_admin_help',
-             'input': {'clientName': name, 'meterNumber': '9301', 'phone': '777111222'}},
+             'input': {'clientName': name, 'meterNumber': '9391', 'phone': '777111222'}},
           ],
         }));
       }
@@ -943,11 +943,11 @@ void main() {
     }
 
     await cmd(admin, 'create_meter',
-        {'meterNumber': '9301', 'clientName': 'نسيت1', 'password': '5813'});
+        {'meterNumber': '9391', 'clientName': 'نسيت1', 'password': '5813'});
     Future<int> passwordReports() async {
       final r = await pool.execute(
           "SELECT count(*) FROM reports r JOIN meters m ON m.id = r.meter_id "
-          "WHERE m.meter_number = '9301' AND r.doc->>'kind' = 'password'");
+          "WHERE m.meter_number = '9391' AND r.doc->>'kind' = 'password'");
       return r.first[0] as int;
     }
 
