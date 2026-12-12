@@ -488,11 +488,11 @@ void main() {
   });
 
   test('الفحص النهائي: العُهدة، حد الدين، الكلمة المؤقتة، الإشعارات، الإيصالات', () async {
-    final (as, aj) = await loginRaw({
+    final (ast, aj) = await loginRaw({
       'type': 'admin', 'username': 'admin', 'password': 'Admin2026x', 'pin': '5938',
       'deviceId': 'adm-phone'
     }, ip: '10.16.0.1');
-    expect(as, 200, reason: '$aj');
+    expect(ast, 200, reason: '$aj');
     final admin = aj['token'] as String;
     // المسؤول يستلم، وما يقدر يقفل عُهدته بنفسه
     await cmd(owner, 'create_meter', {
