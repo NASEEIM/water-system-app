@@ -145,6 +145,7 @@ class _Totals {
   double expenses = 0;
   int reportsNew = 0, reportsResolved = 0;
   int failedLogins = 0, failedDevices = 0, sensitive = 0;
+  int offlineOps = 0;
 
   double get paid => cash + fromWallet;
   double get inflow => cash + depositsAmount;
@@ -171,8 +172,22 @@ class _Collector {
 }
 
 /// يجمع أحداث الفترة
-Future<({_Totals t, Map<String, _MeterActivity> meters, Map<String, _Collector> collectors, List<List<Object?>> events})>
-    _collect(Session db, ReportPeriod p) async {
+/// عمليات انسجلت في الجوال بدون نت ووصلت للسيرفر بعدين
+class _OfflineBatch {
+  int count = 0;
+  DateTime? oldest;
+  DateTime? arrived;
+  Duration longest = Duration.zero;
+}
+
+Future<
+    ({
+      _Totals t,
+      Map<String, _MeterActivity> meters,
+      Map<String, _Collector> collectors,
+      List<List<Object?>> events,
+      Map<String, _OfflineBatch> offline,
+    })> _collect(Session db, ReportPeriod p) async {
   final range = {'s': p.startUtc.toIso8601String(), 'e': p.endUtc.toIso8601String()};
   final r = await db.execute(
     Sql.named('SELECT id, at, actor, role, type, coalesce(meter_id, \'\'), payload::text FROM events '
@@ -297,7 +312,30 @@ Future<({_Totals t, Map<String, _MeterActivity> meters, Map<String, _Collector> 
   );
   t.failedLogins = f.first[0] as int;
   t.failedDevices = f.first[1] as int;
-  return (t: t, meters: meters, collectors: collectors, events: events);
+
+  // رقم العملية فيه وقت تسجيلها في الجوال (op-<ميكروثانية>-...): لو وصلت بعده بأكثر
+  // من 10 دقايق، فهي انسجلت بدون نت
+  final offline = <String, _OfflineBatch>{};
+  final ops = await db.execute(
+    Sql.named("SELECT actor, op_id, at FROM processed_ops WHERE op_id LIKE 'op-%' "
+        'AND at >= @s::timestamptz AND at < @e::timestamptz'),
+    parameters: range,
+  );
+  for (final o in ops) {
+    final micros = int.tryParse('${o[1]}'.split('-').elementAtOrNull(1) ?? '');
+    if (micros == null) continue;
+    final made = DateTime.fromMicrosecondsSinceEpoch(micros, isUtc: true);
+    final arrived = (o[2] as DateTime).toUtc();
+    final delay = arrived.difference(made);
+    if (delay < const Duration(minutes: 10) || delay > const Duration(days: 60)) continue;
+    final bt = offline.putIfAbsent(_who('${o[0]}'), _OfflineBatch.new);
+    bt.count++;
+    t.offlineOps++;
+    if (bt.oldest == null || made.isBefore(bt.oldest!)) bt.oldest = made;
+    if (bt.arrived == null || arrived.isAfter(bt.arrived!)) bt.arrived = arrived;
+    if (delay > bt.longest) bt.longest = delay;
+  }
+  return (t: t, meters: meters, collectors: collectors, events: events, offline: offline);
 }
 
 String _change(num now, num before) {
@@ -376,9 +414,18 @@ Future<List<String>> buildPeriodReport(Session db, ReportPeriod p, {String backu
       row('✔️ بلاغات انحلت', t.reportsResolved, null, b.reportsResolved),
       row('🔐 دخول فاشل', t.failedLogins, null, b.failedLogins),
       row('🛡️ عمليات حساسة', t.sensitive, null, b.sensitive),
+      row('📶 عمليات وصلت متأخرة (بدون نت)', t.offlineOps, null, b.offlineOps),
     ],
   ));
+  // نسبة التحصيل لشهر الفواتير: المسدّد من المطلوب
+  var billed = 0.0, collected = 0.0;
+  for (final m in active) {
+    billed += m.amountForMonth(p.billingMonth);
+    collected += m.paidForMonth(p.billingMonth);
+  }
+  final rate = billed > 0 ? (collected / billed * 100).clamp(0, 100).round() : 0;
   units.add(_Table('📌 الوضع الحين', ['البند', 'العدد', 'المبلغ'], [
+    ['📈 نسبة تحصيل ${p.billingMonth}', '$rate%', '${money(collected)} من ${money(billed)}'],
     ['🚰 العدادات المشغّلة', _num(active.length), '-'],
     ['📦 في الأرشيف', _num(all.length - active.length), '-'],
     ['📖 ما انقرت لـ ${p.billingMonth}', _num(notRead.length), '-'],
@@ -436,6 +483,29 @@ Future<List<String>> buildPeriodReport(Session db, ReportPeriod p, {String backu
       for (final c in cols)
         [_cell(c.key), _num(c.value.readings), _num(c.value.pays), money(c.value.amount), _num(c.value.meters.length)]
     ],
+  ));
+
+  // المحصّلين اللي اشتغلوا بدون نت ورفعوا بعدين
+  final off = now.offline.entries.toList()..sort((a, c) => c.value.count.compareTo(a.value.count));
+  String ago(Duration d) => d.inDays >= 1
+      ? '${d.inDays} يوم'
+      : d.inHours >= 1
+          ? '${d.inHours} ساعة'
+          : '${d.inMinutes} دقيقة';
+  units.add(_Table(
+    '📶 عمليات انسجلت بدون نت ووصلت بعدين',
+    ['الاسم', 'العمليات', 'أقدمها انسجل', 'وصلت', 'أطول تأخير'],
+    [
+      for (final e in off)
+        [
+          _cell(e.key),
+          _num(e.value.count),
+          '${_dayText(e.value.oldest!)} ${_clock(e.value.oldest!)}',
+          '${_dayText(e.value.arrived!)} ${_clock(e.value.arrived!)}',
+          ago(e.value.longest),
+        ]
+    ],
+    empty: 'كل العمليات وصلت أول بأول ✅',
   ));
 
   // ٤) المناطق والمربعات

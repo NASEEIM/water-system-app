@@ -156,6 +156,15 @@ void main() {
         type: 'save_expense',
         payload: {'itemName': 'ماطور الضخ', 'amount': 3000, 'monthKey': 'ديسمبر 2026', 'edit': false}));
 
+    // عملية انسجلت في الجوال قبل ساعتين (بدون نت) ووصلت الحين
+    final made = DateTime.now().toUtc().subtract(const Duration(hours: 2)).microsecondsSinceEpoch;
+    await pool.execute(Sql.named(
+        "INSERT INTO processed_ops (op_id, actor, result) VALUES (@op, 'موظف: سالم', '{}'::jsonb)"),
+        parameters: {'op': 'op-$made-abcd1234'});
+    await pool.execute(Sql.named(
+        "INSERT INTO processed_ops (op_id, actor, result) VALUES (@op, 'موظف: سالم', '{}'::jsonb)"),
+        parameters: {'op': 'op-${DateTime.now().toUtc().microsecondsSinceEpoch}-ffff0000'});
+
     final p = ReportPeriod.day(riyadhDayStartUtc(riyadhNow()));
     final parts = await buildPeriodReport(pool, p);
     final all = parts.join('\n');
@@ -168,6 +177,9 @@ void main() {
     expect(all, contains('ماطور الضخ'));
     expect(all, contains('1,500.50 ر.ي'));
     expect(all, contains('📖 قراءة'));
+    expect(all, contains('📶 عمليات انسجلت بدون نت ووصلت بعدين'));
+    expect(all, matches(RegExp(r'\| سالم \| 1 \|')));
+    expect(all, contains('📈 نسبة تحصيل'));
     for (final m in parts) {
       expect(m.length, lessThanOrEqualTo(32768));
     }
