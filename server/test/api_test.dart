@@ -194,7 +194,10 @@ void main() {
     final j2 = await cmd(admin, 'create_meter',
         {'meterNumber': '1002', 'clientName': 'سالم', 'password': '7531'});
     // بدون كلمة مرور: تنحط المؤقتة الافتراضية 1111 (العميل يغيّرها أول دخول)
-    await cmd(admin, 'create_meter', {'meterNumber': '1009', 'clientName': 'y'});
+    final j9 = await cmd(admin, 'create_meter', {'meterNumber': '1009', 'clientName': 'y'});
+    // نحذفه عشان باقي الاختبارات تعتمد على عددين
+    await pool.execute(Sql.named('DELETE FROM meters WHERE id = @id'),
+        parameters: {'id': j9['meter']['id']});
     meter2Id = j2['meter']['id'] as String;
     await cmd(owner, 'create_meter', {'meterNumber': '1001', 'clientName': 'x'}, expectStatus: 409);
     await cmd(owner, 'create_meter', {'meterNumber': '10a', 'clientName': 'x'}, expectStatus: 400);
