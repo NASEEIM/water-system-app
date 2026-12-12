@@ -488,7 +488,7 @@ Future<List<String>> buildPeriodReport(Session db, ReportPeriod p, {String backu
   // العُهد: مبالغ استلمها المحصّلين من العملاء ولسا ما سلّموها للإدارة
   try {
     final held = await db.execute('''
-      SELECT collector_name, count(*), sum(halalas), min(at) FROM cash_custody
+      SELECT collector_name, count(*), sum(halalas)::bigint, min(at) FROM cash_custody
       WHERE status = 'held' GROUP BY collector_name ORDER BY min(at)
     ''');
     final nowUtc = DateTime.now().toUtc();

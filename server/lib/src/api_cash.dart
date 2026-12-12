@@ -102,7 +102,7 @@ extension CashApi on DawadiyaApi {
       },
     );
     final held = await tx.execute(
-      Sql.named("SELECT coalesce(sum(halalas), 0), count(*) FROM cash_custody "
+      Sql.named("SELECT coalesce(sum(halalas), 0)::bigint, count(*) FROM cash_custody "
           "WHERE status = 'held' AND collector = @u AND collector_role = @r"),
       parameters: {'u': c.username, 'r': c.role},
     );
