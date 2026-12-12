@@ -42,6 +42,7 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
       if (_adminSquare != null && m.squareName.trim() != _adminSquare) {
         return false;
       }
+      if (_onlyNeverLoggedIn && m.passwordChanged) return false;
       return matchesMonth && matchesQuery;
     }).toList()
       ..sort((a, b) {
@@ -71,7 +72,8 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
       _adminSquare = null;
     }
 
-    final anyFilter = _adminZone != null || _adminSquare != null;
+    final anyFilter = _adminZone != null || _adminSquare != null || _onlyNeverLoggedIn;
+    final neverLoggedIn = activeForFilters.where((m) => !m.passwordChanged).length;
     return Column(
       children: [
         if (_metersControlsOpen)
@@ -182,6 +184,20 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
                         ),
                     ],
                   ),
+                  // العملاء اللي لسا على الكلمة المؤقتة (ما دخلوا التطبيق ولا غيّروها)
+                  if (isAdmin && (neverLoggedIn > 0 || _onlyNeverLoggedIn))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FilterChip(
+                          selected: _onlyNeverLoggedIn,
+                          avatar: const Icon(Icons.no_accounts_outlined, size: 18),
+                          label: Text('ما دخلوا التطبيق للحين ($neverLoggedIn)'),
+                          onSelected: (v) => setState(() => _onlyNeverLoggedIn = v),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

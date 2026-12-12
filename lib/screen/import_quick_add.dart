@@ -105,13 +105,8 @@ extension _ImportQuickAddPart on _DawadiyaControllerScreenState {
       ),
     );
     if (ok != true) return;
-    var defaultHash = '';
-    if (result.ready.any((r) => r.password.trim().length < 4)) {
-      final temp = await _askTempPassword(
-          'بعض العملاء ما لهم كلمة مرور في الملف. اكتب كلمة مرور مؤقتة لهم، وكل عميل يغيّرها أول دخول.');
-      if (temp == null) return;
-      defaultHash = PasswordSecurityUtil.hashPassword(temp);
-    }
+    // العملاء اللي ما لهم كلمة في الملف: الكلمة المؤقتة 1111، ويغيّرونها أول دخول
+    final defaultHash = PasswordSecurityUtil.hashPassword(kDefaultClientTempPassword);
     for (final r in result.ready) {
       final imported = _newImportedMeter(
         defaultPasswordHash: defaultHash,
@@ -143,6 +138,8 @@ extension _ImportQuickAddPart on _DawadiyaControllerScreenState {
 
   /// كلمة المرور المؤقتة: 4 أحرف على الأقل، وما تكون من الكلمات المعروفة
   String? _tempPasswordError(String p) {
+    // فاضي = الكلمة المؤقتة الافتراضية 1111 (العميل يغيّرها أول دخول)
+    if (p.isEmpty || p == kDefaultClientTempPassword) return null;
     if (p.length < 4) return 'اكتب كلمة مرور مؤقتة للعميل (4 أحرف أو أرقام على الأقل).';
     if (DawadiyaStore.knownDefaultPasswords.contains(p)) {
       return 'كلمة المرور $p سهلة ومعروفة، اختر غيرها.';
@@ -228,7 +225,8 @@ extension _ImportQuickAddPart on _DawadiyaControllerScreenState {
           _showSnack('القراءة والرصيد يجب أن تكون أرقاماً صحيحة.', isError: true);
           return;
         }
-        final temp = tempPassCtrl.text.trim();
+        final typed = tempPassCtrl.text.trim();
+        final temp = typed.isEmpty ? kDefaultClientTempPassword : typed;
         final tempErr = _tempPasswordError(temp);
         if (tempErr != null) {
           _showSnack(tempErr, isError: true);

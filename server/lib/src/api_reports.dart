@@ -105,7 +105,7 @@ extension ReportsApi on DawadiyaApi {
         known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-          if (m.clientName.trim() == name &&
+          if (normalizeArabicName(m.clientName) == normalizeArabicName(name) &&
               m.recoveryCode.isNotEmpty &&
               PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) {
             meter = m;
