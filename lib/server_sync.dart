@@ -71,6 +71,36 @@ class ServerSync {
   /// آخر مرة وصل فيها الجوال للسيرفر: منها تنحسب مهلة العمل بدون نت
   DateTime? lastOnlineAt;
 
+  /// أكبر وقت شافه التطبيق في ساعة الجوال: لو الساعة رجعت لورا (تلاعب لتطويل
+  /// المهلة)، المهلة تنتهي على طول
+  DateTime? maxSeenAt;
+
+  /// محاولات دخول خاطئة وهو بدون نت (ما تنمسح بتغيير الساعة): 10 = لازم نت
+  int offlineFailures = 0;
+  static const maxOfflineFailures = 10;
+
+  /// الساعة رجعت لورا عن آخر وقت شفناه (بسماح 10 دقايق)
+  bool get clockRolledBack {
+    final now = DateTime.now();
+    const slack = Duration(minutes: 10);
+    final seen = maxSeenAt;
+    final online = lastOnlineAt;
+    if (seen != null && now.isBefore(seen.subtract(slack))) return true;
+    if (online != null && now.isBefore(online.subtract(slack))) return true;
+    return false;
+  }
+
+  void _touchClock() {
+    final now = DateTime.now();
+    if (!clockRolledBack && (maxSeenAt == null || now.isAfter(maxSeenAt!))) maxSeenAt = now;
+  }
+
+  /// محاولة دخول خاطئة بدون نت
+  Future<void> noteOfflineFailure() async {
+    offlineFailures++;
+    await _saveConfig();
+  }
+
   /// تنبيهات مجدولة جاية (للتذكير المحلي)
   List<({String title, String kind, DateTime startsAt})> upcoming = [];
 
@@ -88,6 +118,9 @@ class ServerSync {
   Duration? get offlineLeft {
     final at = lastOnlineAt;
     if (at == null || role.isEmpty) return null;
+    // تلاعب بالساعة أو محاولات خاطئة كثيرة: المهلة انتهت
+    if (clockRolledBack || offlineFailures >= maxOfflineFailures) return const Duration(seconds: -1);
+    _touchClock();
     return at.add(offlineWindowFor(role)).difference(DateTime.now());
   }
 
@@ -109,6 +142,7 @@ class ServerSync {
   void _markOnline() {
     online = true;
     lastOnlineAt = DateTime.now();
+    maxSeenAt = lastOnlineAt;
   }
 
   late DawadiyaApiClient api = DawadiyaApiClient(baseUrl);
@@ -155,6 +189,8 @@ class ServerSync {
         meterRev = (j['meterRev'] as num?)?.toInt() ?? 0;
         lastSyncAt = (j['lastSyncAt'] ?? '').toString();
         lastOnlineAt = DateTime.tryParse((j['lastOnlineAt'] ?? '').toString());
+        maxSeenAt = DateTime.tryParse((j['maxSeenAt'] ?? '').toString());
+        offlineFailures = (j['offlineFailures'] as num?)?.toInt() ?? 0;
         if (j['upcoming'] is List) {
           upcoming = [
             for (final e in j['upcoming'] as List)
@@ -219,6 +255,8 @@ class ServerSync {
         'meterRev': meterRev,
         'lastSyncAt': lastSyncAt,
         'lastOnlineAt': lastOnlineAt?.toIso8601String(),
+        'maxSeenAt': maxSeenAt?.toIso8601String(),
+        'offlineFailures': offlineFailures,
         'upcoming': [
           for (final u in upcoming)
             {'title': u.title, 'kind': u.kind, 'startsAt': u.startsAt.toIso8601String()}
@@ -285,7 +323,10 @@ class ServerSync {
       deviceId: await DeviceIdentity.id(),
       deviceLabel: await DeviceIdentity.label(),
     );
-    if (r.isNetworkError) return (error: r.error, offline: true);
+    if (r.isNetworkError) {
+      online = false;
+      return (error: r.error, offline: true);
+    }
     if (!r.ok) return (error: r.error, offline: false);
     final newRole = (r.body['role'] ?? '').toString();
     mustChangePassword = r.body['mustChangePassword'] == true;
@@ -296,6 +337,7 @@ class ServerSync {
     this.username = type == 'client' ? meterNumber : username;
     clientMeterId = newMeter;
     _markOnline();
+    offlineFailures = 0;
     _endedReported = false;
     if (switched) {
       meterRev = 0;

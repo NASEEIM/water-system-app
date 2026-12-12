@@ -236,8 +236,12 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
         };
         why = sync.lastOnlineAt == null || sync.role.isEmpty
             ? 'ما فيه اتصال بالنت. أول دخول على هذا الجوال لازم يكون بالنت.'
-            : 'ما فيه اتصال بالنت. الدخول بدون نت مسموح $limit من آخر اتصال، '
-                'ولنفس الحساب اللي دخل آخر مرة على هذا الجوال. شغّل النت وسجّل الدخول.';
+            : sync.clockRolledBack
+                ? 'ساعة الجوال رجعت لورا، فالدخول بدون نت انقفل. صحّح التاريخ والوقت وشغّل النت وسجّل الدخول.'
+                : sync.offlineFailures >= ServerSync.maxOfflineFailures
+                    ? 'محاولات دخول خاطئة كثيرة بدون نت. شغّل النت وسجّل الدخول.'
+                    : 'ما فيه اتصال بالنت. الدخول بدون نت مسموح $limit من آخر اتصال، '
+                        'ولنفس الحساب اللي دخل آخر مرة على هذا الجوال. شغّل النت وسجّل الدخول.';
       } else if (type == 'client') {
         await _refreshBioAccounts();
         final hasBio = _bioAccounts.any((a) => a.type == 'client' && a.meterNumber == meterNumber);
@@ -356,6 +360,11 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
 
   /// محاولة فاشلة: القفل يخص هذا الحساب فقط (لا يتأثر باقي المستخدمين)
   Future<void> _recordFailedAttempt(String label, {required String key}) async {
+    // بدون نت: نعدّ المحاولات الخاطئة في عدّاد ما ينفك بتغيير الساعة (10 = لازم نت)
+    final sync = _sync;
+    if (sync != null && sync.enabled && !sync.online) {
+      await sync.noteOfflineFailure();
+    }
     final lock = _lockFor(key);
     lock.failedAttempts += 1;
     if (lock.failedAttempts < 5) {

@@ -87,9 +87,12 @@ extension _ManagementAuditPart on _DawadiyaControllerScreenState {
                   for (final m in _store.meters) {
                     m.tariffPerUnit = parsed;
                   }
-                  _store.kuraimiAccount = kuraimiCtrl.text.trim();
-                  _store.jaibWalletAccount = jaibCtrl.text.trim();
-                  _store.customPaymentAccount = customPayCtrl.text.trim();
+                  // حسابات الدفع للمالك بس
+                  if (_session?.isOwner ?? false) {
+                    _store.kuraimiAccount = kuraimiCtrl.text.trim();
+                    _store.jaibWalletAccount = jaibCtrl.text.trim();
+                    _store.customPaymentAccount = customPayCtrl.text.trim();
+                  }
                   _addLog(
                     category: 'general',
                     monthKey: _currentMonthLabel,

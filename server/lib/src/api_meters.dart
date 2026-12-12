@@ -605,12 +605,12 @@ const _clientMeterKeys = {'phone', 'email', 'avatarPreset', 'notifications'};
 // حسابات التحويل يغيّرها المسؤول (هو المسؤول عنها)، وكل تغيير يوصل المالك فوراً
 const _adminSettingKeys = {
   'invoicePhonesHistory', 'debtAlertEnabled', 'debtAlertText',
-  'debtAlertThreshold', 'kuraimiAccount', 'jaibWalletAccount',
-  'customPaymentAccount', 'supportConfig',
+  'debtAlertThreshold', 'supportConfig',
 };
+// حسابات الدفع اللي يحوّل لها العملاء: للمالك بس (المسؤول ما يقدر يحوّل الفلوس لحسابه)
 const _ownerSettingKeys = {
   'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
-  'adminTwoFactorPin',
+  'adminTwoFactorPin', 'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount',
 };
 // تغييرها يوصل تنبيه بالقيمة القديمة والجديدة
 const _watchedSettingKeys = {

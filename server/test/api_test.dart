@@ -1304,8 +1304,10 @@ void main() {
   test('المتلاعب: كلمة حالية مطلوبة، حسابات التحويل للمالك، ما فيه شهور مستقبلية، والطرد بعد تغيير الكلمة', () async {
     // جلسة مفتوحة ما تكفي لتغيير الكلمة
     await cmd(admin, 'change_password', {'newPassword': 'hijack-1234'}, expectStatus: 400);
-    // المسؤول يغيّر حسابات التحويل، والتغيير ينحفظ بالقديم والجديد (يوصل المالك تنبيه)
-    await cmd(admin, 'patch_settings', {'fields': {'kuraimiAccount': '111-المشروع'}});
+    // حسابات التحويل للمالك بس: المسؤول ما يقدر يحوّل فلوس العملاء لحسابه
+    await cmd(admin, 'patch_settings', {'fields': {'kuraimiAccount': '999-حسابي'}}, expectStatus: 403);
+    // والمالك يغيّرها، والتغيير ينحفظ بالقديم والجديد (يوصل تنبيه)
+    await cmd(owner, 'patch_settings', {'fields': {'kuraimiAccount': '111-المشروع'}});
     final ev = await pool.execute(
         "SELECT payload::text FROM events WHERE type = 'patch_settings' ORDER BY id DESC LIMIT 1");
     expect(ev.first[0] as String, contains('111-المشروع'));

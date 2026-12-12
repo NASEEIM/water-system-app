@@ -826,6 +826,11 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   }
 
   Future<void> _editPaymentAccounts() async {
+    if (!(_session?.isOwner ?? false)) {
+      _showSnack('حسابات الدفع يعدّلها المالك بس (حماية لفلوس العملاء).', isError: true);
+      return;
+    }
+    if (_needsNet('تعديل حسابات الدفع')) return;
     final kuraimi = TextEditingController(text: _store.kuraimiAccount);
     final jaib = TextEditingController(text: _store.jaibWalletAccount);
     final other = TextEditingController(text: _store.customPaymentAccount);
