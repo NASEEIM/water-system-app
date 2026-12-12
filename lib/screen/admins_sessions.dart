@@ -280,7 +280,7 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
   }
 
   // ---------------- إدارة المسؤولين (للمالك) ----------------
-  Future<void> _openAdminsManagementPage() {
+  Future<void> _openAdminsManagementPage({bool addOnly = false}) {
     final nameCtrl = TextEditingController();
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
@@ -353,6 +353,7 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
                     }
                     setLocal(() {});
                     _showSnack('تمت إضافة المسؤول.');
+                    if (addOnly && mounted) Navigator.of(context).pop();
                   },
                   icon: const Icon(Icons.person_add),
                   label: const Text('إضافة مسؤول'),
@@ -360,6 +361,7 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
               ],
             ),
           ),
+          if (!addOnly)
           for (final a in _store.adminAccounts.where((x) => !x.isDismissed))
             GlassCard(
               accent: a.isActive ? DawadiyaColors.success : DawadiyaColors.danger,
@@ -397,6 +399,7 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
                 ],
               ),
             ),
+          if (!addOnly)
           _dismissedSection(
             'المسؤولون المُقالون',
             [
@@ -412,14 +415,17 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
     });
   }
 
-  /// أرشيف «المُقالون»: مقفول، ينفتح بضغطة، وفيه زر إرجاع لمن له الصلاحية
+  /// أرشيف «المُقالون»: مقفول، ينفتح بضغطة. فيه إرجاع لمن له الصلاحية،
+  /// وحذف نهائي للمالك بس (العمليات تبقى في السجل باسمه)
   Widget _dismissedSection(
     String title,
     List<({String kind, String username, String name, String at, String by})> items, {
     required bool canRestore,
     required VoidCallback onChanged,
+    bool Function(String kind)? canRestoreKind,
   }) {
     if (items.isEmpty) return const SizedBox.shrink();
+    final isOwner = _session?.isOwner ?? false;
     return GlassCard(
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -432,26 +438,229 @@ extension _AdminsSessionsPart on _DawadiyaControllerScreenState {
             for (final it in items)
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: Icon(it.kind == 'admin' ? Icons.admin_panel_settings : Icons.person,
+                    color: DawadiyaColors.muted),
                 title: Text(it.name, style: TextStyle(color: DawadiyaColors.text)),
-                subtitle: Text('${it.username} • أُقيل ${it.at}${it.by.isEmpty ? '' : ' — ${it.by}'}',
+                subtitle: Text(
+                    '${it.kind == 'admin' ? 'مسؤول' : 'موظف'} • ${it.username} • أُقيل ${it.at}'
+                    '${it.by.isEmpty ? '' : ' — ${it.by}'}',
                     style: const TextStyle(fontSize: 12)),
-                trailing: canRestore
-                    ? TextButton.icon(
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canRestoreKind?.call(it.kind) ?? canRestore)
+                      IconButton(
+                        tooltip: 'إرجاع',
                         onPressed: () async {
                           if (await _setDismissed(it.kind, it.username, it.name, false)) {
                             _showSnack('رجع ${it.name} للعمل.');
                             onChanged();
                           }
                         },
-                        icon: const Icon(Icons.undo),
-                        label: const Text('إرجاع'),
-                      )
-                    : null,
+                        icon: const Icon(Icons.undo, color: DawadiyaColors.blue),
+                      ),
+                    if (isOwner)
+                      IconButton(
+                        tooltip: 'حذف نهائي',
+                        onPressed: () async {
+                          if (await _purgeAccount(it.kind, it.username, it.name)) onChanged();
+                        },
+                        icon: const Icon(Icons.delete_forever, color: DawadiyaColors.danger),
+                      ),
+                  ],
+                ),
               ),
           ],
         ),
       ),
     );
+  }
+
+  /// حذف نهائي لمسؤول أو موظف مُقال (للمالك بس، بالنت)
+  Future<bool> _purgeAccount(String kind, String username, String name) async {
+    final who = kind == 'admin' ? 'المسؤول' : 'الموظف';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_forever, color: DawadiyaColors.danger, size: 36),
+        title: Text('حذف نهائي لـ $name؟'),
+        content: Text('$who ينشال من القائمة وما يقدر يرجع، واسم المستخدم «$username» يتحرر. '
+            'عملياته السابقة تبقى في سجل العمليات باسمه.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: DawadiyaColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('حذف نهائي'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return false;
+    if (_needsNet('الحذف النهائي')) return false;
+    final sync = _sync;
+    if (sync != null && sync.loggedIn) {
+      final err = await sync.sendNow(kind == 'admin' ? 'delete_admin' : 'delete_staff', {'username': username});
+      if (err != null) {
+        _showSnack(err, isError: true);
+        return false;
+      }
+      await sync.pull(full: true);
+    } else {
+      if (kind == 'admin') {
+        _store.adminAccounts.removeWhere((a) => a.username == username);
+      } else {
+        _store.staffAccounts.removeWhere((a) => a.username == username);
+      }
+    }
+    _addLog(
+      category: 'admin_ops',
+      monthKey: _selectedMonthFilter,
+      title: 'حذف نهائي — $name',
+      details: 'حذف $who $name ($username) نهائياً.',
+      actor: _session == null ? '' : _actorLabel(_session!),
+    );
+    await _saveStore(persistOnly: true);
+    if (mounted) setState(() {});
+    _showSnack('انحذف $name نهائياً.');
+    return true;
+  }
+
+  /// صفحة «الفريق»: المسؤولين والموظفين النشطين، والمُقالين، في مكان واحد.
+  /// المسؤول يشوف الموظفين بس.
+  Future<void> _openTeamPage() {
+    final isOwner = _session?.isOwner ?? false;
+    Widget card({
+      required bool admin,
+      required String name,
+      required String sub,
+      required bool active,
+      required Future<void> Function() onTap,
+    }) =>
+        GlassCard(
+          accent: active ? DawadiyaColors.success : DawadiyaColors.danger,
+          onTap: onTap,
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: DawadiyaColors.ice,
+                child: Icon(
+                    admin
+                        ? (active ? Icons.admin_panel_settings : Icons.block)
+                        : (active ? Icons.person : Icons.person_off),
+                    color: DawadiyaColors.blue),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                    Text(sub, style: const TextStyle(fontSize: 13)),
+                  ],
+                ),
+              ),
+              Text(active ? 'نشط' : 'موقوف',
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: active ? DawadiyaColors.success : DawadiyaColors.danger)),
+            ],
+          ),
+        );
+    Widget header(String t, IconData icon) => Padding(
+          padding: const EdgeInsets.fromLTRB(6, 14, 6, 6),
+          child: Row(children: [
+            Icon(icon, color: Colors.white, size: 20),
+            const SizedBox(width: 6),
+            Text(t, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15.5)),
+          ]),
+        );
+    return _pushThemedPage('الفريق', isOwner ? 'المسؤولين والموظفين' : 'الموظفين', (setLocal) {
+      final admins = _store.adminAccounts.where((x) => !x.isDismissed).toList();
+      final staff = _store.staffAccounts.where((x) => !x.isDismissed).toList();
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    await _openStaffManagementPage(addOnly: true);
+                    setLocal(() {});
+                  },
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('موظف جديد'),
+                ),
+              ),
+              if (isOwner) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      await _openAdminsManagementPage(addOnly: true);
+                      setLocal(() {});
+                    },
+                    icon: const Icon(Icons.add_moderator),
+                    label: const Text('مسؤول جديد'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (isOwner) ...[
+            header('المسؤولون النشطون (${admins.length})', Icons.admin_panel_settings),
+            if (admins.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text('ما فيه مسؤولين.', style: TextStyle(color: Colors.white70)),
+              ),
+            for (final a in admins)
+              card(
+                admin: true,
+                name: a.name,
+                sub: a.username,
+                active: a.isActive,
+                onTap: () async {
+                  await _editAdminDialog(a);
+                  setLocal(() {});
+                },
+              ),
+          ],
+          header('الموظفون النشطون (${staff.length})', Icons.groups),
+          if (staff.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Text('ما فيه موظفين.', style: TextStyle(color: Colors.white70)),
+            ),
+          for (final st in staff)
+            card(
+              admin: false,
+              name: st.name,
+              sub: '${st.username} • رقم ${st.employeeNumber.isEmpty ? '-' : st.employeeNumber}',
+              active: st.isActive,
+              onTap: () async {
+                await _editStaffDialog(st);
+                setLocal(() {});
+              },
+            ),
+          const SizedBox(height: 8),
+          _dismissedSection(
+            'المُقالون',
+            [
+              if (isOwner)
+                for (final a in _store.adminAccounts.where((x) => x.isDismissed))
+                  (kind: 'admin', username: a.username, name: a.name, at: a.dismissedAt, by: a.dismissedBy),
+              for (final st in _store.staffAccounts.where((x) => x.isDismissed))
+                (kind: 'staff', username: st.username, name: st.name, at: st.dismissedAt, by: st.dismissedBy),
+            ],
+            canRestore: false,
+            canRestoreKind: (k) => k == 'admin' ? isOwner : _session?.role == UserRoleType.admin,
+            onChanged: () => setLocal(() {}),
+          ),
+        ],
+      );
+    });
   }
 
   /// إقالة أو إرجاع موظف/مسؤول (عبر السيرفر حتى ينطبق على كل الجوالات)

@@ -3,7 +3,7 @@ part of '../main.dart';
 
 extension _StaffManagementPart on _DawadiyaControllerScreenState {
   // ---------------- الموظفين ----------------
-  Future<void> _openStaffManagementPage() {
+  Future<void> _openStaffManagementPage({bool addOnly = false}) {
     final nameCtrl = TextEditingController();
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
@@ -94,6 +94,7 @@ extension _StaffManagementPart on _DawadiyaControllerScreenState {
                     setLocal(() {});
                     if (mounted) setState(() {});
                     _showSnack('تمت إضافة الموظف.');
+                    if (addOnly && mounted) Navigator.of(context).pop();
                   },
                   icon: const Icon(Icons.person_add),
                   label: const Text('إضافة موظف'),
@@ -101,6 +102,7 @@ extension _StaffManagementPart on _DawadiyaControllerScreenState {
               ],
             ),
           ),
+          if (!addOnly)
           SettingsTile(
             icon: Icons.manage_accounts,
             title: 'تعديل بيانات الموظفين',

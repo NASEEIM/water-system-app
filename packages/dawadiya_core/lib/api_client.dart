@@ -169,6 +169,9 @@ class DawadiyaApiClient {
   Future<ApiResponse> askAssistantQuestion(String question) =>
       _send('POST', '/api/assistant', body: {'question': question});
   Future<ApiResponse> clearAssistant() => _send('POST', '/api/assistant/clear', body: {});
+  /// مساعد شاشة الدخول (بدون حساب): المحادثة كاملة من الجوال
+  Future<ApiResponse> askGuestAssistant(String deviceId, List<Map<String, String>> messages) =>
+      _send('POST', '/api/assistant/guest', body: {'deviceId': deviceId, 'messages': messages});
   Future<ApiResponse> appLatest() => _send('GET', '/api/app/latest');
   Future<ApiResponse> releases() => _send('GET', '/api/releases');
 

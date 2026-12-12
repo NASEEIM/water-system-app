@@ -248,20 +248,8 @@ extension _LoginScreenPart on _DawadiyaControllerScreenState {
 
   void _openSupportDialog() {
     final cfg = _store.supportConfig;
-    MeterRecord? matchedByPhone;
-    if (_session?.role == UserRoleType.client &&
-        _session?.clientMeter != null &&
-        _session!.clientMeter!.phone.trim().isNotEmpty) {
-      matchedByPhone = _session!.clientMeter;
-    } else if (_store.meters.isNotEmpty) {
-      for (final m in _store.meters) {
-        if (!m.isArchived && m.phone.trim().isNotEmpty) {
-          matchedByPhone = m;
-          break;
-        }
-      }
-    }
-
+    final number = cfg.whatsappNumber.trim().isNotEmpty ? cfg.whatsappNumber.trim() : cfg.supportPhone.trim();
+    final sync = _sync;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -269,40 +257,43 @@ extension _LoginScreenPart on _DawadiyaControllerScreenState {
           children: [
             Icon(Icons.support_agent, color: Color(0xFF0E6BA8)),
             SizedBox(width: 8),
-            Text('الدعم الفني وواتساب الداودية'),
+            // يلتف لسطرين بدل ما ينقص تحت الأيقونة
+            Expanded(child: Text('الدعم الفني', softWrap: true)),
           ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (number.isNotEmpty) ...[
+              const Text('تواصل مع الإدارة (واتساب أو اتصال):', style: TextStyle(fontSize: 13)),
+              const SizedBox(height: 4),
+              SelectableText(number,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+              const SizedBox(height: 12),
+            ],
+            if (sync != null && sync.enabled)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => GuestAssistantScreen(api: sync.api),
+                  ));
+                },
+                icon: const Icon(Icons.smart_toy_outlined),
+                label: const Text('اسأل مساعد الدخول'),
+              ),
+            const SizedBox(height: 6),
             Text(
-              cfg.whatsappNumber.trim().isNotEmpty
-                  ? 'رقم واتساب التطبيق: ${cfg.whatsappNumber}'
-                  : (cfg.supportPhone.trim().isEmpty
-                      ? 'رقم الدعم الفني / واتساب: لم يتم إرفاق رقم بعد.'
-                      : 'رقم الدعم الفني: ${cfg.supportPhone}'),
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              matchedByPhone != null
-                  ? 'التعرف التلقائي عبر رقم الجوال: تم التعرف على العميل (${matchedByPhone.clientName} — عداد ${matchedByPhone.meterNumber}) برقم الجوال (${matchedByPhone.phone}).'
-                  : 'التعرف التلقائي عبر رقم الجوال: سيتعرف واتساب التطبيق على العميل تلقائياً بمجرد إرفاق رقم جواله في ملفه الشخصي.',
-              style: TextStyle(fontSize: 12.5, color: DawadiyaColors.text),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'حالة الرد الذكي / الذكاء الاصطناعي للاستعلام عن الفواتير: ${cfg.aiEnabled ? 'مفعّل' : 'جاهز للربط لاحقاً'}',
-              style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted),
+              'المساعد يرشدك لو نسيت كلمة المرور أو ما قدرت تدخل، ويرفع طلبك للإدارة لو احتجت.',
+              style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
             ),
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('إغلاق'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
         ],
       ),
     );
