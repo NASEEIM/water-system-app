@@ -26,7 +26,7 @@ extension _LoginFlowsPart on _DawadiyaControllerScreenState {
     MeterRecord? matchedMeter;
     for (final m in _store.meters) {
       if (m.meterNumber.trim() == mNum &&
-          m.clientName.trim() == cName &&
+          normalizeArabicName(m.clientName) == normalizeArabicName(cName) &&
           PasswordSecurityUtil.verifyPassword(p, m.password)) {
         matchedMeter = m;
         break;

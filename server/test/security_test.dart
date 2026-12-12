@@ -457,8 +457,42 @@ void main() {
     expect(m.walletBalance, greaterThan(0), reason: 'الزايد يروح للمحفظة');
   });
 
+  test('عداد بدون كلمة = 1111 مؤقتة، والاسم يتسامح بالحروف المتشابهة بس', () async {
+    await cmd(owner, 'create_meter', {'id': 'M-name-1', 'meterNumber': '5201', 'clientName': 'يحيى حاج'});
+    Future<int> login(String name, String pw, String ip) async {
+      final (s, _) = await loginRaw({
+        'type': 'client', 'meterNumber': '5201', 'clientName': name, 'password': pw,
+        'deviceId': 'cl-name-$ip',
+      }, ip: ip);
+      return s;
+    }
+
+    expect(await login('يحيي حاج', '1111', '10.15.0.1'), 200, reason: 'ى/ي');
+    expect(await login(' يحيى  حاج ', '1111', '10.15.0.2'), 200, reason: 'مسافات');
+    expect(await login('محيى حاج', '1111', '10.15.0.3'), 401, reason: 'حرف مختلف');
+    expect(await login('يحيى حاج', '2222', '10.15.0.4'), 401, reason: 'الكلمة بالضبط');
+    final (s, j) = await loginRaw({
+      'type': 'client', 'meterNumber': '5201', 'clientName': 'يحيى حاج', 'password': '1111',
+      'deviceId': 'cl-name-x',
+    }, ip: '10.15.0.5');
+    expect(s, 200, reason: '$j');
+    expect(j['mustChangePassword'], isTrue, reason: '1111 مؤقتة');
+    // سجل التحصيل بفلترة الفترة والعداد
+    final (_, all) = await call('GET',
+        '/api/custody?from=2020-01-01T00:00:00Z&to=2100-01-01T00:00:00Z&meterId=M-cash-1',
+        token: owner);
+    expect((all['items'] as List).length, 3, reason: '$all');
+    final (_, none) = await call('GET',
+        '/api/custody?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z', token: owner);
+    expect(none['items'], isEmpty);
+  });
+
   test('مسح التجارب يصفّر سجل الرقابة، والسجل يبقى سليم بعده', () async {
-    await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'});
+    // الجوال موثّق، بس المسح يحتاج رمز التحقق كمان
+    final noPin = await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'},
+        expect: 403);
+    expect('${noPin['error']}', contains('رمز التحقق'));
+    await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح', 'pin': '4827'});
     final n = await pool.execute('SELECT count(*), min(type) FROM events');
     expect(n.first[0], 1);
     expect(n.first[1], 'wipe_test_data');

@@ -202,7 +202,7 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
                             onChanged: (_) => refreshDraft(),
                             decoration: const InputDecoration(
                               labelText: 'كلمة مرور مؤقتة للعميل',
-                              helperText: 'يغيّرها أول دخول',
+                              helperText: 'فاضي = 1111، ويغيّرها أول دخول',
                               labelStyle: fieldLabelStyle,
                               contentPadding: fieldPad,
                               border: OutlineInputBorder(),
@@ -551,7 +551,8 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
                     return;
                   }
 
-                  final tempPass = passCtrl.text.trim();
+                  final typedPass = passCtrl.text.trim();
+                  final tempPass = typedPass.isEmpty ? kDefaultClientTempPassword : typedPass;
                   final tempErr = _tempPasswordError(tempPass);
                   if (tempErr != null) {
                     _showSnack(tempErr, isError: true);

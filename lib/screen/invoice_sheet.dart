@@ -536,6 +536,17 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                     color: const Color(0xFFC62828),
                   ),
                 ),
+                // عميل ما دخل التطبيق للحين: نعلمه كيف يدخل
+                if (!meter.passwordChanged)
+                  Text(
+                    'تطبيق المشروع: ادخل برقم العداد واسمك وكلمة المرور المؤقتة '
+                    '(${kDefaultClientTempPassword} إذا ما أعطتك الإدارة غيرها)، وغيّرها أول دخول.',
+                    style: TextStyle(
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF1565C0),
+                    ),
+                  ),
               ],
             ),
           ),

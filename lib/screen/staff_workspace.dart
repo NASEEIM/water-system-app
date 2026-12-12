@@ -106,6 +106,9 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
           showAlertOption: false, // الموظف للقراءات فقط
           onSave: (v, alert) =>
               _saveStaffReading(session, meter, month, v, addAlert: alert),
+          // خانة المبلغ الثابتة (مع القراءة أو بعدها)
+          onCollect: (_sync?.loggedIn ?? false) ? (amount) => _collectCashFor(meter, amount) : null,
+          loadCollectedToday: () => _collectedTodayFor(meter),
         ),
       ),
     );
@@ -114,12 +117,7 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('تم حفظ قراءة ${meter.clientName} (عداد ${meter.meterNumber}).'),
         duration: const Duration(seconds: 6),
-        action: (_sync?.loggedIn ?? false)
-            ? SnackBarAction(
-                label: 'استلام مبلغ',
-                onPressed: () => _openCollectCashDialog(session, meter),
-              )
-            : null,
+
       ));
     }
   }
@@ -233,7 +231,7 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
                         ),
                         onPressed: _openMyCustodyPage,
                         icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
-                        label: const Text('المبالغ اللي معي'),
+                        label: const Text('تحصيلي'),
                       ),
                   ],
                 ),

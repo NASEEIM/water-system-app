@@ -28,6 +28,12 @@ class StaffReadingScreen extends StatefulWidget {
   /// يحفظ القراءة (ومع تنبيه السداد إن اختير) ويرجع رسالة خطأ أو null.
   final Future<String?> Function(double newReading, bool addAlert) onSave;
 
+  /// استلام مبلغ من العميل (نقداً): يرجع رسالة خطأ أو null. null = الخانة مخفية.
+  final Future<String?> Function(double amount)? onCollect;
+
+  /// كم استلم المحصّل من هذا العميل اليوم (null = ما نعرف، بدون نت)
+  final Future<double?> Function()? loadCollectedToday;
+
   const StaffReadingScreen({
     super.key,
     required this.clientName,
@@ -44,6 +50,8 @@ class StaffReadingScreen extends StatefulWidget {
     this.unitLabel = 'متر مكعب',
     this.alertAlreadyOn = false,
     this.showAlertOption = true,
+    this.onCollect,
+    this.loadCollectedToday,
   });
 
   @override
@@ -52,6 +60,8 @@ class StaffReadingScreen extends StatefulWidget {
 
 class _StaffReadingScreenState extends State<StaffReadingScreen> {
   late final TextEditingController _ctrl;
+  final TextEditingController _cashCtrl = TextEditingController();
+  double? _collectedToday;
   bool _saving = false;
   bool _addAlert = false;
   String? _error;
@@ -62,10 +72,88 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
     _ctrl = TextEditingController(
       text: widget.existingReading == null ? '' : _fmt(widget.existingReading!),
     );
+    _refreshCollected();
+  }
+
+  Future<void> _refreshCollected() async {
+    final f = widget.loadCollectedToday;
+    if (f == null) return;
+    final v = await f();
+    if (mounted) setState(() => _collectedToday = v);
+  }
+
+  /// المبلغ المكتوب في خانة الاستلام (فاضي = 0). null = مكتوب غلط
+  double? get _cash {
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    final b = StringBuffer();
+    for (final ch in _cashCtrl.text.trim().split('')) {
+      final i = ar.indexOf(ch);
+      b.write(i >= 0 ? '$i' : ch);
+    }
+    final t = b.toString().replaceAll('٫', '.').replaceAll(',', '').replaceAll(' ', '');
+    if (t.isEmpty) return 0;
+    final v = double.tryParse(t);
+    if (v == null || v < 0 || v > 2000000) return null;
+    return v;
+  }
+
+  Future<bool> _confirmCash(double amount, {double? reading}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          icon: const Icon(Icons.payments_outlined, size: 36, color: Color(0xFF2E7D32)),
+          title: const Text('تأكيد'),
+          content: Text(
+            '${reading == null ? '' : 'قراءة ${_fmt(reading)} ${widget.unitLabel}\n'}'
+            'استلام ${amount.toStringAsFixed(2)} ر.ي نقداً من ${widget.clientName}\n\n'
+            'المبلغ ينقص من دين العميل فوراً، ويبقى عندك لين تسلّمه للإدارة. '
+            'بعد الحفظ ما يتعدل إلا من الإدارة.',
+            style: const TextStyle(height: 1.5),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF2E7D32)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
+  /// القراءة مقفلة: يحفظ المبلغ بس ويبقى في الشاشة
+  Future<void> _saveCashOnly() async {
+    final amount = _cash;
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'اكتب المبلغ اللي استلمته صح.');
+      return;
+    }
+    if (!await _confirmCash(amount)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final err = await widget.onCollect!(amount);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _error = err;
+      if (err == null) {
+        _cashCtrl.clear();
+        _collectedToday = (_collectedToday ?? 0) + amount;
+      }
+    });
+    if (err == null) _refreshCollected();
   }
 
   @override
   void dispose() {
+    _cashCtrl.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -99,6 +187,12 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
       setState(() => _error = _validation ?? 'أدخل القراءة الجديدة');
       return;
     }
+    final amount = widget.onCollect == null ? 0.0 : _cash;
+    if (amount == null) {
+      setState(() => _error = 'المبلغ المستلم مكتوب غلط.');
+      return;
+    }
+    if (amount > 0 && !await _confirmCash(amount, reading: v)) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -112,7 +206,91 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
       });
       return;
     }
+    if (amount > 0) {
+      final cashErr = await widget.onCollect!(amount);
+      if (!mounted) return;
+      if (cashErr != null) {
+        // القراءة انحفظت، والمبلغ لا: نبقى في الشاشة عشان يعيد المبلغ بس
+        setState(() {
+          _saving = false;
+          _error = 'القراءة انحفظت ✅ بس المبلغ ما انحفظ: $cashErr';
+        });
+        return;
+      }
+    }
     Navigator.of(context).pop(true);
+  }
+
+  // ---------------------------------------------------------- خانة المبلغ
+
+  Widget _cashCard(bool locked) {
+    const green = Color(0xFF2E7D32);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: _glass(radius: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Row(children: [
+            Icon(Icons.payments_outlined, color: green),
+            SizedBox(width: 8),
+            Text('استلمت مبلغ من العميل؟',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5, color: kDawadiyaNavy)),
+            SizedBox(width: 6),
+            Text('(اختياري)', style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _cashCtrl,
+                enabled: !_saving,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() => _error = null),
+                decoration: InputDecoration(
+                  hintText: 'المبلغ',
+                  suffixText: 'ر.ي',
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+            if (locked) ...[
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: green,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                ),
+                onPressed: _saving ? null : _saveCashOnly,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.save_rounded, size: 18),
+                label: const Text('حفظ المبلغ'),
+              ),
+            ],
+          ]),
+          if (!locked)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('ينحفظ مع القراءة. لو ما استلمت شي خلّها فاضية.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+            ),
+          if ((_collectedToday ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'استلمت من هذا العميل اليوم: ${_collectedToday!.toStringAsFixed(2)} ر.ي',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: green),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -150,6 +328,11 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
                       const SizedBox(height: 14),
                       _consumptionCard(),
                       const SizedBox(height: 10),
+                      // خانة المبلغ ثابتة: مع القراءة، أو بعدها لو القراءة مقفلة
+                      if (widget.onCollect != null) ...[
+                        _cashCard(locked),
+                        const SizedBox(height: 10),
+                      ],
                       if (widget.showAlertOption && !locked)
                         Container(
                           decoration: BoxDecoration(

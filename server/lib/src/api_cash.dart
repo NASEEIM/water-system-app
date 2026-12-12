@@ -179,20 +179,52 @@ extension CashApi on DawadiyaApi {
     return {'meter': await _saveMeter(tx, m, ev)};
   }
 
-  /// العُهد: المحصّل يشوف مبالغه، والمسؤول والمالك يشوفون الكل
+  /// سجل التحصيل: المحصّل يشوف مبالغه، والمسؤول والمالك يشوفون الكل،
+  /// مع فلترة بالفترة والمحصّل والعداد. بدون فترة: المعلّق + آخر 30 يوم.
   Future<Response> _custody(Request req, TokenClaims c) async {
     if (c.isClient) throw ApiError(403, 'غير مسموح.');
-    final mine = c.isStaff || req.url.queryParameters['mine'] == '1';
+    final qp = req.url.queryParameters;
+    final mine = c.isStaff || qp['mine'] == '1';
+    final from = DateTime.tryParse(qp['from'] ?? '');
+    final to = DateTime.tryParse(qp['to'] ?? '');
+    final collector = _clip(qp['collector'], 80);
+    final meterId = _clip(qp['meterId'], 80);
+    final where = <String>[];
+    final params = <String, Object?>{};
+    if (mine) {
+      where.add('collector = @u AND collector_role = @r');
+      params['u'] = c.username;
+      params['r'] = c.role;
+    } else if (collector.isNotEmpty) {
+      where.add('collector = @col');
+      params['col'] = collector;
+    }
+    // تحركات المالك ما تظهر للمسؤولين
+    if (!mine && !c.isOwner) where.add("collector_role <> 'owner'");
+    if (meterId.isNotEmpty) {
+      where.add('meter_id = @m');
+      params['m'] = meterId;
+    }
+    if (from != null || to != null) {
+      if (from != null) {
+        where.add('at >= @from');
+        params['from'] = from.toUtc();
+      }
+      if (to != null) {
+        where.add('at < @to');
+        params['to'] = to.toUtc();
+      }
+    } else {
+      where.add("(status = 'held' OR at > now() - interval '30 days')");
+    }
     final rows = await pool.execute(
       Sql.named('''
         SELECT id, collector, collector_name, collector_role, meter_id, meter_number,
                client_name, halalas, at, status, handed_at, handed_by, note
-        FROM cash_custody
-        WHERE (status = 'held' OR at > now() - interval '30 days')
-          ${mine ? 'AND collector = @u AND collector_role = @r' : ''}
-        ORDER BY at DESC LIMIT 500
+        FROM cash_custody WHERE ${where.join(' AND ')}
+        ORDER BY at DESC LIMIT 3000
       '''),
-      parameters: mine ? {'u': c.username, 'r': c.role} : null,
+      parameters: params,
     );
     return _json({
       'ok': true,

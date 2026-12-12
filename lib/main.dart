@@ -392,6 +392,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   String? _adminSquare;
   // صفحة العدادات: أزرار الفلترة ظاهرة أو مطوية (زر الفلتر جنب البحث)
   bool _metersControlsOpen = true;
+  // عملاء لسا ما دخلوا التطبيق (على الكلمة المؤقتة مثل 1111)
+  bool _onlyNeverLoggedIn = false;
   // فلاتر الرقابة: null = الكل
   // الافتراضي «الكل» (والاختيار ينحفظ)
   int? _auditYear;

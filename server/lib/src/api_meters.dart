@@ -17,7 +17,9 @@ extension MetersApi on DawadiyaApi {
     final store = await _loadStore(tx);
     final opening = b.containsKey('openingBalance') ? _num(b, 'openingBalance') : 0.0;
     if (opening < 0) throw ApiError(400, 'الرصيد السابق لا يكون سالباً.');
-    final pass = _str(b, 'password', required: false);
+    // ما انكتبت كلمة: المؤقتة الافتراضية 1111 (العميل يغيّرها إجبارياً أول دخول)
+    final typedPass = _str(b, 'password', required: false);
+    final pass = typedPass.isEmpty ? kDefaultClientTempPassword : typedPass;
     if (!PasswordSecurityUtil.isHashed(pass) && pass.length < 4) {
       throw ApiError(400, 'كلمة مرور مؤقتة للعميل مطلوبة (4 أحرف على الأقل).');
     }

@@ -531,9 +531,9 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
             padding: EdgeInsets.zero,
             child: ListTile(
               leading: const Icon(Icons.payments_outlined, color: Color(0xFF2E7D32), size: 30),
-              title: Text('مبالغ عند المحصّلين',
+              title: Text('سجل التحصيل',
                   style: TextStyle(fontWeight: FontWeight.w900, color: DawadiyaColors.text)),
-              subtitle: Text('استلموها من العملاء: شوفها واستلمها منهم',
+              subtitle: Text('كم استلم كل محصّل ومن مين، وكم باقي عنده',
                   style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
               trailing: const Icon(Icons.chevron_left),
               onTap: _openCustodyAdminPage,

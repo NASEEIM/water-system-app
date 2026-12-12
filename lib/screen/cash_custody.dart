@@ -22,6 +22,45 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
     return d == null ? '' : formatFullTimestamp(d.toLocal());
   }
 
+  /// يسجّل مبلغ استلمه المحصّل (بدون نت ينحفظ وينرسل بعدين). يرجع رسالة خطأ أو null
+  Future<String?> _collectCashFor(MeterRecord meter, double amount, {String note = ''}) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) return 'استلام المبالغ يحتاج حساب مربوط بالسيرفر.';
+    final body = {
+      'meterId': meter.id,
+      'amount': amount,
+      if (note.isNotEmpty) 'note': note,
+    };
+    if (_isOfflineSession || !sync.online) {
+      sync.send('collect_cash', body, meterId: meter.id);
+      _showSnack('انحفظ استلام ${amount.toStringAsFixed(2)} ر.ي، وبينرسل أول ما يرجع النت.');
+      return null;
+    }
+    final r = await sync.sendNowResult('collect_cash', body);
+    if (r.error != null) return r.error;
+    final held = (r.body['heldTotal'] as num?)?.toDouble() ?? 0;
+    _showSnack('تم ✅ استلمت ${amount.toStringAsFixed(2)} ر.ي. اللي معك الحين: ${held.toStringAsFixed(2)} ر.ي');
+    if (mounted) setState(() {});
+    return null;
+  }
+
+  /// كم استلم المحصّل من هذا العداد اليوم (null بدون نت)
+  Future<double?> _collectedTodayFor(MeterRecord meter) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn || !sync.online) return null;
+    final r = await sync.api.custody(mine: true, meterId: meter.id);
+    if (!r.ok) return null;
+    final now = DateTime.now();
+    var sum = 0.0;
+    for (final x in (r.body['items'] as List? ?? const [])) {
+      if (x is! Map || x['status'] == 'cancelled') continue;
+      final at = DateTime.tryParse('${x['at']}')?.toLocal();
+      if (at == null || at.year != now.year || at.month != now.month || at.day != now.day) continue;
+      sum += ((x['amount'] as num?) ?? 0).toDouble();
+    }
+    return sum;
+  }
+
   /// المحصّل يسجّل مبلغ استلمه من العميل
   Future<void> _openCollectCashDialog(SessionInfo session, MeterRecord meter) async {
     final sync = _sync;
@@ -200,93 +239,48 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
         ]),
       );
 
-  /// المحصّل: المبالغ اللي عنده ولسا ما سلّمها
-  Future<void> _openMyCustodyPage() async {
-    final sync = _sync;
-    if (sync == null || !sync.loggedIn) return;
-    List<Map<String, dynamic>>? items;
-    String? error;
-    var started = false;
-    await _pushThemedPage('المبالغ اللي معي', 'استلمتها من العملاء ولسا ما سلّمتها', (setLocal) {
-      Future<void> load() async {
-        final r = await sync.api.custody(mine: true);
-        if (!mounted) return;
-        setLocal(() {
-          if (r.ok) {
-            items = [
-              for (final x in (r.body['items'] as List? ?? const []))
-                Map<String, dynamic>.from(x as Map)
-            ];
-            error = null;
-          } else {
-            error = r.isNetworkError ? 'ما فيه اتصال بالنت. شغّل النت وارجع.' : r.error;
-          }
-        });
-      }
+  /// المحصّل: سجل تحصيله هو (نفس الصفحة بدون أزرار الإدارة)
+  Future<void> _openMyCustodyPage() => _openCollectionsLog(mine: true);
 
-      if (!started) {
-        started = true;
-        Future.microtask(load);
-      }
-      if (error != null) return _custodyMessage(Icons.wifi_off, error!);
-      if (items == null) return const Center(child: CircularProgressIndicator());
-      final held = items!.where((x) => x['status'] == 'held').toList();
-      final rest = items!.where((x) => x['status'] != 'held').toList();
-      final total = held.fold<double>(0, (s, x) => s + ((x['amount'] as num?) ?? 0).toDouble());
-      return RefreshIndicator(
-        onRefresh: load,
-        child: ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
-            GlassCard(
-              child: Column(children: [
-                Text('المجموع اللي معك', style: TextStyle(color: DawadiyaColors.muted)),
-                const SizedBox(height: 4),
-                Text('${total.toStringAsFixed(2)} ر.ي',
-                    style: const TextStyle(
-                        fontSize: 26, fontWeight: FontWeight.w900, color: _cashGreen)),
-                Text('${held.length} عملية • سلّمها للإدارة، وهم يأكّدون الاستلام من عندهم',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
-              ]),
-            ),
-            const SizedBox(height: 10),
-            if (held.isNotEmpty)
-              GlassCard(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                child: Column(children: [for (final x in held) _custodyRow(x)]),
-              ),
-            if (rest.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              const Text('آخر 30 يوم', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              GlassCard(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                child: Column(children: [for (final x in rest) _custodyRow(x)]),
-              ),
-            ],
-            if (items!.isEmpty) _custodyMessage(Icons.check_circle_outline, 'ما معك أي مبالغ ✅'),
-          ],
-        ),
-      );
-    });
-  }
+  /// المالك والمسؤول: سجل التحصيل لكل المحصّلين
+  Future<void> _openCustodyAdminPage() => _openCollectionsLog(mine: false);
 
-  /// المالك والمسؤول: مبالغ كل محصّل، واستلامها منه، وإلغاء الغلط
-  Future<void> _openCustodyAdminPage() async {
+  // آخر فلاتر اختارها (تبقى لين يقفل التطبيق)
+  static int? _colYear;
+  static int? _colMonth; // null = كل الشهور
+  static String? _colCollector; // اسم المستخدم، null = الكل
+  static String _colStatus = 'all';
+
+  /// سجل التحصيل: فلترة بالمحصّل والسنة والشهر والحالة والبحث،
+  /// وملخص لكل محصّل (العمليات، الإجمالي، انسلّم، باقي عنده)
+  Future<void> _openCollectionsLog({required bool mine}) async {
     final sync = _sync;
     if (sync == null || !sync.loggedIn) {
-      _showSnack('هذي الصفحة تحتاج اتصال بالسيرفر.', isError: true);
+      _showSnack('سجل التحصيل يحتاج اتصال بالسيرفر.', isError: true);
       return;
     }
+    final now = DateTime.now();
+    _colYear ??= now.year;
+    if (mine) _colCollector = null;
     List<Map<String, dynamic>>? items;
     String? error;
-    var started = false;
+    var loadedKey = '';
     var busy = false;
-    await _pushThemedPage('مبالغ عند المحصّلين', 'استلمها المحصّلين من العملاء', (setLocal) {
+    var search = '';
+    final searchCtrl = TextEditingController();
+    await _pushThemedPage(mine ? 'سجل تحصيلي' : 'سجل التحصيل',
+        mine ? 'اللي استلمته من العملاء' : 'اللي استلمه المحصّلين من العملاء', (setLocal) {
+      final year = _colYear!;
+      final month = _colMonth;
+      final from = DateTime(year, month ?? 1, 1);
+      final to = month == null ? DateTime(year + 1, 1, 1) : DateTime(year, month + 1, 1);
+      final key = '$mine|$year|$month|${_colCollector ?? ''}';
+
       Future<void> load() async {
-        final r = await sync.api.custody();
-        if (!mounted) return;
+        final want = key;
+        final r = await sync.api.custody(
+            mine: mine, collector: mine ? '' : (_colCollector ?? ''), from: from, to: to);
+        if (!mounted || want != loadedKey) return;
         setLocal(() {
           if (r.ok) {
             items = [
@@ -298,6 +292,13 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
             error = r.isNetworkError ? 'ما فيه اتصال بالنت. شغّل النت وارجع.' : r.error;
           }
         });
+      }
+
+      if (loadedKey != key) {
+        loadedKey = key;
+        items = null;
+        error = null;
+        Future.microtask(load);
       }
 
       Future<void> handOver(String collector, String role, String name, double total, int n) async {
@@ -323,11 +324,7 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
         final err = await sync.sendNow(
             'hand_over_cash', {'collector': collector, 'collectorRole': role});
         setLocal(() => busy = false);
-        if (err != null) {
-          _showSnack(err, isError: true);
-        } else {
-          _showSnack('تم ✅ استلمت ${total.toStringAsFixed(2)} ر.ي من $name.');
-        }
+        _showSnack(err ?? 'تم ✅ استلمت ${total.toStringAsFixed(2)} ر.ي من $name.', isError: err != null);
         await load();
       }
 
@@ -369,102 +366,221 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
         await load();
       }
 
-      if (!started) {
-        started = true;
-        Future.microtask(load);
-      }
-      if (error != null) return _custodyMessage(Icons.wifi_off, error!);
-      if (items == null) return const Center(child: CircularProgressIndicator());
+      // ---------------- الفلاتر
+      final years = [for (var y = now.year; y >= 2026; y--) y];
+      if (!years.contains(year)) years.add(year);
+      final collectors = <String, String>{
+        for (final st in _store.staffAccounts) st.username: st.name,
+        for (final x in items ?? const <Map<String, dynamic>>[])
+          '${x['collector']}': '${x['collectorName']}',
+      };
+      Widget pill(IconData icon, String label, VoidCallback onTap) => Expanded(
+            child: _filterPill(icon: icon, label: label, onTap: onTap),
+          );
+      final filters = Column(children: [
+        Row(children: [
+          pill(Icons.calendar_today, '$year', () async {
+            final v = await _pickFromList('السنة', [for (final y in years) '$y'], '$year');
+            if (v != null) setLocal(() => _colYear = int.parse(v));
+          }),
+          const SizedBox(width: 8),
+          pill(Icons.date_range, month == null ? 'كل الشهور' : kArabicMonthNames[month - 1], () async {
+            final v = await _pickFromList('الشهر', ['كل الشهور', ...kArabicMonthNames],
+                month == null ? 'كل الشهور' : kArabicMonthNames[month - 1]);
+            if (v != null) {
+              setLocal(() => _colMonth = v == 'كل الشهور' ? null : kArabicMonthNames.indexOf(v) + 1);
+            }
+          }),
+        ]),
+        if (!mine) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            pill(Icons.badge_outlined,
+                _colCollector == null ? 'كل المحصّلين' : (collectors[_colCollector] ?? _colCollector!),
+                () async {
+              final names = {for (final e in collectors.entries) e.value: e.key};
+              final v = await _pickFromList('المحصّل', ['كل المحصّلين', ...names.keys],
+                  _colCollector == null ? 'كل المحصّلين' : (collectors[_colCollector] ?? ''));
+              if (v != null) setLocal(() => _colCollector = v == 'كل المحصّلين' ? null : names[v]);
+            }),
+          ]),
+        ],
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final st in const [
+              ('all', 'الكل'),
+              ('held', 'عند المحصّل'),
+              ('handed', 'انسلّم'),
+              ('cancelled', 'انلغى'),
+            ])
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: ChoiceChip(
+                  label: Text(st.$2),
+                  selected: _colStatus == st.$1,
+                  onSelected: (_) => setLocal(() => _colStatus = st.$1),
+                ),
+              ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: searchCtrl,
+          onChanged: (v) => setLocal(() => search = v.trim()),
+          decoration: InputDecoration(
+            hintText: 'بحث باسم العميل أو رقم العداد',
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+            filled: true,
+            fillColor: DawadiyaColors.tint(Colors.white),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)),
+          ),
+        ),
+      ]);
 
-      // نجمع المبالغ المعلّقة لكل محصّل
-      final groups = <String, List<Map<String, dynamic>>>{};
-      for (final x in items!.where((x) => x['status'] == 'held')) {
-        groups.putIfAbsent('${x['collectorRole']}|${x['collector']}', () => []).add(x);
+      if (error != null) {
+        return ListView(padding: const EdgeInsets.all(14), children: [
+          filters,
+          _custodyMessage(Icons.wifi_off, error!),
+        ]);
       }
-      final done = items!.where((x) => x['status'] != 'held').toList();
-      final now = DateTime.now().toUtc();
+      if (items == null) {
+        return ListView(padding: const EdgeInsets.all(14), children: [
+          filters,
+          const Padding(
+            padding: EdgeInsets.all(40),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ]);
+      }
+
+      // ---------------- الملخص لكل محصّل (من الفترة كاملة، قبل فلتر الحالة والبحث)
+      final sums = <String, ({String name, String role, String user, int n, double total, double handed, double held, int heldN})>{};
+      for (final x in items!) {
+        if (x['status'] == 'cancelled') continue;
+        final k = '${x['collectorRole']}|${x['collector']}';
+        final a = ((x['amount'] as num?) ?? 0).toDouble();
+        final o = sums[k] ??
+            (name: '${x['collectorName']}', role: '${x['collectorRole']}', user: '${x['collector']}',
+             n: 0, total: 0.0, handed: 0.0, held: 0.0, heldN: 0);
+        sums[k] = (
+          name: o.name, role: o.role, user: o.user,
+          n: o.n + 1,
+          total: o.total + a,
+          handed: o.handed + (x['status'] == 'handed' ? a : 0),
+          held: o.held + (x['status'] == 'held' ? a : 0),
+          heldN: o.heldN + (x['status'] == 'held' ? 1 : 0),
+        );
+      }
+      final rows = sums.values.toList()..sort((a, b) => b.total.compareTo(a.total));
+      String m(double v) => v.toStringAsFixed(2);
+      final tot = rows.fold<double>(0, (s, r) => s + r.total);
+      final totH = rows.fold<double>(0, (s, r) => s + r.handed);
+      final totHeld = rows.fold<double>(0, (s, r) => s + r.held);
+      final totN = rows.fold<int>(0, (s, r) => s + r.n);
+      TableRow trow(List<String> c, {bool bold = false, VoidCallback? onTap}) => TableRow(children: [
+            for (final t in c)
+              InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 3),
+                  child: Text(t,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+                          color: DawadiyaColors.text)),
+                ),
+              ),
+          ]);
+      final summary = GlassCard(
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('الملخص — ${month == null ? '$year' : '${kArabicMonthNames[month - 1]} $year'}',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: DawadiyaColors.text)),
+          const SizedBox(height: 6),
+          Table(
+            border: TableBorder.symmetric(
+                inside: BorderSide(color: DawadiyaColors.muted.withOpacity(0.25))),
+            columnWidths: const {0: FlexColumnWidth(1.5)},
+            children: [
+              trow(['المحصّل', 'العمليات', 'الإجمالي', 'انسلّم', 'باقي عنده'], bold: true),
+              for (final r in rows)
+                trow([r.name, '${r.n}', m(r.total), m(r.handed), m(r.held)],
+                    onTap: mine ? null : () => setLocal(() => _colCollector = r.user)),
+              if (rows.length > 1)
+                trow(['المجموع', '$totN', m(tot), m(totH), m(totHeld)], bold: true),
+            ],
+          ),
+          if (rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text('ما فيه تحصيل في هذي الفترة',
+                  textAlign: TextAlign.center, style: TextStyle(color: DawadiyaColors.muted)),
+            ),
+          if (!mine && rows.length > 1 && _colCollector == null)
+            Text('اضغط على اسم المحصّل عشان تشوف عملياته بس',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: DawadiyaColors.muted)),
+        ]),
+      );
+
+      // ---------------- القائمة (بعد فلتر الحالة والبحث)
+      final q = search.toLowerCase();
+      final list = items!.where((x) {
+        if (_colStatus != 'all' && x['status'] != _colStatus) return false;
+        if (q.isEmpty) return true;
+        return '${x['clientName']}'.toLowerCase().contains(q) || '${x['meterNumber']}'.contains(q);
+      }).toList();
+      final pick = rows.where((r) => r.user == _colCollector).toList();
+      final selected = _colCollector == null || pick.isEmpty ? null : pick.first;
+
       return RefreshIndicator(
         onRefresh: load,
         child: ListView(
           padding: const EdgeInsets.all(14),
           children: [
+            filters,
+            const SizedBox(height: 10),
             if (busy) const LinearProgressIndicator(),
-            if (groups.isEmpty)
-              _custodyMessage(Icons.check_circle_outline, 'ما فيه مبالغ عند أي محصّل ✅'),
-            for (final g in groups.entries) ...[
-              () {
-                final list = g.value;
-                final first = list.first;
-                final total = list.fold<double>(0, (s, x) => s + ((x['amount'] as num?) ?? 0).toDouble());
-                final oldest = list
-                    .map((x) => DateTime.tryParse('${x['at']}') ?? now)
-                    .reduce((a, b) => a.isBefore(b) ? a : b);
-                final days = now.difference(oldest.toUtc()).inDays;
-                final name = '${first['collectorName']}';
-                return GlassCard(
-                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(children: [
-                        const Icon(Icons.badge_outlined, color: DawadiyaColors.blue),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(name,
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w900, fontSize: 16, color: DawadiyaColors.text)),
-                        ),
-                        Text('${total.toStringAsFixed(2)} ر.ي',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w900, fontSize: 17, color: _cashGreen)),
-                      ]),
-                      Text(
-                        '${list.length} عملية • أقدمها من ${days == 0 ? 'اليوم' : '$days يوم'}'
-                        '${days >= 3 ? ' ⚠️ تأخر التسليم' : ''}',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            color: days >= 3 ? DawadiyaColors.danger : DawadiyaColors.muted),
-                      ),
-                      const Divider(),
-                      for (final x in list)
-                        _custodyRow(x,
-                            trailing: IconButton(
-                              tooltip: 'إلغاء مبلغ غلط',
-                              icon: const Icon(Icons.undo, size: 20, color: DawadiyaColors.danger),
-                              onPressed: busy ? null : () => cancel(x),
-                            )),
-                      const SizedBox(height: 6),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(backgroundColor: _cashGreen),
-                        onPressed: busy
-                            ? null
-                            : () => handOver('${first['collector']}', '${first['collectorRole']}',
-                                name, total, list.length),
-                        icon: const Icon(Icons.how_to_reg),
-                        label: const Text('استلمت المبلغ كامل منه'),
-                      ),
-                    ],
-                  ),
-                );
-              }(),
+            summary,
+            if (!mine && selected != null && selected.held > 0) ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _cashGreen, padding: const EdgeInsets.all(14)),
+                onPressed: busy
+                    ? null
+                    : () => handOver(selected.user, selected.role, selected.name, selected.held,
+                        selected.heldN),
+                icon: const Icon(Icons.how_to_reg),
+                label: Text('استلمت ${m(selected.held)} ر.ي كامل من ${selected.name}'),
+              ),
               const SizedBox(height: 10),
             ],
-            if (done.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              const Text('آخر 30 يوم (مستلمة أو ملغاة)',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
+            Text('العمليات (${list.length})',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            if (list.isEmpty)
+              _custodyMessage(Icons.inbox_outlined, 'ما فيه عمليات بهذي الفلاتر')
+            else
               GlassCard(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
                 child: Column(children: [
-                  for (final x in done)
-                    _custodyRow({
-                      ...x,
-                      'clientName': '${x['clientName']} (${x['collectorName']})',
-                    })
+                  for (final x in list)
+                    _custodyRow(
+                      mine ? x : {...x, 'clientName': '${x['clientName']} • ${x['collectorName']}'},
+                      trailing: !mine && x['status'] == 'held'
+                          ? IconButton(
+                              tooltip: 'إلغاء مبلغ غلط',
+                              icon: const Icon(Icons.undo, size: 20, color: DawadiyaColors.danger),
+                              onPressed: busy ? null : () => cancel(x),
+                            )
+                          : null,
+                    ),
                 ]),
               ),
-            ],
           ],
         ),
       );

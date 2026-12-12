@@ -115,8 +115,8 @@ class DawadiyaApiClient {
   }
 
   /// بيانات تجريبية (للمالك): يبدأ التوليد في السيرفر
-  Future<ApiResponse> demoSeed(int count, String password) =>
-      _send('POST', '/api/demo/seed', body: {'count': count, 'password': password});
+  Future<ApiResponse> demoSeed(int count, String password, {String pin = ''}) =>
+      _send('POST', '/api/demo/seed', body: {'count': count, 'password': password, 'pin': pin});
 
   Future<ApiResponse> demoStatus() => _send('GET', '/api/demo/status');
 
@@ -198,8 +198,22 @@ class DawadiyaApiClient {
         if (q.trim().isNotEmpty) 'q': q.trim(),
       });
   /// العُهد: مبالغ استلمها المحصّلين من العملاء
-  Future<ApiResponse> custody({bool mine = false}) =>
-      _send('GET', '/api/custody${mine ? '?mine=1' : ''}');
+  Future<ApiResponse> custody({
+    bool mine = false,
+    String meterId = '',
+    String collector = '',
+    DateTime? from,
+    DateTime? to,
+  }) {
+    final q = <String, String>{
+      if (mine) 'mine': '1',
+      if (meterId.isNotEmpty) 'meterId': meterId,
+      if (collector.isNotEmpty) 'collector': collector,
+      if (from != null) 'from': from.toUtc().toIso8601String(),
+      if (to != null) 'to': to.toUtc().toIso8601String(),
+    };
+    return _send('GET', '/api/custody', query: q.isEmpty ? null : q);
+  }
   Future<ApiResponse> verifyEvents() => _send('GET', '/api/events/verify');
 
   Future<List<int>?> depositImage(String id) async {

@@ -105,7 +105,7 @@ extension ReportsApi on DawadiyaApi {
         known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-          if (m.clientName.trim() == name &&
+          if (normalizeArabicName(m.clientName) == normalizeArabicName(name) &&
               m.recoveryCode.isNotEmpty &&
               PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) {
             meter = m;
@@ -618,6 +618,14 @@ extension ReportsApi on DawadiyaApi {
     final p = (b['password'] ?? '').toString();
     if (!PasswordSecurityUtil.verifyPassword(p, store.adminPassword)) {
       throw ApiError(403, 'كلمة مرور المالك غير صحيحة.');
+    }
+    // العمليات الخطيرة (مسح، حذف نهائي، بيانات تجريبية) تحتاج رمز التحقق كمان:
+    // الجوال الموثّق ما يطلب الرمز في الدخول، فهنا الحماية الثانية
+    if (store.adminTwoFactorEnabled &&
+        store.adminTwoFactorPin.isNotEmpty &&
+        !PasswordSecurityUtil.verifyPassword(
+            (b['pin'] ?? '').toString().trim(), store.adminTwoFactorPin)) {
+      throw ApiError(403, 'رمز التحقق (PIN) غير صحيح.');
     }
   }
 }

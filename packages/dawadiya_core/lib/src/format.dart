@@ -181,3 +181,18 @@ bool isStrongPassword(String password) {
   final hasDigit = RegExp(r'[0-9]').hasMatch(password);
   return hasLetter && hasDigit;
 }
+
+/// كلمة المرور المؤقتة الافتراضية للعميل الجديد (يغيّرها إجبارياً أول دخول)
+const String kDefaultClientTempPassword = '1111';
+
+/// توحيد الاسم العربي للمقارنة في دخول العميل: الحروف المتشابهة بس
+/// (ى/ي، ة/ه، أ/إ/آ/ا، التشكيل والتطويل والمسافات). أي حرف ثاني يبقى مختلف.
+String normalizeArabicName(String s) {
+  var t = s.trim();
+  t = t.replaceAll(RegExp('[\u064B-\u0652\u0670\u0640]'), '');
+  t = t.replaceAll(RegExp('[أإآٱ]'), 'ا');
+  t = t.replaceAll('ى', 'ي');
+  t = t.replaceAll('ة', 'ه');
+  t = t.replaceAll(RegExp(r'\s+'), ' ');
+  return t.toLowerCase();
+}

@@ -167,7 +167,8 @@ extension AuthApi on DawadiyaApi {
           // العميل المؤرشف يدخل عادي: يشوف فواتيره ويشحن ويسدد (الأرشفة تشيله من المحصّل بس)
           // كلمة المرور تنفحص دايماً (حتى لو الاسم غلط) عشان الوقت ما يكشف صحة الاسم
           final pwOk = PasswordSecurityUtil.verifyPassword(password, m.password);
-          if (m.clientName.trim() == name && pwOk) {
+          // الاسم يتسامح بالحروف المتشابهة بس (ى/ي، ة/ه، أ/ا)؛ الرقم والكلمة بالضبط
+          if (normalizeArabicName(m.clientName) == normalizeArabicName(name) && pwOk) {
             role = 'client';
             displayName = m.clientName;
             meterId = m.id;

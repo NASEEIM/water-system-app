@@ -26,4 +26,13 @@ void main() {
     // 01:00 UTC = 4 الفجر
     expect(utcGreeting(DateTime.utc(2026, 12, 12, 1, 0)), 'صباح الخير');
   });
+
+  test('توحيد أسماء العملاء: الحروف المتشابهة بس', () {
+    expect(normalizeArabicName('يحيى حاج'), normalizeArabicName('يحيي  حاج'));
+    expect(normalizeArabicName('فاطمة'), normalizeArabicName('فاطمه'));
+    expect(normalizeArabicName('أحمد'), normalizeArabicName('احمد'));
+    expect(normalizeArabicName('إبراهيم'), normalizeArabicName('ابراهيم'));
+    expect(normalizeArabicName('مُحَمَّد'), normalizeArabicName('محمد'));
+    expect(normalizeArabicName('نسيم'), isNot(normalizeArabicName('مسيم')));
+  });
 }
