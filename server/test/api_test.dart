@@ -1373,6 +1373,19 @@ void main() {
     await cmd(admin, 'restore_account', {'kind': 'admin', 'username': 'gone2'}, expectStatus: 403);
     await cmd(owner, 'restore_account', {'kind': 'admin', 'username': 'gone2'});
     await login({'type': 'admin', 'username': 'gone2', 'password': 'temp-99'});
+
+    // الحذف النهائي: للمالك بس، وبعد الإقالة بس، وعملياته تبقى في السجل
+    await cmd(owner, 'delete_admin', {'username': 'gone2'}, expectStatus: 409);
+    await cmd(owner, 'dismiss_account', {'kind': 'admin', 'username': 'gone2'});
+    await cmd(admin, 'delete_admin', {'username': 'gone2'}, expectStatus: 403);
+    await cmd(owner, 'delete_admin', {'username': 'gone2'});
+    final (_, st) = await call('GET', '/api/settings', token: owner);
+    expect((st['settings']['adminAccounts'] as List).any((a) => (a as Map)['username'] == 'gone2'),
+        isFalse);
+    final ev = await pool.execute("SELECT count(*) FROM events WHERE type = 'delete_admin'");
+    expect(ev.first[0], 1);
+    // اسم المستخدم يتحرر لمسؤول جديد
+    await cmd(owner, 'delete_admin', {'username': 'gone2'}, expectStatus: 404);
   });
 
   test('المتلاعب: كلمة حالية مطلوبة، حسابات التحويل للمالك، ما فيه شهور مستقبلية، والطرد بعد تغيير الكلمة', () async {

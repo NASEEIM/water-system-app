@@ -330,6 +330,9 @@ extension CommandsApi on DawadiyaApi {
       case 'delete_staff':
         _need(c.isOwner);
         return _deleteStaff(tx, c, b);
+      case 'delete_admin':
+        _need(c.isOwner);
+        return _deleteAdmin(tx, c, b);
       case 'save_expense':
         _need(c.isAdmin);
         return _saveExpense(tx, c, b);
