@@ -531,7 +531,7 @@ void main() {
       'meterId': 'M-fin-1',
       'fields': {
         'notifications': [
-          {'id': 'fake-1', 'title': 'استلام مبلغ 💵', 'body': 'استلم المحصّل 9999', 'read': false},
+          {'id': 'fake-1', 'title': 'استلام مبلغ 💵', 'body': 'FAKE-XYZ-RECEIPT', 'read': false},
           for (final n in notes) {...n, 'body': 'معدّل', 'read': true},
         ]
       }
@@ -539,7 +539,7 @@ void main() {
     (s, j) = await call('GET', '/api/meters/M-fin-1', token: cl);
     final after = (j['meter'] as Map)['notifications'] as List;
     expect(after.length, notes.length);
-    expect(jsonEncode(after).contains('9999'), isFalse);
+    expect(jsonEncode(after).contains('FAKE-XYZ'), isFalse);
     expect(jsonEncode(after).contains('معدّل'), isFalse);
     expect(after.every((n) => (n as Map)['read'] == true), isTrue);
     // نفس الإيصال بأرقام عربية أو رموز: مكرر
