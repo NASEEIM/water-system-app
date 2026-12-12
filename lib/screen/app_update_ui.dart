@@ -11,7 +11,7 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
     if (r == null || !mounted) return;
     setState(() {});
     // نسخة نزلت من قبل بالخلفية: جاهزة للتثبيت على طول
-    if (u.hasUpdate && !u.mustUpdate && !_updatePromptShown && _session != null) {
+    if (u.hasUpdate && !u.mustUpdate && !_updatePromptShown) {
       final ready = await u.readyFile(r);
       if (ready != null && mounted) {
         _updatePromptShown = true;
@@ -21,7 +21,8 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
     }
     if (u.mustUpdate) {
       await _showForcedUpdate(r);
-    } else if (u.hasUpdate && !_updatePromptShown && _session != null) {
+    } else if (u.hasUpdate && !_updatePromptShown) {
+      // يطلع حتى في شاشة الدخول: اللي ما يقدر يدخل بنسخة قديمة يقدر يحدّث
       _updatePromptShown = true;
       final go = await showDialog<bool>(
         context: context,
