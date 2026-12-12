@@ -265,7 +265,8 @@ void main() {
     expect(s, 200, reason: '$j');
     expect(j['mustChangePassword'], isTrue);
     final client = j['token'] as String;
-    expect((await call('GET', '/api/meters/$meterId', token: client)).$1, 200);
+    // على كلمة مؤقتة: ما يشوف عداده لين يغيّرها
+    expect((await call('GET', '/api/meters/$meterId', token: client)).$1, 403);
     expect((await call('GET', '/api/meters/$meter2Id', token: client)).$1, 403);
     expect((await call('GET', '/api/meters', token: client)).$1, 403);
     await cmd(client, 'pay', {'meterId': meterId, 'amount': 1}, expectStatus: 403);
