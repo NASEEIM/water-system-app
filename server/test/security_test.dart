@@ -487,6 +487,73 @@ void main() {
     expect(none['items'], isEmpty);
   });
 
+  test('الفحص النهائي: العُهدة، حد الدين، الكلمة المؤقتة، الإشعارات، الإيصالات', () async {
+    final (as, aj) = await loginRaw({
+      'type': 'admin', 'username': 'admin', 'password': 'Admin2026x', 'pin': '5938',
+      'deviceId': 'adm-phone'
+    }, ip: '10.16.0.1');
+    expect(as, 200, reason: '$aj');
+    final admin = aj['token'] as String;
+    // المسؤول يستلم، وما يقدر يقفل عُهدته بنفسه
+    await cmd(owner, 'create_meter', {
+      'id': 'M-fin-1', 'meterNumber': '5301', 'clientName': 'عميل الفحص', 'password': '5813',
+      'openingBalance': 300
+    });
+    final got = await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 100});
+    await cmd(admin, 'hand_over_cash', {'collector': 'admin', 'collectorRole': 'admin'}, expect: 403);
+    await cmd(admin, 'cancel_cash', {'custodyId': got['custodyId'], 'reason': 'x'}, expect: 403);
+    await cmd(owner, 'hand_over_cash', {'collector': 'admin', 'collectorRole': 'admin'});
+    // أكبر من الدين: مرفوض (ما يشحن محفظة)
+    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 250}, expect: 409);
+    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 200});
+    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 1}, expect: 409);
+
+    // عميل على كلمة مؤقتة: يشوف اسمه ورقمه بس لين يغيّرها
+    final (cs, cj) = await loginRaw({
+      'type': 'client', 'meterNumber': '5301', 'clientName': 'عميل الفحص', 'password': '5813',
+      'deviceId': 'cl-fin'
+    }, ip: '10.16.0.2');
+    expect(cs, 200, reason: '$cj');
+    final cl = cj['token'] as String;
+    var (s, j) = await call('GET', '/api/meters/M-fin-1', token: cl);
+    expect(s, 403);
+    (s, j) = await call('GET', '/api/me', token: cl);
+    expect(s, 200);
+    expect((j['meter'] as Map).containsKey('openingBalance'), isFalse);
+    expect((j['meter'] as Map)['clientName'], 'عميل الفحص');
+    await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': '582047'});
+    (s, j) = await call('GET', '/api/meters/M-fin-1', token: cl);
+    expect(s, 200, reason: '$j');
+    // العميل ما يقدر يزوّر إشعار «استلام مبلغ»
+    final notes = List<Map<String, dynamic>>.from(
+        ((j['meter'] as Map)['notifications'] as List).map((e) => Map<String, dynamic>.from(e as Map)));
+    await cmd(cl, 'patch_meter', {
+      'meterId': 'M-fin-1',
+      'fields': {
+        'notifications': [
+          {'id': 'fake-1', 'title': 'استلام مبلغ 💵', 'body': 'استلم المحصّل 9999', 'read': false},
+          for (final n in notes) {...n, 'body': 'معدّل', 'read': true},
+        ]
+      }
+    });
+    (s, j) = await call('GET', '/api/meters/M-fin-1', token: cl);
+    final after = (j['meter'] as Map)['notifications'] as List;
+    expect(after.length, notes.length);
+    expect(jsonEncode(after).contains('9999'), isFalse);
+    expect(jsonEncode(after).contains('معدّل'), isFalse);
+    expect(after.every((n) => (n as Map)['read'] == true), isTrue);
+    // نفس الإيصال بأرقام عربية أو رموز: مكرر
+    await cmd(cl, 'submit_deposit', {'amount': 50, 'channel': 'جيب', 'receiptLabel': 'TX-12345'});
+    await cmd(cl, 'submit_deposit', {'amount': 50, 'channel': 'جيب', 'receiptLabel': 'tx ١٢٣٤٥'},
+        expect: 409);
+    await cmd(cl, 'submit_deposit', {'amount': 50, 'channel': 'Kuraimi', 'receiptLabel': 'TX-12345'},
+        expect: 400);
+    // قراءة فيها رقم زايد بالغلط
+    await cmd(owner, 'record_reading',
+        {'meterId': 'M-fin-1', 'month': '${kArabicMonthNames[DateTime.now().month - 1]} ${DateTime.now().year}',
+         'reading': 99999}, expect: 400);
+  });
+
   test('مسح التجارب يصفّر سجل الرقابة، والسجل يبقى سليم بعده', () async {
     // الجوال موثّق، بس المسح يحتاج رمز التحقق كمان
     final noPin = await cmd(owner, 'wipe_test_data', {'password': 'Owner2027x', 'confirm': 'مسح'},
