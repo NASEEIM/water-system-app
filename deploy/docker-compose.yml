@@ -150,8 +150,9 @@ services:
           # بين النسخ الليلية: نسخة فورية لو طلبها السيرفر (قبل مسح بيانات التجربة)
           while [ "$$(date +%s)" -lt "$$next" ]; do
             sleep 30
-            req=$$(psql -h dawadiya-db -U dawadiya -d dawadiya -tAc "DELETE FROM ops_state WHERE key = 'backup_request' RETURNING 1" 2>/dev/null)
-            [ -n "$$req" ] && backup
+            # -q: بدون سطر «DELETE 0»، والنسخة بس لو فعلاً فيه طلب
+            req=$$(psql -q -h dawadiya-db -U dawadiya -d dawadiya -tAc "DELETE FROM ops_state WHERE key = 'backup_request' RETURNING 1" 2>/dev/null | tr -d '[:space:]')
+            [ "$$req" = "1" ] && backup
           done
           backup
         done
