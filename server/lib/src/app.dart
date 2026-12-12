@@ -222,6 +222,7 @@ class DawadiyaApi {
       ..get('/api/deposits/<id>/image',
           (Request req, String id) => _guard((rq, c) => _depositImage(rq, c, id))(req))
       ..get('/api/events', _guard(_events))
+      ..post('/api/ops/report', _guard(_opsReport))
       ..get('/api/events/verify', _guard(_verify))
       ..post('/api/commands/<type>', (Request req, String type) => _guard((rq, c) => _command(rq, c, type))(req));
     return const Pipeline().addMiddleware(_errors()).addHandler(r.call);
