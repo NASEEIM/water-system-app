@@ -198,4 +198,11 @@ void main() {
     expect(t, isNot(contains('|')));
     expect(t, isNot(contains('<')));
   });
+
+  test('جدول حالة السيرفر', () {
+    final t = serverStatusMarkdown(true, DateTime.utc(2026, 12, 12, 8, 5));
+    expect(t, contains('| السيرفر | الحالة | الوقت |'));
+    expect(t, contains('| سيرفر المشروع | 🟢 شغّال | السبت 12-12-2026 الساعة 11:05 ص |'));
+    expect(serverStatusMarkdown(false, DateTime.utc(2026, 12, 12, 8, 5)), contains('🔴 متوقف'));
+  });
 }

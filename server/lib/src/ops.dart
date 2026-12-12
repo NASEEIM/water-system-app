@@ -424,7 +424,7 @@ class OpsNotifier {
     _lastEventId = r.first[0] as int;
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _pollEvents());
     _scheduleDaily();
-    unawaited(send(cfg.securityChat, '🟢 السيرفر اشتغل (${riyadhStamp(DateTime.now())})'));
+    unawaited(announceServer(true));
   }
 
   void stop() {
@@ -480,6 +480,9 @@ class OpsNotifier {
     }
     return ok;
   }
+
+  /// جدول حالة السيرفر لقناة الأمان: لما يشتغل ولما يتوقف
+  Future<bool> announceServer(bool up) => sendRich(cfg.securityChat, serverStatusMarkdown(up, DateTime.now()));
 
   String chatFor(ReportKind k) => switch (k) {
         ReportKind.daily => cfg.reportsChat.isEmpty ? cfg.securityChat : cfg.reportsChat,
@@ -639,3 +642,8 @@ class OpsNotifier {
     }
   }
 }
+
+/// | السيرفر | الحالة | الوقت |
+String serverStatusMarkdown(bool up, DateTime at) => '### 🖥️ حالة السيرفر\n\n'
+    '| السيرفر | الحالة | الوقت |\n|---|---|---|\n'
+    '| سيرفر المشروع | ${up ? '🟢 شغّال' : '🔴 متوقف'} | ${riyadhStamp(at)} |';
