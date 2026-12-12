@@ -193,7 +193,6 @@ String normalizeArabicName(String s) {
   t = t.replaceAll(RegExp('[أإآٱ]'), 'ا');
   t = t.replaceAll('ى', 'ي');
   t = t.replaceAll('ة', 'ه');
-  t = t.replaceAll('ؤ', 'و').replaceAll('ئ', 'ي');
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t.toLowerCase();
 }
