@@ -86,7 +86,13 @@ void main() {
     final cr = await client.login(
         type: 'client', meterNumber: '501', clientName: 'أحمد', password: '4321');
     expect(cr.ok, isTrue, reason: cr.error);
-    final me = await client.me();
+    // على كلمة مؤقتة: الاسم والرقم بس، وبعد التغيير يشوف كل شي
+    var me = await client.me();
+    expect((me.body['meter'] as Map).containsKey('walletBalance'), isFalse);
+    final pw = await client.command(
+        'change_password', {'oldPassword': '4321', 'newPassword': '582047'}, opId: 'op-e2e-pw-1');
+    expect(pw.ok, isTrue, reason: pw.error);
+    me = await client.me();
     expect((me.body['meter'] as Map)['walletBalance'], 50);
   });
 

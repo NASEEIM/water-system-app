@@ -26,8 +26,31 @@ extension AuthApi on DawadiyaApi {
           return {'locked': true, 'minutes': dl.remainingLock.inMinutes + 1, 'device': true};
         }
       }
-      // قفل على الشبكة: محاولات كثيرة خلال ساعة
-      if (ip.isNotEmpty) {
+      // جهاز سبق ودخل منه نفس الحساب بنجاح: محاولات المهاجم على الحساب أو الشبكة
+      // ما تقفله عن صاحبه (يبقى قفل الجهاز نفسه)
+      var trusted = false;
+      final wantUser = type == 'client'
+          ? (b['meterNumber'] ?? '').toString().trim()
+          : (b['username'] ?? '').toString().trim();
+      final wantRoles = switch (type) {
+        'admin' => ['owner', 'admin'],
+        'staff' => ['staff'],
+        'client' => ['client'],
+        _ => <String>[],
+      };
+      if (wantRoles.isNotEmpty && deviceId.isNotEmpty && wantUser.isNotEmpty) {
+        final t = await tx.execute(
+          Sql.named('''
+            SELECT 1 FROM sessions WHERE lower(username) = lower(@u) AND device_id = @d
+            AND role = ANY(@roles) LIMIT 1
+          '''),
+          parameters: {'u': wantUser, 'd': deviceId, 'roles': TypedValue(Type.textArray, wantRoles)},
+        );
+        trusted = t.isNotEmpty;
+      }
+      // قفل على الشبكة: محاولات كثيرة خلال ساعة. ما يقفل جهاز صاحب الحساب
+      // (في اليمن ناس كثير يطلعون من نفس عنوان الشبكة)
+      if (ip.isNotEmpty && !trusted) {
         final n = await tx.execute(
           Sql.named("SELECT count(*) FROM login_failures WHERE ip = @ip AND at > now() - interval '1 hour'"),
           parameters: {'ip': ip},
@@ -35,20 +58,6 @@ extension AuthApi on DawadiyaApi {
         if ((n.first[0] as int) >= ipFailLimit) {
           return {'locked': true, 'minutes': 60, 'network': true};
         }
-      }
-      // جهاز سبق ودخل منه نفس الحساب بنجاح: محاولات المهاجم على الحساب ما تقفله
-      // عن صاحبه (يبقى قفل الجهاز والشبكة)
-      var trusted = false;
-      final wantUser = (b['username'] ?? '').toString().trim();
-      if ((type == 'admin' || type == 'staff') && deviceId.isNotEmpty && wantUser.isNotEmpty) {
-        final t = await tx.execute(
-          Sql.named('''
-            SELECT 1 FROM sessions WHERE lower(username) = lower(@u) AND device_id = @d
-            AND role IN ('owner','admin','staff') LIMIT 1
-          '''),
-          parameters: {'u': wantUser, 'd': deviceId},
-        );
-        trusted = t.isNotEmpty;
       }
       var known = false;
       String lockKey;
@@ -304,12 +313,14 @@ extension AuthApi on DawadiyaApi {
       }
       await tx.execute(
         Sql.named('''
-          INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip)
-          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip)
+          INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip,
+            must_change)
+          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip, @mc)
         '''),
         parameters: {
           'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String(),
           'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
+          'mc': meter != null && !meter.passwordChanged,
         },
       );
       String? newTrust;
@@ -503,7 +514,13 @@ extension AuthApi on DawadiyaApi {
     };
     if (c.isClient && c.meterId != null) {
       final m = await _loadMeter(pool, c.meterId!);
-      out['meter'] = _publicMeter(m.toJson());
+      // على كلمة مؤقتة: الاسم والرقم بس، لين يغيّر الكلمة
+      out['meter'] = req.context['mustChange'] == true
+          ? {
+              'id': m.id, 'meterNumber': m.meterNumber, 'meterUsername': m.meterUsername,
+              'clientName': m.clientName, 'passwordChanged': false,
+            }
+          : _publicMeter(m.toJson());
     }
     return _json(out);
   }

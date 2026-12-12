@@ -80,6 +80,22 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
     return null;
   }
 
+  /// متوسط استهلاك العميل في آخر 3 شهور مقروءة قبل [month] (null لو ما فيه)
+  double? _typicalConsumption(MeterRecord meter, String month) {
+    final months = MeterRecord.sortMonthsChronologically(
+            meter.monthCurrentReadings.keys.where((k) => k != month).toList())
+        .reversed
+        .take(3)
+        .toList();
+    final vals = <double>[
+      for (final k in months)
+        if ((meter.monthCurrentReadings[k] ?? 0) > 0)
+          meter.consumptionForMonth(k, meter.monthCurrentReadings[k]!)
+    ];
+    if (vals.isEmpty) return null;
+    return vals.reduce((a, b) => a + b) / vals.length;
+  }
+
   Future<void> _openStaffReadingScreen(
       SessionInfo session, MeterRecord meter, String month) async {
     final left = _sync?.offlineLeft;
@@ -109,6 +125,7 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
           // خانة المبلغ الثابتة (مع القراءة أو بعدها)
           onCollect: (_sync?.loggedIn ?? false) ? (amount) => _collectCashFor(meter, amount) : null,
           loadCollectedToday: () => _collectedTodayFor(meter),
+          typicalConsumption: _typicalConsumption(meter, month),
         ),
       ),
     );

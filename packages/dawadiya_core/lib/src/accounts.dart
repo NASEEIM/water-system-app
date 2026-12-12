@@ -85,7 +85,8 @@ class PasswordSecurityUtil {
       final parts = stored.substring(_v2Prefix.length).split('\$');
       if (parts.length != 3) return false;
       final iters = int.tryParse(parts[0]) ?? 0;
-      if (iters <= 0) return false;
+      // عدد تكرارات خيالي في بصمة مزوّرة يوقّف السيرفر: نرفضه
+      if (iters <= 0 || iters > 200000) return false;
       final dk = _pbkdf2(utf8.encode(plainPassword), base64Decode(parts[1]), iters);
       return _constantTimeEquals(base64Encode(dk), parts[2]);
     }

@@ -82,7 +82,14 @@ String _clock(DateTime utc) {
 
 /// داخل خانة الجدول: بدون | ولا أسطر
 String _cell(Object? v) {
-  final t = '${v ?? ''}'.replaceAll('|', '¦').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+  final t = '${v ?? ''}'
+      .replaceAll('|', '¦')
+      .replaceAll(RegExp(r'[\r\n]+'), ' ')
+      // نص من المستخدمين ما يصير رابط أو تنسيق في تيليجرام
+      // (روابط [..](..) ووسوم <..> وكود `..`): نبدّل الرموز بشبيهاتها
+      .replaceAll('[', '［').replaceAll(']', '］')
+      .replaceAll('<', '‹').replaceAll('>', '›').replaceAll('`', 'ˋ')
+      .trim();
   return t.isEmpty ? '-' : t;
 }
 

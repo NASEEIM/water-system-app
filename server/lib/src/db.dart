@@ -240,6 +240,8 @@ const List<String> kMigrations = [
   "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ NOT NULL DEFAULT now()',
+  // عميل على كلمة مؤقتة (مثل 1111): ما يشوف بياناته لين يغيّرها
+  'ALTER TABLE sessions ADD COLUMN IF NOT EXISTS must_change BOOLEAN NOT NULL DEFAULT false',
   // محاولات الدخول الفاشلة (للقفل على الجهاز والشبكة، وللعرض للمالك)
   '''
   CREATE TABLE IF NOT EXISTS login_failures (

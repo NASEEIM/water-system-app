@@ -98,6 +98,9 @@ class DawadiyaApi {
   /// لحسابات الإدارة والمحصّلين لازم تتغير. (الاختبارات القديمة تشتغل بدونه)
   final bool strictAuth;
 
+  /// تحميلات التطبيق الشغّالة الحين (حد للذاكرة والشبكة)
+  int _activeDownloads = 0;
+
   /// أغلاط الكلمة الحالية في «تغيير كلمة المرور» لكل جلسة
   final Map<String, int> _pwGuesses = {};
 
@@ -249,7 +252,7 @@ class DawadiyaApi {
       if (claims == null) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
       final s = await pool.execute(
         Sql.named('''
-          SELECT last_seen < now() - interval '1 minute' FROM sessions
+          SELECT last_seen < now() - interval '1 minute', must_change FROM sessions
           WHERE id = @id AND NOT revoked AND expires_at > now()
         '''),
         parameters: {'id': claims.sessionId},
@@ -260,6 +263,13 @@ class DawadiyaApi {
           Sql.named('UPDATE sessions SET last_seen = now() WHERE id = @id'),
           parameters: {'id': claims.sessionId},
         );
+      }
+      // عميل على كلمة مؤقتة: ما يوصل لبياناته لين يغيّرها
+      if (s.first[1] == true && claims.isClient) {
+        if (!_mustChangeAllowed.contains(req.url.path)) {
+          throw ApiError(403, 'غيّر كلمة المرور المؤقتة أولاً.');
+        }
+        return h(req.change(context: {'mustChange': true}), claims);
       }
       return h(req, claims);
     };
@@ -362,6 +372,12 @@ Map<String, dynamic> _storeDoc(DawadiyaStore s) {
 // ---------------------------------------------------------------- routing
 
 const _maxBody = 600 * 1024;
+
+/// المسموح للعميل وهو على كلمة مؤقتة (قبل ما يغيّرها)
+const _mustChangeAllowed = {
+  'api/me', 'api/settings', 'api/changes', 'api/announcements', 'api/auth/logout',
+  'api/commands/change_password',
+};
 
 Map<String, dynamic> _publicMeter(Map<String, dynamic> doc) {
   final d = Map<String, dynamic>.from(doc);

@@ -265,7 +265,8 @@ void main() {
     expect(s, 200, reason: '$j');
     expect(j['mustChangePassword'], isTrue);
     final client = j['token'] as String;
-    expect((await call('GET', '/api/meters/$meterId', token: client)).$1, 200);
+    // على كلمة مؤقتة: ما يشوف عداده لين يغيّرها
+    expect((await call('GET', '/api/meters/$meterId', token: client)).$1, 403);
     expect((await call('GET', '/api/meters/$meter2Id', token: client)).$1, 403);
     expect((await call('GET', '/api/meters', token: client)).$1, 403);
     await cmd(client, 'pay', {'meterId': meterId, 'amount': 1}, expectStatus: 403);
@@ -1065,8 +1066,10 @@ void main() {
         {'meterNumber': '9201', 'clientName': 'مساعد1', 'password': '5813'});
     await cmd(admin, 'create_meter',
         {'meterNumber': '9202', 'clientName': 'سري2', 'password': '5813'});
-    final cl = await login(
+    var cl = await login(
         {'type': 'client', 'meterNumber': '9201', 'clientName': 'مساعد1', 'password': '5813'});
+    // يغيّر الكلمة المؤقتة أول (قبلها ما يوصل لبياناته ولا للمساعد)
+    await cmd(cl, 'change_password', {'oldPassword': '5813', 'newPassword': '582047'});
 
     // الإدارة: أداة البحث تشتغل والجواب يرجع
     var (s, j) = await ask(admin, 'وين عداد 9201؟');
@@ -1413,15 +1416,15 @@ void main() {
     final fresh = await cmd(admin, 'create_meter',
         {'meterNumber': '7701', 'clientName': 'قراءة', 'password': '7731'});
     final rid = fresh['meter']['id'] as String;
-    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50000});
-    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50020},
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 500});
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 520},
         expectStatus: 409);
-    await cmd(admin, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50010},
+    await cmd(admin, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 510},
         expectStatus: 409);
-    await cmd(owner, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 50010},
+    await cmd(owner, 'record_reading', {'meterId': rid, 'month': 'نوفمبر 2026', 'reading': 510},
         expectStatus: 409);
     // الشهر الجديد عادي
-    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'ديسمبر 2026', 'reading': 50100});
+    await cmd(ali, 'record_reading', {'meterId': rid, 'month': 'ديسمبر 2026', 'reading': 600});
     // المالك يغيّر كلمة محصّل: جلساته تنقفل
     await cmd(owner, 'save_staff', {
       'staff': {'name': 'مطرود', 'employeeNumber': '78', 'username': 'kicky', 'password': '7392', 'phone': '', 'isActive': true}
@@ -1454,11 +1457,12 @@ void main() {
     expect(j['meter'], isNotNull);
     await cmd(admin, 'record_reading', {'meterId': 'M-arc-1', 'month': jan, 'reading': 10});
     final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    await cmd(cl, 'change_password', {'oldPassword': '6142', 'newPassword': '582047'});
 
     await cmd(admin, 'archive_meter', {'meterId': 'M-arc-1'});
     // العميل ما ينطرد، ويقدر يدخل من جديد ويشوف عداده
     expect((await call('GET', '/api/me', token: cl)).$1, 200);
-    final cl2 = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    final cl2 = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '582047'});
     expect((await call('GET', '/api/meters/M-arc-1', token: cl2)).$1, 200);
     // الإدارة تقدر تسجل سداده
     await cmd(admin, 'pay', {'meterId': 'M-arc-1', 'amount': 5});
@@ -1474,7 +1478,7 @@ void main() {
   });
 
   test('التنبيه المجدول ما يطلع للعميل قبل وقته', () async {
-    final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '6142'});
+    final cl = await login({'type': 'client', 'meterNumber': '8101', 'clientName': 'مؤرشف', 'password': '582047'});
     final later = DateTime.now().toUtc().add(const Duration(hours: 3)).toIso8601String();
     await cmd(admin, 'save_announcement', {
       'announcement': {
