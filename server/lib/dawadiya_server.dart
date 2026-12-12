@@ -3,3 +3,4 @@ export 'src/auth.dart';
 export 'src/db.dart';
 export 'src/assistant.dart';
 export 'src/ops.dart';
+export 'src/update_mirror.dart';
