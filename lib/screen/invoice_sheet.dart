@@ -36,24 +36,46 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     // بنفس حجمها بدل ما تتصغّر وتصير ما تنقرأ.
     bool wrap = false,
   }) {
-    final t = Text(
-      text,
-      textAlign: TextAlign.center,
-      maxLines: wrap ? 3 : 2,
-      softWrap: true,
-      style: TextStyle(
-        fontSize: fontSize,
-        height: 1.15,
-        fontWeight: weight ?? (isHeader ? FontWeight.bold : FontWeight.w700),
-        color: textColor ??
-            (isHeader ? const Color(0xFF0F2D52) : Colors.black),
-      ),
+    final style = TextStyle(
+      fontSize: fontSize,
+      height: 1.15,
+      fontWeight: weight ?? (isHeader ? FontWeight.bold : FontWeight.w700),
+      color: textColor ?? (isHeader ? const Color(0xFF0F2D52) : Colors.black),
     );
     return Container(
       alignment: align,
       padding: padding,
       color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
-      child: wrap ? t : FittedBox(fit: BoxFit.scaleDown, child: t),
+      child: LayoutBuilder(builder: (context, c) {
+        // الكلمة ما تنقسم أبداً: النص ينزل سطر بين الكلمات (سطرين بالكثير)،
+        // ولو ما وسع يتصغّر كله شوي بدل ما تتقطع الكلمة.
+        double w(String t) {
+          final tp = TextPainter(
+            text: TextSpan(text: t, style: style),
+            textDirection: TextDirection.rtl,
+            maxLines: 1,
+          )..layout();
+          return tp.width + 1;
+        }
+        final words = text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty);
+        var longest = 0.0;
+        for (final x in words) {
+          final ww = w(x);
+          if (ww > longest) longest = ww;
+        }
+        final full = w(text);
+        final avail = c.maxWidth.isFinite && c.maxWidth > 0 ? c.maxWidth : full;
+        var box = avail;
+        if (longest > box) box = longest;
+        if (full / 2 > box) box = full / 2 + longest / 2;
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: box,
+            child: Text(text, textAlign: TextAlign.center, softWrap: true, style: style),
+          ),
+        );
+      }),
     );
   }
 
