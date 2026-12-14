@@ -39,7 +39,10 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
     final r = await sync.sendNowResult('collect_cash', body);
     if (r.error != null) return r.error;
     final held = (r.body['heldTotal'] as num?)?.toDouble() ?? 0;
-    _showSnack('تم ✅ استلمت ${amount.toStringAsFixed(2)} ر.ي. اللي معك الحين: ${held.toStringAsFixed(2)} ر.ي');
+    final toWallet = (r.body['toWallet'] as num?)?.toDouble() ?? 0;
+    _showSnack('تم ✅ استلمت ${amount.toStringAsFixed(2)} ر.ي'
+        '${toWallet > 0 ? ' (منها ${toWallet.toStringAsFixed(2)} زيادة راحت لمحفظة العميل)' : ''}. '
+        'اللي معك الحين: ${held.toStringAsFixed(2)} ر.ي');
     if (mounted) setState(() {});
     return null;
   }
@@ -121,6 +124,7 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
                       child: Text(
                         'متأكد إنك استلمت ${confirmed!.toStringAsFixed(2)} ر.ي من ${meter.clientName}؟\n\n'
                         '• المبلغ بينقص من دين العميل فوراً، ويوصله إشعار.\n'
+                        '${confirmed! > meter.totalUnpaidAmount + 0.009 ? '• عليه ${meter.totalUnpaidAmount.toStringAsFixed(2)} بس، والزيادة ${(confirmed! - meter.totalUnpaidAmount).toStringAsFixed(2)} تروح لمحفظته.\n' : ''}'
                         '• المبلغ بيبقى عندك (عُهدة) لين تسلّمه للإدارة.\n'
                         '• بعد الحفظ ما تقدر تعدّله، التصحيح من الإدارة بس.',
                         style: const TextStyle(fontSize: 13.5, height: 1.5),
@@ -180,7 +184,9 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
                         }
                         Navigator.pop(ctx);
                         final held = (r.body['heldTotal'] as num?)?.toDouble() ?? 0;
-                        _showSnack('تم ✅ استلمت ${confirmed!.toStringAsFixed(2)} ر.ي. '
+                        final toWallet = (r.body['toWallet'] as num?)?.toDouble() ?? 0;
+                        _showSnack('تم ✅ استلمت ${confirmed!.toStringAsFixed(2)} ر.ي'
+                            '${toWallet > 0 ? ' (منها ${toWallet.toStringAsFixed(2)} زيادة راحت لمحفظة العميل)' : ''}. '
                             'اللي عندك الحين: ${held.toStringAsFixed(2)} ر.ي');
                         if (mounted) setState(() {});
                       },
@@ -214,6 +220,7 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
           style: TextStyle(fontWeight: FontWeight.bold, color: DawadiyaColors.text)),
       subtitle: Text(
         '${_custodyWhen(x['at'])} • $label'
+        '${((x['toWallet'] as num?) ?? 0) > 0 ? '\n💰 منها ${((x['toWallet'] as num?) ?? 0).toStringAsFixed(2)} زيادة لمحفظة العميل' : ''}'
         '${'${x['note'] ?? ''}'.isEmpty ? '' : '\n${x['note']}'}',
         style: TextStyle(fontSize: 12, color: DawadiyaColors.muted),
       ),

@@ -188,12 +188,6 @@ extension _InvoiceDialogPart on _DawadiyaControllerScreenState {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    SwitchListTile(
-                      value: warning,
-                      onChanged: (v) => setLocal(() => warning = v),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('إظهار عبارة: إنذار فصل الخدمة'),
-                    ),
                     FilledButton.icon(
                       onPressed: () async {
                         meter.accountNumber = accCtrl.text.trim();

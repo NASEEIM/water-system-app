@@ -57,6 +57,7 @@ extension _StaffWorkspacePart on _DawadiyaControllerScreenState {
           ? session.staffAccount!.name.trim()
           : session.displayName,
       collectorPhone: session.staffAccount?.phone ?? '',
+      warnThreshold: _store.debtAlertEnabled ? _store.debtAlertThreshold : 0,
     );
     if (err != null) return err;
     _sync?.send('record_reading', {'meterId': meter.id, 'month': month, 'reading': value},

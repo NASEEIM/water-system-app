@@ -567,9 +567,9 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
           ),
           SettingsTile(
             icon: Icons.notification_important_outlined,
-            title: 'تنبيه المديونية بالفاتورة',
+            title: 'حد إنذار الفصل',
             subtitle: _store.debtAlertEnabled
-                ? 'مفعّل — يظهر عند ${_store.debtAlertThreshold.toStringAsFixed(0)} ر.ي فأكثر'
+                ? 'مفعّل — إذا المتأخرات ${_store.debtAlertThreshold.toStringAsFixed(0)} ر.ي فأكثر'
                 : 'معطّل — اضغط للإعداد',
             onTap: () async {
               await _editDebtAlert();
@@ -683,7 +683,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          title: const Text('تنبيه المديونية بالفاتورة'),
+          title: const Text('حد إنذار الفصل'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -692,13 +692,13 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
                   contentPadding: EdgeInsets.zero,
                   value: enabled,
                   onChanged: (v) => setD(() => enabled = v),
-                  title: const Text('تفعيل التنبيه التلقائي'),
+                  title: const Text('تفعيل إنذار الفصل'),
                 ),
                 TextField(
                   controller: textCtrl,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                      labelText: 'نص التنبيه', border: OutlineInputBorder()),
+                      labelText: 'نص الإنذار (يظهر في ملاحظات الفاتورة)', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -706,12 +706,12 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
                   keyboardType: TextInputType.number,
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: const InputDecoration(
-                      labelText: 'يظهر عندما يصل المستحق إلى (ر.ي)',
+                      labelText: 'يظهر إذا المتأخرات وصلت (ر.ي)',
                       border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                    'يظهر في فاتورة العميل تلقائياً إذا وصل ما عليه لهذا المبلغ، ويختفي إذا سدّد ونزل عنه.',
+                    '«إنذار فصل الخدمة» يطلع في الفاتورة يوم صدورها إذا متأخرات العميل (من الفواتير السابقة) وصلت هذا المبلغ. يُحفظ مع الفاتورة، ويختفي منها إذا سدّد كل اللي عليه.',
                     style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
               ],
             ),
@@ -730,7 +730,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
     if (ok != true) return;
     final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
     if (enabled && (amount <= 0 || textCtrl.text.trim().isEmpty)) {
-      _showSnack('اكتب نص التنبيه ومبلغاً أكبر من صفر.', isError: true);
+      _showSnack('اكتب نص الإنذار ومبلغاً أكبر من صفر.', isError: true);
       return;
     }
     _store.debtAlertEnabled = enabled;
@@ -739,14 +739,14 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
     _addLog(
       category: 'general',
       monthKey: _selectedMonthFilter,
-      title: 'إعداد تنبيه المديونية',
+      title: 'إعداد حد إنذار الفصل',
       details: enabled
           ? 'مفعّل عند ${_store.debtAlertThreshold.toStringAsFixed(0)} ر.ي: ${_store.debtAlertText}'
-          : 'تم تعطيل تنبيه المديونية التلقائي.',
+          : 'تم تعطيل إنذار الفصل.',
       actor: _session != null ? _actorLabel(_session!) : 'المسؤول',
     );
     await _saveStore();
-    _showSnack('تم حفظ تنبيه المديونية.');
+    _showSnack('تم حفظ حد إنذار الفصل.');
   }
 
   Future<void> _editInvoicePhones() async {

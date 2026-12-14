@@ -32,27 +32,28 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     FontWeight? weight,
     EdgeInsets padding =
         const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+    // الأرقام تتصغّر لو ضاقت الخانة؛ النصوص (الاسم، المربع...) تنزل سطر
+    // بنفس حجمها بدل ما تتصغّر وتصير ما تنقرأ.
+    bool wrap = false,
   }) {
+    final t = Text(
+      text,
+      textAlign: TextAlign.center,
+      maxLines: wrap ? 3 : 2,
+      softWrap: true,
+      style: TextStyle(
+        fontSize: fontSize,
+        height: 1.15,
+        fontWeight: weight ?? (isHeader ? FontWeight.bold : FontWeight.w700),
+        color: textColor ??
+            (isHeader ? const Color(0xFF0F2D52) : Colors.black),
+      ),
+    );
     return Container(
       alignment: align,
       padding: padding,
       color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          text,
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          softWrap: true,
-          style: TextStyle(
-            fontSize: fontSize,
-            fontWeight:
-                weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
-            color: textColor ??
-                (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
-          ),
-        ),
-      ),
+      child: wrap ? t : FittedBox(fit: BoxFit.scaleDown, child: t),
     );
   }
 
@@ -90,14 +91,18 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
             : riyalsToHalalas(consumption * unitPrice);
     final int subFeeHalalas = riyalsToHalalas(meter.monthSubFee(monthLabel));
     final int otherFeeHalalas = riyalsToHalalas(meter.monthOtherFee(monthLabel));
-    // المتأخرات والمدفوعات تُحسب تلقائياً من السجلات (لا إدخال يدوي)
-    final int arrearsHalalas =
-        riyalsToHalalas(meter.arrearsBefore(monthLabel));
-    final int grandTotalHalalas =
-        consumptionCostHalalas + subFeeHalalas + otherFeeHalalas + arrearsHalalas;
-    final int balanceDueHalalas =
-        riyalsToHalalas(meter.remainingForMonth(monthLabel)) + arrearsHalalas;
-    final int paidValHalalas = grandTotalHalalas - balanceDueHalalas;
+    // كشف حساب متراكم مثل الفاتورة الورقية: الأرقام كما صدرت الفاتورة
+    // المتأخرات = ما عليه قبل هذا الشهر، المدفوعات السابقة = ما دفعه من
+    // الفاتورة اللي قبلها، المدفوعات + = ما دفعه بعد صدور هذه الفاتورة.
+    final fig = meter.invoiceFigures(monthLabel);
+    final int arrearsHalalas = riyalsToHalalas(fig['arrears']!);
+    final int grandTotalHalalas = riyalsToHalalas(fig['total']!);
+    final int balanceDueHalalas = riyalsToHalalas(fig['due']!);
+    final int paidValHalalas = riyalsToHalalas(fig['paidAfter']!);
+    final double paidSince = fig['paidSince']!;
+    final bool settled = balanceDueHalalas <= 0;
+    final bool partly = !settled && paidValHalalas > 0;
+    final bool warn = meter.invoiceWarning(monthLabel) && !settled;
 
     final consumptionCost =
         double.parse(halalasToRiyalsText(consumptionCostHalalas));
@@ -120,8 +125,9 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
       verticalInside: borderSide,
     );
 
-    final fHeader = singlePageCompact ? 7.5 : 8.5;
-    final fBody = singlePageCompact ? 7.8 : 9.0;
+    // حد أدنى واضح للقراءة على الجوال
+    final fHeader = singlePageCompact ? 8.2 : 9.2;
+    final fBody = singlePageCompact ? 9.0 : 10.5;
     final cellPad = singlePageCompact
         ? const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2)
         : const EdgeInsets.symmetric(horizontal: 3, vertical: 3);
@@ -273,7 +279,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   ),
                 ),
               ),
-              if (meter.disconnectionWarning)
+              if (warn)
                 Text(
                   'إنذار فصل الخدمة',
                   style: TextStyle(
@@ -308,7 +314,10 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('اسم المشترك',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.clientName.isEmpty ? '-' : meter.clientName,
-                      fontSize: fBody, padding: cellPad),
+                      fontSize: fBody + 0.5,
+                      weight: FontWeight.w800,
+                      wrap: true,
+                      padding: cellPad),
                   _cell('رقم العداد',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.meterNumber.isEmpty ? '-' : meter.meterNumber,
@@ -324,7 +333,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('المنطقة',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.zoneName.isEmpty ? '-' : meter.zoneName,
-                      fontSize: fBody, padding: cellPad),
+                      fontSize: fBody, wrap: true, padding: cellPad),
                   _cell('المربع',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
@@ -332,6 +341,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                         ? meter.squareName
                         : (meter.zoneName.isEmpty ? '-' : meter.zoneName),
                     fontSize: fBody,
+                    wrap: true,
                     padding: cellPad,
                   ),
                   _cell('رقم التلفون',
@@ -341,16 +351,12 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('الحالة',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
-                    meter.isMonthPaid(monthLabel)
-                        ? 'مسدد'
-                        : (meter.isMonthPartial(monthLabel)
-                            ? 'مسدد جزئياً'
-                            : 'غير مسدد'),
+                    settled ? 'مسدد' : (partly ? 'مسدد جزئياً' : 'غير مسدد'),
                     fontSize: fBody,
                     padding: cellPad,
-                    textColor: meter.isMonthPaid(monthLabel)
+                    textColor: settled
                         ? const Color(0xFF1B5E20)
-                        : (meter.isMonthPartial(monthLabel)
+                        : (partly
                             ? const Color(0xFFB26A00)
                             : const Color(0xFFC62828)),
                   ),
@@ -424,22 +430,21 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
               ),
               TableRow(
                 children: [
-                  _cell('المتبقـي عدات السـابقة',
-                      isHeader: true,
-                      fontSize: singlePageCompact ? 7.0 : 8.0,
-                      padding: cellPad),
-                  _cell(arrears.toStringAsFixed(2),
+                  _cell('المدفوعات السابقة',
+                      isHeader: true, fontSize: fHeader, wrap: true, padding: cellPad),
+                  _cell(paidSince.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
                   _cell('المحصل',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.collectorNameFor(monthLabel).isEmpty ? '-' : meter.collectorNameFor(monthLabel),
-                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      fontSize: fBody,
+                      wrap: true,
                       padding: cellPad),
                   _cell('رقم التلفون',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
                       meter.collectorPhoneFor(monthLabel).isEmpty ? '-' : meter.collectorPhoneFor(monthLabel),
-                      fontSize: singlePageCompact ? 7.2 : 8.2,
+                      fontSize: fBody,
                       padding: cellPad),
                   _cell('المدفوعات +',
                       isHeader: true,
@@ -523,11 +528,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                       color: const Color(0xFF0A2540),
                     ),
                   ),
-                if (meter.hasAlert(monthLabel) ||
-                    (debtAlertThreshold > 0 &&
-                        debtAlertText.trim().isNotEmpty &&
-                        balanceDueHalalas > 0 &&
-                        balanceDueHalalas >= riyalsToHalalas(debtAlertThreshold)))
+                if (meter.hasAlert(monthLabel) || warn)
                 Text(
                   'ملاحظات: ${meter.hasAlert(monthLabel) && meter.invoiceNote.trim().isNotEmpty ? meter.invoiceNote.trim() : (debtAlertText.trim().isNotEmpty ? debtAlertText.trim() : 'نرجوا منكم التكرم بسداد ما عليكم من مديونية مالم سيتم الفصل من قبل ادارة المشروع')}',
                   style: TextStyle(

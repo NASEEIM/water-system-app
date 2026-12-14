@@ -503,10 +503,16 @@ void main() {
     await cmd(admin, 'hand_over_cash', {'collector': 'admin', 'collectorRole': 'admin'}, expect: 403);
     await cmd(admin, 'cancel_cash', {'custodyId': got['custodyId'], 'reason': 'x'}, expect: 403);
     await cmd(owner, 'hand_over_cash', {'collector': 'admin', 'collectorRole': 'admin'});
-    // أكبر من الدين: مرفوض (ما يشحن محفظة)
-    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 250}, expect: 409);
-    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 200});
-    await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 1}, expect: 409);
+    // أكبر من الدين: يُقبل، والزايد يروح لمحفظة العميل ويتعلّم في السجل
+    final over = await cmd(admin, 'collect_cash', {'meterId': 'M-fin-1', 'amount': 250});
+    expect(over['toWallet'], 50);
+    final od = MeterRecord.fromJson(
+        Map<String, dynamic>.from((over['meter'] as Map)['doc'] as Map)..['password'] = '');
+    expect(od.totalUnpaidAmount, 0);
+    expect(od.walletBalance, 50);
+    expect(jsonEncode(od.notifications).contains('زيادة أُضيفت لمحفظتك'), isTrue);
+    final (_, cl0) = await call('GET', '/api/custody?meterId=M-fin-1', token: owner);
+    expect((cl0['items'] as List).any((x) => x['toWallet'] == 50), isTrue);
 
     // عميل على كلمة مؤقتة: يشوف اسمه ورقمه بس لين يغيّرها
     final (cs, cj) = await loginRaw({
