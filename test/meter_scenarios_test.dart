@@ -592,7 +592,7 @@ void main() {
     });
   });
 
-  group('الرصيد السابق وقاعدة السداد (آخر شهر أولاً)', () {
+  group('الرصيد السابق وقاعدة السداد (الأقدم أولاً)', () {
     late MeterRecord saad;
     setUp(() {
       saad = newMeter('S', 'سعد', '5001');
@@ -600,15 +600,15 @@ void main() {
       saad.openingBalance = 1000; // ديون من قبل التطبيق
     });
 
-    test('مثال سعد: الدفعة تسدد آخر شهر ثم تُنقص الدين السابق', () {
+    test('مثال سعد: الدفعة تسدد الرصيد السابق أولاً ثم الأشهر', () {
       recordReading(saad, jan, 40, tariff: 5); // 200
       expect(saad.totalUnpaidAmount, 1200);
 
       final parts = saad.applyPayment(700, preferKey: jan, method: 'نقدي', by: 'المسؤول');
-      expect(saad.remainingForMonth(jan), 0);
-      expect(saad.openingRemaining, 500);
+      expect(saad.remainingForMonth(jan), 200);
+      expect(saad.openingRemaining, 300);
       expect(saad.totalUnpaidAmount, 500);
-      expect(parts.map((p) => p['label']).toList(), [jan, 'رصيد سابق']);
+      expect(parts.map((p) => p['label']).toList(), ['رصيد سابق']);
 
       recordReading(saad, feb, 70, tariff: 5); // 150
       expect(saad.arrearsBefore(feb), 500, reason: 'متأخرات فاتورة فبراير');
@@ -622,9 +622,8 @@ void main() {
     test('دفعة أقل من الفاتورة: يُسدد جزء والباقي يبقى مديونية', () {
       recordReading(saad, jan, 40, tariff: 5); // 200
       saad.applyPayment(120, preferKey: jan, method: 'نقدي', by: 'المسؤول');
-      expect(saad.remainingForMonth(jan), 80);
-      expect(saad.isMonthPartial(jan), isTrue);
-      expect(saad.openingRemaining, 1000);
+      expect(saad.remainingForMonth(jan), 200);
+      expect(saad.openingRemaining, 880);
       expect(saad.totalUnpaidAmount, 1080);
     });
 
@@ -647,7 +646,8 @@ void main() {
           throwsStateError);
       saad.applyPayment(50, preferKey: jan, method: 'المحفظة', by: 'سعد', fromWallet: true);
       expect(saad.walletBalance, 0);
-      expect(saad.remainingForMonth(jan), 150);
+      expect(saad.openingRemaining, 950);
+      expect(saad.remainingForMonth(jan), 200);
     });
 
     test('العميل يختار تسديد الرصيد السابق أولاً', () {
@@ -950,5 +950,77 @@ void main() {
     expect(l.debtAlertEnabled, isTrue);
     expect(l.debtAlertText, 'سدد');
     expect(l.debtAlertThreshold, 20000);
+  });
+
+  group('كشف الحساب المتراكم مثل الفاتورة الورقية (عداد 319)', () {
+    const sep = 'سبتمبر 2026', oct = 'أكتوبر 2026', nov = 'نوفمبر 2026';
+    MeterRecord build({double warn = 0}) {
+      final m = newMeter('L', 'يحيى محمد', '319');
+      m.currentReading = 146;
+      m.previousReading = 146;
+      m.openingBalance = 26550;
+      m.applyPayment(5000, method: 'نقدي', by: 'المسؤول');
+      expect(m.recordReading(sep, 161, tariff: 150, collectorName: 'أحمد', warnThreshold: warn), isNull);
+      expect(m.recordReading(oct, 175, tariff: 150, collectorName: 'أحمد', warnThreshold: warn), isNull);
+      m.applyPayment(25000, preferKey: oct, method: 'نقدي', by: 'المسؤول', note: 'دفعة نوفمبر');
+      expect(m.recordReading(nov, 192, tariff: 150, collectorName: 'أحمد', warnThreshold: warn), isNull);
+      return m;
+    }
+
+    test('الأرقام مطابقة للفواتير الورقية', () {
+      final m = build();
+      final s = m.invoiceFigures(sep);
+      expect(s['arrears'], 21550);
+      expect(s['paidSince'], 5000);
+      expect(s['amount'], 2250);
+      expect(s['total'], 23800);
+      final o = m.invoiceFigures(oct);
+      expect(o['arrears'], 23800);
+      expect(o['paidSince'], 0);
+      expect(o['total'], 25900);
+      expect(o['paidAfter'], 25000);
+      expect(o['due'], 900);
+      final n = m.invoiceFigures(nov);
+      expect(n['arrears'], 900);
+      expect(n['paidSince'], 25000);
+      expect(n['amount'], 2550);
+      expect(n['total'], 3450);
+      expect(n['due'], 3450);
+      expect(m.totalUnpaidAmount, 3450);
+    });
+
+    test('الدفعة تسدد الأقدم أولاً: ما يطلع «مسدد» على الكل', () {
+      final m = build();
+      expect(m.openingRemaining, 0);
+      expect(m.isMonthPaid(sep), isTrue);
+      expect(m.remainingForMonth(oct), 900);
+      expect(m.remainingForMonth(nov), 2550);
+      expect(m.isMonthPaid(nov), isFalse);
+    });
+
+    test('الفاتورة ثابتة بعد صدورها، وتنحفظ مع العداد', () {
+      final m = build();
+      final before = m.invoiceFigures(sep);
+      m.applyPayment(3450, method: 'نقدي', by: 'المسؤول');
+      final r = MeterRecord.fromJson(m.toJson());
+      expect(r.invoiceFigures(sep), before);
+      expect(r.invoiceFigures(nov)['due'], 0);
+      expect(r.invoiceFigures(nov)['arrears'], 900);
+    });
+
+    test('إنذار الفصل حسب الحد اللي يحدده المسؤول', () {
+      final low = build(warn: 500);
+      expect(low.invoiceWarning(nov), isTrue);
+      final high = build(warn: 1000);
+      expect(high.invoiceWarning(nov), isFalse);
+      expect(high.invoiceWarning(oct), isTrue);
+      expect(build().invoiceWarning(oct), isFalse, reason: 'بدون حد ما فيه إنذار');
+    });
+
+    test('ملاحظة السداد تنحفظ مع الدفعة', () {
+      final m = build();
+      final all = [...m.openingPayments, ...m.monthPayments.values.expand((e) => e)];
+      expect(all.any((p) => p['note'] == 'دفعة نوفمبر'), isTrue);
+    });
   });
 }

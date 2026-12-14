@@ -448,15 +448,6 @@ extension _MeterDialogsPart on _DawadiyaControllerScreenState {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    SwitchListTile(
-                      value: disconnectionWarning,
-                      onChanged: (v) => setLocal(() => disconnectionWarning = v),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'إظهار إنذار فصل الخدمة على الفاتورة',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
                     const SizedBox(height: 4),
                     const Text(
                       'الأشهر المرفقة للفاتورة (تُنسّق تلقائياً بالترتيب الزمني):',

@@ -105,11 +105,16 @@ extension MetersApi on DawadiyaApi {
       for (final s in store.staffAccounts) {
         if (s.username == c.username) phone = s.phone;
       }
+    } else if (c.isAdmin) {
+      for (final a in store.adminAccounts) {
+        if (a.username == c.username) phone = a.phone;
+      }
     }
     final err = m.recordReading(month, reading,
         tariff: store.defaultUnitPrice,
         collectorName: c.isOwner ? store.adminDisplayName : c.displayName,
-        collectorPhone: phone);
+        collectorPhone: phone,
+        warnThreshold: store.debtAlertEnabled ? store.debtAlertThreshold : 0);
     if (err != null) throw ApiError(409, err);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
@@ -134,6 +139,7 @@ extension MetersApi on DawadiyaApi {
     final month = _str(b, 'month', required: false);
     final fromWallet = b['fromWallet'] == true;
     final method = fromWallet ? 'wallet' : _str(b, 'method', required: false);
+    final note = _clip(_str(b, 'note', required: false), 200);
     final m = await _loadMeter(tx, id, lock: true);
     final List<Map<String, dynamic>> parts;
     try {
@@ -141,7 +147,8 @@ extension MetersApi on DawadiyaApi {
           preferKey: month.isEmpty ? null : month,
           method: method.isEmpty ? 'cash' : method,
           by: c.actorLabel,
-          fromWallet: fromWallet);
+          fromWallet: fromWallet,
+          note: note);
     } on StateError catch (e) {
       throw ApiError(409, e.message);
     }
@@ -156,6 +163,7 @@ extension MetersApi on DawadiyaApi {
           'method': method,
           'parts': parts,
           'walletAfter': m.walletBalance,
+          if (note.isNotEmpty) 'note': note,
         });
     return {'parts': parts, 'meter': await _saveMeter(tx, m, ev)};
   }

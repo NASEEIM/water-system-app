@@ -64,23 +64,27 @@ extension CashApi on DawadiyaApi {
     final note = _clip(_str(b, 'note', required: false), 200);
     final m = await _loadMeter(tx, meterId, lock: true);
     if (m.isArchived) throw ApiError(409, 'العداد مؤرشف.');
-    // المحصّل يستلم بحدود دين العميل بس: ما يشحن محافظ (الزايد يروح للمحفظة)
-    final due = m.totalUnpaidAmount;
-    if (due <= 0) throw ApiError(409, 'هذا العميل ما عليه مستحقات.');
-    if (riyalsToHalalas(amount) > riyalsToHalalas(due)) {
-      throw ApiError(409, 'المبلغ أكبر من المستحق على العميل. اكتب المبلغ بالضبط أو أقل.');
-    }
+    // الزايد عن دين العميل يروح لمحفظته (ويتعلّم في سجل التحصيل)
+    final dueH = riyalsToHalalas(m.totalUnpaidAmount);
+    final extraH = riyalsToHalalas(amount) > dueH ? riyalsToHalalas(amount) - dueH : 0;
+    final extra = double.parse(halalasToRiyalsText(extraH));
     final id = newId('CASH');
     final who = c.isOwner ? 'المالك' : c.displayName.isEmpty ? c.username : c.displayName;
     final List<Map<String, dynamic>> parts;
     try {
-      parts = m.applyPayment(amount, method: 'collector', by: c.actorLabel, ref: id);
+      parts = m.applyPayment(amount,
+          method: 'collector', by: c.actorLabel, ref: id, note: note);
     } on StateError catch (e) {
       throw ApiError(409, e.message);
     }
+    final split = extraH > 0
+        ? ' منها ${(amount - extra).toStringAsFixed(2)} سداد، و${extra.toStringAsFixed(2)} '
+            'زيادة أُضيفت لمحفظتك (رصيدك الآن ${m.walletBalance.toStringAsFixed(2)}).'
+        : '';
     m.addNotification('استلام مبلغ 💵',
-        'استلم المحصّل $who منك ${amount.toStringAsFixed(2)} ر.ي نقداً '
-            '(رقم العملية: ${id.substring(4, 12).toUpperCase()}). احتفظ بهذا الإشعار.');
+        'استلم المحصّل $who منك ${amount.toStringAsFixed(2)} ر.ي نقداً$split '
+            '(رقم العملية: ${id.substring(4, 12).toUpperCase()}). احتفظ بهذا الإشعار.'
+            '${note.isNotEmpty ? ' ملاحظة: $note' : ''}');
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -93,18 +97,19 @@ extension CashApi on DawadiyaApi {
           'custody': id,
           'parts': parts,
           'walletAfter': m.walletBalance,
+          if (extraH > 0) 'toWallet': extra,
           if (note.isNotEmpty) 'note': note,
         });
     await tx.execute(
       Sql.named('''
         INSERT INTO cash_custody (id, collector, collector_name, collector_role, meter_id,
-          meter_number, client_name, halalas, note, event_id)
-        VALUES (@id, @u, @n, @r, @m, @mn, @cn, @h, @note, @e)
+          meter_number, client_name, halalas, note, event_id, wallet_halalas)
+        VALUES (@id, @u, @n, @r, @m, @mn, @cn, @h, @note, @e, @w)
       '''),
       parameters: {
         'id': id, 'u': c.username, 'n': who, 'r': c.role, 'm': meterId,
         'mn': m.meterNumber, 'cn': m.clientName, 'h': riyalsToHalalas(amount),
-        'note': note, 'e': ev,
+        'note': note, 'e': ev, 'w': extraH,
       },
     );
     final held = await tx.execute(
@@ -115,6 +120,7 @@ extension CashApi on DawadiyaApi {
     return {
       'custodyId': id,
       'received': amount,
+      'toWallet': extra,
       'heldTotal': double.parse(halalasToRiyalsText((held.first[0] as num).toInt())),
       'heldCount': (held.first[1] as num).toInt(),
       'meter': await _saveMeter(tx, m, ev),
@@ -235,7 +241,7 @@ extension CashApi on DawadiyaApi {
     final rows = await pool.execute(
       Sql.named('''
         SELECT id, collector, collector_name, collector_role, meter_id, meter_number,
-               client_name, halalas, at, status, handed_at, handed_by, note
+               client_name, halalas, at, status, handed_at, handed_by, note, wallet_halalas
         FROM cash_custody WHERE ${where.join(' AND ')}
         ORDER BY at DESC LIMIT 3000
       '''),
@@ -253,6 +259,7 @@ extension CashApi on DawadiyaApi {
             'status': x[9],
             'handedAt': (x[10] as DateTime?)?.toUtc().toIso8601String(),
             'handedBy': x[11], 'note': x[12],
+            'toWallet': double.parse(halalasToRiyalsText((x[13] as num).toInt())),
           }
       ],
     });

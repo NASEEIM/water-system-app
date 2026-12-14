@@ -68,14 +68,14 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
       return;
     }
 
-    final double totalDue = meter.amountForMonth(month);
-    final double partPaid = meter.paidForMonth(month);
-    final dueAmount = meter.remainingForMonth(month);
+    // كشف حساب متراكم: المطلوب = كل ما على العميل (عليكم)، والدفعة تسدد الأقدم أولاً
+    final dueAmount = meter.totalUnpaidAmount;
     final hasWallet = meter.walletBalance > 0;
     String paymentMethod = 'كاش';
     final amountCtrl = TextEditingController(
       text: dueAmount > 0 ? dueAmount.toStringAsFixed(2) : '',
     );
+    final payNoteCtrl = TextEditingController();
 
     await showDialog(
       context: context,
@@ -99,7 +99,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
               statusColor = const Color(0xFFB3261E);
             } else if (diff.abs() < 0.009) {
               statusPreview =
-                  'المبلغ كامل (${dueAmount.toStringAsFixed(2)} ر.ي) — سيتم تسديد الفاتورة بالكامل.';
+                  'المبلغ كامل (${dueAmount.toStringAsFixed(2)} ر.ي) — يصفّي كل ما عليه.';
               statusColor = const Color(0xFF1B5E20);
             } else if (diff > 0) {
               statusPreview = isWalletMode
@@ -108,7 +108,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
               statusColor = const Color(0xFF0E6BA8);
             } else {
               statusPreview =
-                  'سداد جزئي — سيبقى ${(-diff).toStringAsFixed(2)} ر.ي متبقياً على هذا الشهر.';
+                  'سداد جزئي — سيبقى عليه ${(-diff).toStringAsFixed(2)} ر.ي.';
               statusColor = const Color(0xFFB26A00);
             }
           }
@@ -124,9 +124,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                     'العميل: ${meter.clientName} | رقم العداد: ${meter.meterNumber}',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  Text(partPaid > 0
-                      ? 'قيمة الفاتورة: ${totalDue.toStringAsFixed(2)} ر.ي | المسدد سابقاً: ${partPaid.toStringAsFixed(2)} ر.ي | المتبقي: ${dueAmount.toStringAsFixed(2)} ر.ي'
-                      : 'قيمة الفاتورة المستحقة: ${dueAmount.toStringAsFixed(2)} ر.ي'),
+                  Text('عليه الآن (كل الفواتير): ${dueAmount.toStringAsFixed(2)} ر.ي — تُسدَّد الأقدم أولاً'),
                   Text(
                     'رصيد محفظة العميل: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
                     style: const TextStyle(
@@ -196,6 +194,16 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  TextField(
+                    controller: payNoteCtrl,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة السداد (اختيارية) — تظهر للعميل',
+                      border: OutlineInputBorder(),
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
@@ -254,9 +262,8 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                         isError: true);
                     return;
                   }
-                  // قاعدة المشروع: يُسدَّد هذا الشهر أولاً، والزائد يُنقص
-                  // من باقي المديونية (الأحدث ثم الأقدم ثم الرصيد السابق)،
-                  // وما يزيد بعد سداد كل شيء يذهب للمحفظة.
+                  // كشف حساب متراكم: الدفعة تسدد الأقدم أولاً (الرصيد السابق
+                  // ثم الأشهر)، والزائد بعد سداد كل شيء يذهب للمحفظة.
                   final List<Map<String, dynamic>> parts;
                   try {
                     parts = meter.applyPayment(
@@ -265,6 +272,7 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                       method: paymentMethod,
                       by: _actorLabel(session),
                       fromWallet: isWalletMode,
+                      note: payNoteCtrl.text,
                     );
                   } on StateError catch (e) {
                     _showSnack(e.message, isError: true);
@@ -276,6 +284,8 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
                     'month': month,
                     'method': paymentMethod,
                     'fromWallet': isWalletMode,
+                    if (payNoteCtrl.text.trim().isNotEmpty)
+                      'note': payNoteCtrl.text.trim(),
                   }, meterId: meter.id);
                   final outcomeDesc = parts
                       .map((p) =>

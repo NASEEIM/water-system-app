@@ -229,8 +229,12 @@ void main() {
   test('السداد: الموظف ممنوع، والسداد الجزئي والزائد للمحفظة بدون ضياع هللة', () async {
     await cmd(staff, 'pay', {'meterId': meterId, 'amount': 100}, expectStatus: 403);
     // المستحق: يناير 1500 + رصيد سابق 300 = 1800
-    final p1 = await cmd(admin, 'pay', {'meterId': meterId, 'amount': 700, 'month': jan});
-    expect(p1['parts'][0]['key'], jan);
+    // الأقدم أولاً: الرصيد السابق قبل يناير (حتى لو اختار يناير)
+    final p1 = await cmd(admin, 'pay',
+        {'meterId': meterId, 'amount': 700, 'month': jan, 'note': 'سدد عن طريق أخوه'});
+    expect(p1['parts'][0]['key'], MeterRecord.kOpeningKey);
+    expect(p1['parts'][1]['key'], jan);
+    expect(jsonEncode(p1['meter']['doc']).contains('سدد عن طريق أخوه'), isTrue);
     final p2 = await cmd(admin, 'pay', {'meterId': meterId, 'amount': 1350.55});
     final m = MeterRecord.fromJson(
         {...(p2['meter']['doc'] as Map<String, dynamic>), 'password': ''});

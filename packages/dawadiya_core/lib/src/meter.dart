@@ -54,6 +54,10 @@ class MeterRecord {
   Map<String, double> monthUnitPrices = {};
   // «رقم الفاتورة» لكل شهر: عدّاد تصاعدي واحد لكل المشروع يعطيه السيرفر
   Map<String, String> monthInvoiceNumbers = {};
+  // صورة الفاتورة يوم صدورها (كشف حساب متراكم مثل الفواتير الورقية):
+  // {arrears, paidSince, amount, total, paidToDate, warning, issuedAt}
+  // ما تتغير بعد الصدور، والدفعات تظهر في الفاتورة اللي بعدها.
+  Map<String, Map<String, dynamic>> monthSnapshots = {};
   // رمز الاستعادة مشفّر (يستعيد فيه العميل حسابه لو نسي كلمة المرور)
   String recoveryCode = '';
 
@@ -102,6 +106,7 @@ class MeterRecord {
     required double tariff,
     required String collectorName,
     String collectorPhone = '',
+    double warnThreshold = 0,
   }) {
     if (isArchived) return 'العداد مؤرشف.';
     if (value < 0 || value.isNaN) return 'القراءة غير صالحة.';
@@ -128,8 +133,110 @@ class MeterRecord {
     applyMonthAmount(month, amount);
     monthUnitPrices[month] = tariff;
     setMonthCollector(month, collectorName, collectorPhone);
+    snapshotInvoice(month, warnThreshold: warnThreshold);
     return null;
   }
+
+  /// مجموع كل المدفوع على الديون من البداية (بدون شحن المحفظة).
+  double get paidToDate =>
+      double.parse((totalPaidAmount + openingPaid).toStringAsFixed(2));
+
+  Map<String, dynamic>? _prevSnapshot(String month) {
+    final target = monthSortRank(month);
+    if (target == null) return null;
+    Map<String, dynamic>? best;
+    int? bestRank;
+    monthSnapshots.forEach((k, v) {
+      final r = monthSortRank(k);
+      if (r != null && r < target && (bestRank == null || r > bestRank!)) {
+        best = v;
+        bestRank = r;
+      }
+    });
+    return best;
+  }
+
+  Map<String, dynamic>? _nextSnapshot(String month) {
+    final target = monthSortRank(month);
+    if (target == null) return null;
+    Map<String, dynamic>? best;
+    int? bestRank;
+    monthSnapshots.forEach((k, v) {
+      final r = monthSortRank(k);
+      if (r != null && r > target && (bestRank == null || r < bestRank!)) {
+        best = v;
+        bestRank = r;
+      }
+    });
+    return best;
+  }
+
+  static double _d(dynamic v) =>
+      (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0;
+
+  /// يحفظ صورة فاتورة [month] الآن: المتأخرات = ما عليه قبل هذا الشهر،
+  /// المدفوعات السابقة = ما دفعه من الفاتورة السابقة لين الحين.
+  /// [warnThreshold] > 0: إنذار الفصل إذا المتأخرات وصلت الحد.
+  void snapshotInvoice(String month, {double warnThreshold = 0}) {
+    final amount = amountForMonth(month);
+    final totalH = riyalsToHalalas(totalUnpaidAmount);
+    final remH = riyalsToHalalas(remainingForMonth(month));
+    var arrearsH = totalH - remH;
+    if (arrearsH < 0) arrearsH = 0;
+    final paidNow = riyalsToHalalas(paidToDate);
+    final prev = _prevSnapshot(month);
+    var sinceH = prev == null ? paidNow : paidNow - riyalsToHalalas(_d(prev['paidToDate']));
+    if (sinceH < 0) sinceH = 0;
+    monthSnapshots[month] = {
+      'arrears': double.parse(halalasToRiyalsText(arrearsH)),
+      'paidSince': double.parse(halalasToRiyalsText(sinceH)),
+      'amount': amount,
+      'total': double.parse(halalasToRiyalsText(arrearsH + riyalsToHalalas(amount))),
+      'paidToDate': double.parse(halalasToRiyalsText(paidNow)),
+      'warning': warnThreshold > 0 && arrearsH > 0 &&
+          arrearsH >= riyalsToHalalas(warnThreshold),
+      'issuedAt': formatFullTimestamp(DateTime.now()),
+    };
+  }
+
+  /// أرقام فاتورة [month] كما صدرت. للفواتير القديمة بلا صورة نحسبها من الحالي.
+  /// paidAfter = ما دُفع بعد صدورها (لين الفاتورة اللي بعدها)، due = عليكم.
+  Map<String, double> invoiceFigures(String month) {
+    final s = monthSnapshots[month];
+    double arrears, paidSince, amount, total, paidAfter;
+    if (s != null) {
+      arrears = _d(s['arrears']);
+      paidSince = _d(s['paidSince']);
+      amount = amountForMonth(month); // الرسوم قد تُعدّل قبل السداد
+      total = double.parse(
+          halalasToRiyalsText(riyalsToHalalas(arrears) + riyalsToHalalas(amount)));
+      final next = _nextSnapshot(month);
+      paidAfter = next != null
+          ? _d(next['paidSince'])
+          : double.parse(halalasToRiyalsText(
+              riyalsToHalalas(paidToDate) - riyalsToHalalas(_d(s['paidToDate']))));
+    } else {
+      arrears = arrearsBefore(month);
+      paidSince = 0;
+      amount = amountForMonth(month);
+      total = double.parse(
+          halalasToRiyalsText(riyalsToHalalas(arrears) + riyalsToHalalas(amount)));
+      paidAfter = paidForMonth(month);
+    }
+    if (paidAfter < 0) paidAfter = 0;
+    var dueH = riyalsToHalalas(total) - riyalsToHalalas(paidAfter);
+    if (dueH < 0) dueH = 0;
+    return {
+      'arrears': arrears,
+      'paidSince': paidSince,
+      'amount': amount,
+      'total': total,
+      'paidAfter': paidAfter,
+      'due': double.parse(halalasToRiyalsText(dueH)),
+    };
+  }
+
+  bool invoiceWarning(String month) => monthSnapshots[month]?['warning'] == true;
 
   double unitPriceForMonth(String month, double fallback) {
     final saved = monthUnitPrices[month];
@@ -363,10 +470,12 @@ class MeterRecord {
           ? monthCollectors[month]!['name']!.trim()
           : collectorName;
 
-  String collectorPhoneFor(String month) =>
-      monthCollectors.containsKey(month)
-          ? (monthCollectors[month]!['phone'] ?? '').trim()
-          : collectorPhone;
+  String collectorPhoneFor(String month) {
+    final p = monthCollectors.containsKey(month)
+        ? (monthCollectors[month]!['phone'] ?? '').trim()
+        : '';
+    return p.isNotEmpty ? p : collectorPhone.trim();
+  }
 
   double monthSubFee(String month) => monthFees[month]?['sub'] ?? 0.0;
   double monthOtherFee(String month) => monthFees[month]?['other'] ?? 0.0;
@@ -748,22 +857,22 @@ class MeterRecord {
     return double.parse(halalasToRiyalsText(h));
   }
 
-  /// المستحقات المفتوحة: آخر شهر أولاً ثم الأقدم، والرصيد السابق في النهاية.
+  /// المستحقات المفتوحة بالأقدم أولاً: الرصيد السابق ثم الأشهر من الأقدم.
+  /// (كشف حساب متراكم: أي دفعة تسدد الأقدم أولاً مثل الفواتير الورقية)
   List<Map<String, dynamic>> dueItems() {
     final items = <Map<String, dynamic>>[];
-    final months = sortMonthsChronologically(
-            {...billedMonths, ...customMonthAmounts.keys}.toList())
-        .reversed;
-    for (final m in months) {
-      final rem = remainingForMonth(m);
-      if (rem > 0) items.add({'key': m, 'label': m, 'remaining': rem});
-    }
     if (openingRemaining > 0) {
       items.add({
         'key': kOpeningKey,
         'label': kOpeningLabel,
         'remaining': openingRemaining,
       });
+    }
+    final months = sortMonthsChronologically(
+        {...billedMonths, ...customMonthAmounts.keys}.toList());
+    for (final m in months) {
+      final rem = remainingForMonth(m);
+      if (rem > 0) items.add({'key': m, 'label': m, 'remaining': rem});
     }
     return items;
   }
@@ -772,8 +881,7 @@ class MeterRecord {
       key == kOpeningKey ? openingRemaining : remainingForMonth(key);
 
   /// تسجيل دفعة حسب قاعدة المشروع:
-  /// تُسدَّد [preferKey] أولاً (عادة آخر شهر)، ثم الأشهر الأحدث فالأقدم، ثم
-  /// الرصيد السابق. الزائد بعد سداد كل المستحقات يذهب للمحفظة.
+  /// تُسدَّد الأقدم أولاً: الرصيد السابق ثم الأشهر من الأقدم للأحدث. الزائد بعد سداد كل المستحقات يذهب للمحفظة.
   /// [fromWallet]: الدفع من رصيد المحفظة (لا يتجاوز الرصيد ولا المستحقات).
   /// يرجع قائمة بما سُدِّد من كل بند.
   List<Map<String, dynamic>> applyPayment(
@@ -783,15 +891,17 @@ class MeterRecord {
     required String by,
     bool fromWallet = false,
     String? ref,
+    String note = '',
   }) {
     int left = riyalsToHalalas(amount);
+    final noteT = note.trim();
     if (left <= 0) throw StateError('المبلغ يجب أن يكون أكبر من صفر.');
     if (fromWallet && left > riyalsToHalalas(walletBalance)) {
       throw StateError('المبلغ يتجاوز رصيد المحفظة.');
     }
     final date = formatFullTimestamp(DateTime.now());
+    // الأقدم أولاً دائماً ([preferKey] للتوافق فقط: ما يغيّر الترتيب)
     final order = <String>[];
-    if (preferKey != null && remainingFor(preferKey) > 0) order.add(preferKey);
     for (final item in dueItems()) {
       final k = item['key'] as String;
       if (!order.contains(k)) order.add(k);
@@ -812,6 +922,7 @@ class MeterRecord {
         'date': date,
         'by': by,
         if (ref != null) 'ref': ref,
+        if (noteT.isNotEmpty) 'note': noteT,
       };
       if (key == kOpeningKey) {
         openingPayments.add(entry);
@@ -848,6 +959,7 @@ class MeterRecord {
         'date': date,
         'by': by,
         if (ref != null) 'ref': ref,
+        if (noteT.isNotEmpty) 'note': noteT,
       };
       if (target == kOpeningKey) {
         openingPayments.add(credit);
@@ -973,6 +1085,7 @@ class MeterRecord {
         'monthCollectors': monthCollectors,
         'monthUnitPrices': monthUnitPrices,
         'monthInvoiceNumbers': monthInvoiceNumbers,
+        'monthSnapshots': monthSnapshots,
         'recoveryCode': recoveryCode,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
@@ -1154,6 +1267,10 @@ class MeterRecord {
           ? (json['monthInvoiceNumbers'] as Map)
               .map((k, v) => MapEntry(k.toString(), (v ?? '').toString()))
           : <String, String>{}
+      ..monthSnapshots = (json['monthSnapshots'] is Map)
+          ? (json['monthSnapshots'] as Map).map((k, v) => MapEntry(k.toString(),
+              v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}))
+          : <String, Map<String, dynamic>>{}
       ..recoveryCode = (json['recoveryCode'] ?? '').toString();
   }
 }

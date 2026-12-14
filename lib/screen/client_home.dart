@@ -364,6 +364,9 @@ extension _ClientHomePart on _DawadiyaControllerScreenState {
                     if (p['method'] == 'collector')
                       Text('نقداً للمحصّل ${'${p['by'] ?? ''}'.replaceFirst(RegExp(r'^[^:]+:\s*'), '')}',
                           style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+                    if ('${p['note'] ?? ''}'.isNotEmpty)
+                      Text('ملاحظة: ${p['note']}',
+                          style: TextStyle(fontSize: 12.5, color: DawadiyaColors.text)),
                     if (wc > 0)
                       Text('أُضيف للمحفظة: ${wc.toStringAsFixed(2)} ر.ي',
                           style: const TextStyle(

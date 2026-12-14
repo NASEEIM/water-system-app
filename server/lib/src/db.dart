@@ -314,6 +314,8 @@ const List<String> kMigrations = [
   )
   ''',
   'CREATE INDEX IF NOT EXISTS cash_custody_held ON cash_custody (status, collector_role, collector)',
+  // الزايد عن دين العميل اللي راح لمحفظته (المبلغ كامل عند المحصّل)
+  'ALTER TABLE cash_custody ADD COLUMN IF NOT EXISTS wallet_halalas BIGINT NOT NULL DEFAULT 0',
 ];
 
 Future<void> migrate(Session db) async {
