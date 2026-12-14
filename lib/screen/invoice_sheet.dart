@@ -32,50 +32,27 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
     FontWeight? weight,
     EdgeInsets padding =
         const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
-    // الأرقام تتصغّر لو ضاقت الخانة؛ النصوص (الاسم، المربع...) تنزل سطر
-    // بنفس حجمها بدل ما تتصغّر وتصير ما تنقرأ.
-    bool wrap = false,
   }) {
-    final style = TextStyle(
-      fontSize: fontSize,
-      height: 1.15,
-      fontWeight: weight ?? (isHeader ? FontWeight.bold : FontWeight.w700),
-      color: textColor ?? (isHeader ? const Color(0xFF0F2D52) : Colors.black),
-    );
     return Container(
       alignment: align,
       padding: padding,
       color: bgColor ?? (isHeader ? const Color(0xFFDCE8F5) : Colors.white),
-      child: LayoutBuilder(builder: (context, c) {
-        // الكلمة ما تنقسم أبداً: النص ينزل سطر بين الكلمات (سطرين بالكثير)،
-        // ولو ما وسع يتصغّر كله شوي بدل ما تتقطع الكلمة.
-        double w(String t) {
-          final tp = TextPainter(
-            text: TextSpan(text: t, style: style),
-            textDirection: TextDirection.rtl,
-            maxLines: 1,
-          )..layout();
-          return tp.width + 1;
-        }
-        final words = text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty);
-        var longest = 0.0;
-        for (final x in words) {
-          final ww = w(x);
-          if (ww > longest) longest = ww;
-        }
-        final full = w(text);
-        final avail = c.maxWidth.isFinite && c.maxWidth > 0 ? c.maxWidth : full;
-        var box = avail;
-        if (longest > box) box = longest;
-        if (full / 2 > box) box = full / 2 + longest / 2;
-        return FittedBox(
-          fit: BoxFit.scaleDown,
-          child: SizedBox(
-            width: box,
-            child: Text(text, textAlign: TextAlign.center, softWrap: true, style: style),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          softWrap: true,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight:
+                weight ?? (isHeader ? FontWeight.bold : FontWeight.w600),
+            color: textColor ??
+                (isHeader ? const Color(0xFF0F2D52) : Colors.black87),
           ),
-        );
-      }),
+        ),
+      ),
     );
   }
 
@@ -147,9 +124,8 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
       verticalInside: borderSide,
     );
 
-    // حد أدنى واضح للقراءة على الجوال
-    final fHeader = singlePageCompact ? 8.2 : 9.2;
-    final fBody = singlePageCompact ? 9.0 : 10.5;
+    final fHeader = singlePageCompact ? 7.5 : 8.5;
+    final fBody = singlePageCompact ? 7.8 : 9.0;
     final cellPad = singlePageCompact
         ? const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2)
         : const EdgeInsets.symmetric(horizontal: 3, vertical: 3);
@@ -336,10 +312,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('اسم المشترك',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.clientName.isEmpty ? '-' : meter.clientName,
-                      fontSize: fBody + 0.5,
-                      weight: FontWeight.w800,
-                      wrap: true,
-                      padding: cellPad),
+                      fontSize: fBody, padding: cellPad),
                   _cell('رقم العداد',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.meterNumber.isEmpty ? '-' : meter.meterNumber,
@@ -355,7 +328,7 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                   _cell('المنطقة',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.zoneName.isEmpty ? '-' : meter.zoneName,
-                      fontSize: fBody, wrap: true, padding: cellPad),
+                      fontSize: fBody, padding: cellPad),
                   _cell('المربع',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
@@ -363,7 +336,6 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
                         ? meter.squareName
                         : (meter.zoneName.isEmpty ? '-' : meter.zoneName),
                     fontSize: fBody,
-                    wrap: true,
                     padding: cellPad,
                   ),
                   _cell('رقم التلفون',
@@ -453,20 +425,21 @@ class OfficialWaterInvoiceSheet extends StatelessWidget {
               TableRow(
                 children: [
                   _cell('المدفوعات السابقة',
-                      isHeader: true, fontSize: fHeader, wrap: true, padding: cellPad),
+                      isHeader: true,
+                      fontSize: singlePageCompact ? 7.0 : 8.0,
+                      padding: cellPad),
                   _cell(paidSince.toStringAsFixed(2),
                       fontSize: fBody, padding: cellPad),
                   _cell('المحصل',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(meter.collectorNameFor(monthLabel).isEmpty ? '-' : meter.collectorNameFor(monthLabel),
-                      fontSize: fBody,
-                      wrap: true,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('رقم التلفون',
                       isHeader: true, fontSize: fHeader, padding: cellPad),
                   _cell(
                       meter.collectorPhoneFor(monthLabel).isEmpty ? '-' : meter.collectorPhoneFor(monthLabel),
-                      fontSize: fBody,
+                      fontSize: singlePageCompact ? 7.2 : 8.2,
                       padding: cellPad),
                   _cell('المدفوعات +',
                       isHeader: true,
