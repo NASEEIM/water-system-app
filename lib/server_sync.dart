@@ -545,6 +545,7 @@ class ServerSync {
         'record_reading': 'تسجيل قراءة',
         'pay': 'سداد',
         'collect_cash': 'استلام مبلغ',
+        'mark_skipped': 'عداد ما انقرأ',
         'hand_over_cash': 'استلام من المحصّل',
         'cancel_cash': 'إلغاء مبلغ محصّل',
         'create_meter': 'إضافة عداد',

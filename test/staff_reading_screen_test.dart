@@ -34,6 +34,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('حفظ القراءة'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1)); // العداد يثبت مع ✓ قبل الرجوع
+    await tester.pumpAndSettle();
     expect(saved, 8457);
   });
 

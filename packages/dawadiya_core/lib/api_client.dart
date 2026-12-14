@@ -198,6 +198,9 @@ class DawadiyaApiClient {
         if (q.trim().isNotEmpty) 'q': q.trim(),
       });
   /// العُهد: مبالغ استلمها المحصّلين من العملاء
+  Future<ApiResponse> collectorReport(String month) =>
+      _send('GET', '/api/collector_report', query: {'month': month});
+
   Future<ApiResponse> custody({
     bool mine = false,
     String meterId = '',

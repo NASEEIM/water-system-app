@@ -12,6 +12,7 @@ class LocalNotify {
   // مجموعات الأرقام: كل نوع يلغي مجموعته ويعيد جدولتها
   static const clientBase = 1000; // تذكيرات العميل (متأخرات + تنبيهات مجدولة)
   static const offlineBase = 2000; // مهلة العمل بدون نت
+  static const popBase = 3000; // إشعارات جديدة من الإدارة (تطلع فوراً)
 
   static const _details = NotificationDetails(
     android: AndroidNotificationDetails(

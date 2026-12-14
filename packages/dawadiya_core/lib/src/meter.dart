@@ -58,6 +58,25 @@ class MeterRecord {
   // {arrears, paidSince, amount, total, paidToDate, warning, issuedAt}
   // ما تتغير بعد الصدور، والدفعات تظهر في الفاتورة اللي بعدها.
   Map<String, Map<String, dynamic>> monthSnapshots = {};
+  // عداد ما انقرأ في الشهر وسببه (مسافر / مقفول / غيره): {reason, note, by, at}
+  // ينمسح تلقائياً لما تنسجل قراءة الشهر.
+  Map<String, Map<String, dynamic>> monthSkips = {};
+
+  static const List<String> kSkipReasons = ['مسافر', 'مقفول', 'العداد خربان', 'غير ذلك'];
+
+  /// المحصّل ما قدر يقرأ العداد هذا الشهر. يرجع رسالة خطأ أو null.
+  String? markSkipped(String month, String reason, {String note = '', required String by}) {
+    if (!kSkipReasons.contains(reason)) return 'السبب غير صالح.';
+    if (monthCurrentReadings.containsKey(month)) return 'العداد انقرأ هذا الشهر.';
+    final n = note.trim();
+    monthSkips[month] = {
+      'reason': reason,
+      if (n.isNotEmpty) 'note': n.length > 200 ? n.substring(0, 200) : n,
+      'by': by,
+      'at': formatFullTimestamp(DateTime.now()),
+    };
+    return null;
+  }
   // رمز الاستعادة مشفّر (يستعيد فيه العميل حسابه لو نسي كلمة المرور)
   String recoveryCode = '';
 
@@ -134,6 +153,7 @@ class MeterRecord {
     monthUnitPrices[month] = tariff;
     setMonthCollector(month, collectorName, collectorPhone);
     snapshotInvoice(month, warnThreshold: warnThreshold);
+    monthSkips.remove(month);
     return null;
   }
 
@@ -1086,6 +1106,7 @@ class MeterRecord {
         'monthUnitPrices': monthUnitPrices,
         'monthInvoiceNumbers': monthInvoiceNumbers,
         'monthSnapshots': monthSnapshots,
+        'monthSkips': monthSkips,
         'recoveryCode': recoveryCode,
         'physicalDeviceSerial': physicalDeviceSerial,
         'meterNumberHistory': meterNumberHistory,
@@ -1269,6 +1290,10 @@ class MeterRecord {
           : <String, String>{}
       ..monthSnapshots = (json['monthSnapshots'] is Map)
           ? (json['monthSnapshots'] as Map).map((k, v) => MapEntry(k.toString(),
+              v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}))
+          : <String, Map<String, dynamic>>{}
+      ..monthSkips = (json['monthSkips'] is Map)
+          ? (json['monthSkips'] as Map).map((k, v) => MapEntry(k.toString(),
               v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}))
           : <String, Map<String, dynamic>>{}
       ..recoveryCode = (json['recoveryCode'] ?? '').toString();

@@ -153,6 +153,72 @@ class AssistantData {
     };
   }
 
+  /// العملاء اللي تجاوزوا حد إنذار الفصل (متأخراتهم = كل اللي عليهم قبل آخر فاتورة)
+  Map<String, dynamic> warningCustomers({String? zone, String? square, int limit = 30}) {
+    final th = store.debtAlertEnabled ? store.debtAlertThreshold : 0.0;
+    double arrearsOf(MeterRecord m) {
+      final months = MeterRecord.sortMonthsChronologically(
+          {...m.billedMonths, ...m.customMonthAmounts.keys}.toList());
+      if (months.isEmpty) return m.totalUnpaidAmount;
+      final last = months.last;
+      final a = m.totalUnpaidAmount - m.remainingForMonth(last);
+      return a > 0 ? double.parse(a.toStringAsFixed(2)) : 0.0;
+    }
+
+    final list = [
+      for (final m in meters)
+        if (_match(m, zone, square) && th > 0 && arrearsOf(m) >= th) m
+    ]..sort((a, b) => arrearsOf(b).compareTo(arrearsOf(a)));
+    return {
+      'enabled': th > 0,
+      'threshold': th,
+      if (th <= 0) 'note': 'حد إنذار الفصل غير مفعّل من الإعدادات.',
+      'count': list.length,
+      'customers': [
+        for (final m in list.take(limit.clamp(1, 60)))
+          {
+            'name': m.clientName,
+            'meterNumber': m.meterNumber,
+            'zone': m.zoneName,
+            'square': m.squareName,
+            'arrears': arrearsOf(m),
+            'totalDue': m.totalUnpaidAmount,
+          }
+      ],
+    };
+  }
+
+  /// العدادات اللي ما انقرت في الشهر، مع سبب المحصّل لو سجّله (مسافر/مقفول...)
+  Map<String, dynamic> unreadMeters(String month, {String? zone, String? square, int limit = 60}) {
+    final list = [
+      for (final m in meters)
+        if (_match(m, zone, square) && !m.monthCurrentReadings.containsKey(month)) m
+    ];
+    final reasons = <String, int>{};
+    for (final m in list) {
+      final r = (m.monthSkips[month]?['reason'] ?? 'بدون سبب').toString();
+      reasons[r] = (reasons[r] ?? 0) + 1;
+    }
+    return {
+      'month': month,
+      'total': meters.where((m) => _match(m, zone, square)).length,
+      'unread': list.length,
+      'byReason': reasons,
+      'meters': [
+        for (final m in list.take(limit.clamp(1, 100)))
+          {
+            'name': m.clientName,
+            'meterNumber': m.meterNumber,
+            'zone': m.zoneName,
+            'square': m.squareName,
+            if (m.monthSkips[month] != null) 'reason': m.monthSkips[month]!['reason'],
+            if (m.monthSkips[month]?['note'] != null) 'note': m.monthSkips[month]!['note'],
+            if (m.monthSkips[month] != null) 'by': m.monthSkips[month]!['by'],
+          }
+      ],
+    };
+  }
+
   Map<String, dynamic> findCustomer(String query) {
     final q = query.trim().toLowerCase();
     final found = [
@@ -365,6 +431,16 @@ class AssistantData {
         );
       case 'find_customer':
         return findCustomer(s('query') ?? '');
+      case 'warning_customers':
+        return warningCustomers(
+            zone: s('zone'), square: s('square'), limit: (input['limit'] as num?)?.toInt() ?? 30);
+      case 'unread_meters':
+        final mo = s('month');
+        if (mo == null || monthSortRank(mo) == null) {
+          return {'error': 'اكتب الشهر مثل «ديسمبر 2026»'};
+        }
+        return unreadMeters(mo,
+            zone: s('zone'), square: s('square'), limit: (input['limit'] as num?)?.toInt() ?? 60);
       case 'zone_stats':
         return zoneStats();
       case 'maintenance_expenses':
@@ -410,6 +486,50 @@ class AssistantData {
 
   /// أدوات الإدارة الإضافية (المالك والمسؤول)
   static const managerTools = [
+    {
+      'name': 'warning_customers',
+      'description':
+          'العملاء اللي تجاوزت متأخراتهم حد إنذار الفصل المحدد في الإعدادات، مرتبين من الأكثر. '
+              'استخدمها لسؤال «مين متجاوز حد الإنذار» أو «مين عليه إنذار فصل».',
+      'input_schema': {
+        'type': 'object',
+        'properties': {
+          'zone': {'type': 'string'},
+          'square': {'type': 'string'},
+          'limit': {'type': 'integer'},
+        },
+      },
+    },
+    {
+      'name': 'unread_meters',
+      'description':
+          'العدادات اللي ما انقرت في شهر معيّن ولماذا (مسافر، مقفول، العداد خربان، أو بدون سبب) ومين سجّل السبب. '
+              'month مثل «ديسمبر 2026».',
+      'input_schema': {
+        'type': 'object',
+        'properties': {
+          'month': {'type': 'string'},
+          'zone': {'type': 'string'},
+          'square': {'type': 'string'},
+          'limit': {'type': 'integer'},
+        },
+        'required': ['month'],
+      },
+    },
+    {
+      'name': 'cash_collections',
+      'description':
+          'المبالغ النقدية اللي استلمها المحصّلون من العملاء: لكل محصّل كم استلم ومن كم عميل، '
+              'وكم عنده للحين (ما سلّمه)، وكم سلّم للإدارة، وكم زيادة راحت لمحافظ العملاء. '
+              'period: "today" أو شهر مثل "ديسمبر 2026". collector: اسم المحصّل (اختياري) يرجع تفاصيل عملائه.',
+      'input_schema': {
+        'type': 'object',
+        'properties': {
+          'period': {'type': 'string'},
+          'collector': {'type': 'string'},
+        },
+      },
+    },
     {
       'name': 'list_meters',
       'description':

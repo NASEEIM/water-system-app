@@ -371,6 +371,28 @@ void main() {
     expect(s, 401);
   });
 
+  test('مسافر/مقفول وتقرير المحصّلين', () async {
+    await cmd(owner, 'create_meter', {
+      'id': 'M-skip-1', 'meterNumber': '5901', 'clientName': 'عميل مسافر', 'password': '5813',
+      'openingBalance': 100
+    });
+    final now = DateTime.now().toUtc().add(const Duration(hours: 3));
+    final month = '${kArabicMonthNames[now.month - 1]} ${now.year}';
+    await cmd(owner, 'mark_skipped', {'meterId': 'M-skip-1', 'month': month, 'reason': 'زعلان'},
+        expect: 409);
+    final r = await cmd(owner, 'mark_skipped',
+        {'meterId': 'M-skip-1', 'month': month, 'reason': 'مسافر', 'note': 'يرجع بعد العيد'});
+    final doc = (r['meter'] as Map)['doc'] as Map;
+    expect(((doc['monthSkips'] as Map)[month] as Map)['reason'], 'مسافر');
+    final (s1, rep) = await call('GET', '/api/collector_report?month=${Uri.encodeQueryComponent(month)}',
+        token: owner);
+    expect(s1, 200, reason: '$rep');
+    expect((rep['collectors'] as List).any((x) => x['skipped'] == 1), isTrue);
+    // لما ينقرأ، السبب ينمسح
+    final rr = await cmd(owner, 'record_reading', {'meterId': 'M-skip-1', 'month': month, 'reading': 5});
+    expect(((rr['meter'] as Map)['doc'] as Map)['monthSkips'], isEmpty);
+  });
+
   test('المحصّل يستلم مبلغ: الدين ينقص فوراً، والمبلغ عنده لين يسلّمه', () async {
     await cmd(owner, 'create_meter', {
       'id': 'M-cash-1', 'meterNumber': '5101', 'clientName': 'عميل نقدي', 'password': '5813',
