@@ -140,6 +140,71 @@ extension AssistantApi on DawadiyaApi {
 
     final hideOwner = !c.isOwner;
     switch (name) {
+      case 'cash_collections':
+        final period = s('period') ?? 'today';
+        DateTime from, to;
+        if (period == 'today') {
+          final now = DateTime.now().toUtc();
+          final local = now.add(const Duration(hours: 3));
+          from = DateTime.utc(local.year, local.month, local.day).subtract(const Duration(hours: 3));
+          to = now.add(const Duration(minutes: 1));
+        } else {
+          final rg = _monthRange(period);
+          if (rg == null) return {'error': 'اكتب الشهر مثل «ديسمبر 2026» أو today'};
+          from = rg.$1;
+          to = rg.$2;
+        }
+        final who = s('collector');
+        final owner = hideOwner ? "AND collector_role <> 'owner'" : '';
+        final sum = await pool.execute(
+          Sql.named('''
+            SELECT collector_name, collector_role, count(*),
+                   coalesce(sum(halalas), 0)::bigint,
+                   coalesce(sum(halalas) FILTER (WHERE status = 'held'), 0)::bigint,
+                   coalesce(sum(halalas) FILTER (WHERE status = 'handed'), 0)::bigint,
+                   coalesce(sum(wallet_halalas), 0)::bigint,
+                   count(DISTINCT meter_id)
+            FROM cash_custody
+            WHERE status <> 'cancelled' AND at >= @f AND at < @t $owner
+            GROUP BY collector_name, collector_role ORDER BY 4 DESC
+          '''),
+          parameters: {'f': from, 't': to},
+        );
+        String rial(Object? h) => halalasToRiyalsText((h as num).toInt());
+        final out = <String, dynamic>{
+          'period': period == 'today' ? 'اليوم' : period,
+          'collectors': [
+            for (final r in sum)
+              {
+                'name': r[0], 'role': r[1], 'operations': r[2], 'customers': r[7],
+                'total': rial(r[3]), 'stillWithCollector': rial(r[4]),
+                'handedToAdmin': rial(r[5]), 'extraToWallets': rial(r[6]),
+              }
+          ],
+        };
+        if (who != null) {
+          final rows = await pool.execute(
+            Sql.named('''
+              SELECT client_name, meter_number, halalas, status, wallet_halalas,
+                     to_char(at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM-DD HH24:MI'), note
+              FROM cash_custody
+              WHERE status <> 'cancelled' AND at >= @f AND at < @t $owner
+                AND collector_name ILIKE @w
+              ORDER BY at DESC LIMIT 60
+            '''),
+            parameters: {'f': from, 't': to, 'w': '%$who%'},
+          );
+          out['details'] = [
+            for (final r in rows)
+              {
+                'client': r[0], 'meter': r[1], 'amount': rial(r[2]),
+                'status': r[3] == 'held' ? 'عند المحصّل' : 'انسلّم للإدارة',
+                if ((r[4] as num) > 0) 'extraToWallet': rial(r[4]),
+                'at': r[5], if ('${r[6]}'.isNotEmpty) 'note': r[6],
+              }
+          ];
+        }
+        return out;
       case 'collectors_performance':
         final period = s('period') ?? 'today';
         final now = DateTime.now().toUtc();
@@ -570,7 +635,7 @@ DateTime _riyadhDayStart(DateTime nowUtc) {
 }
 
 const _managerDbTools = {
-  'collectors_performance', 'wallet_deposits', 'announcements_list', 'activity_log', 'team',
+  'cash_collections', 'collectors_performance', 'wallet_deposits', 'announcements_list', 'activity_log', 'team',
 };
 
 // عمليات خاصة بالمالك ما يشوفها المسؤول في السجل

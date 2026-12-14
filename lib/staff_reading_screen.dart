@@ -69,6 +69,10 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
   bool _saving = false;
   bool _addAlert = false;
   String? _error;
+  // رسمة العداد: تعرض القراءة زي ما هي وتدور مع الكتابة
+  String _meterShown = '';
+  String _meterPrev = '';
+  bool _savedOk = false;
 
   @override
   void initState() {
@@ -255,7 +259,38 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
         return;
       }
     }
+    // العداد يثبت على القراءة الجديدة مع ✓ لحظة، وبعدها نرجع
+    setState(() => _savedOk = true);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
     Navigator.of(context).pop(true);
+  }
+
+  /// النص اللي تعرضه رسمة العداد: المكتوب الحين، وإلا آخر قراءة (بدون أصفار قبلها)
+  String get _meterText {
+    final t = _ctrl.text.trim();
+    final v = _entered;
+    if (t.isNotEmpty && v != null && v >= 0) return _fmt(v);
+    return _fmt(widget.existingReading ?? widget.previousReading);
+  }
+
+  Widget _meterDial() {
+    final text = _meterText;
+    if (text != _meterShown) {
+      _meterPrev = _meterShown.isEmpty ? text : _meterShown;
+      _meterShown = text;
+    }
+    final warn = _validation != null;
+    final prev = _meterPrev;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('$text|$warn|$_savedOk'),
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, __) => CustomPaint(
+        painter: _MeterPainter(digits: text, prevDigits: prev, roll: t, warn: warn, done: _savedOk),
+      ),
+    );
   }
 
   // ---------------------------------------------------------- خانة المبلغ
@@ -540,11 +575,11 @@ class _StaffReadingScreenState extends State<StaffReadingScreen> {
                     ],
                   ),
                 ),
-                const Expanded(
+                Expanded(
                   flex: 4,
                   child: AspectRatio(
                     aspectRatio: 1.05,
-                    child: CustomPaint(painter: _MeterPainter()),
+                    child: _meterDial(),
                   ),
                 ),
               ],
@@ -1108,7 +1143,18 @@ class _SplashPainter extends CustomPainter {
 
 /// رسمة العداد الأزرق بالأنابيب الذهبية (بالكود، بدون صور)
 class _MeterPainter extends CustomPainter {
-  const _MeterPainter();
+  const _MeterPainter({
+    required this.digits,
+    this.prevDigits = '',
+    this.roll = 1,
+    this.warn = false,
+    this.done = false,
+  });
+  final String digits; // القراءة زي ما هي (161 = 3 خانات)
+  final String prevDigits; // اللي كان قبل (للدوران)
+  final double roll; // 0..1 حركة الدوران
+  final bool warn; // أقل من القديمة: أحمر
+  final bool done; // انحفظت: ✓
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
@@ -1173,27 +1219,56 @@ class _MeterPainter extends CustomPainter {
             colors: [Colors.white, Color(0xFFDDE8F5)],
           ).createShader(Rect.fromCircle(center: c, radius: r * .72)));
 
-    // عدّاد الأرقام
-    final box = Rect.fromCenter(center: Offset(c.dx, c.dy - r * .25), width: r * 1.12, height: r * .3);
+    // عدّاد الأرقام: عدد الخانات حسب الرقم، والمتغيّر منها يدور
+    final n = math.max(1, digits.length);
+    var cellW = r * .224;
+    if (n * cellW > r * 1.3) cellW = r * 1.3 / n;
+    final box = Rect.fromCenter(
+        center: Offset(c.dx, c.dy - r * .25), width: cellW * n + 3, height: r * .3);
     canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(r * .05)),
-        Paint()..color = const Color(0xFF1B2433));
-    const digits = '00002';
-    final cellW = box.width / digits.length;
-    for (var i = 0; i < digits.length; i++) {
-      final cell = Rect.fromLTWH(box.left + i * cellW + 1.2, box.top + 1.5, cellW - 2.4, box.height - 3);
-      canvas.drawRect(cell, Paint()..color = i == digits.length - 1 ? const Color(0xFFE53935) : Colors.white);
+        Paint()..color = warn ? const Color(0xFFB71C1C) : const Color(0xFF1B2433));
+    final ink = warn ? const Color(0xFFC62828) : const Color(0xFF1B2433);
+    void drawChar(String ch, Rect cell, double dy) {
       final tp = TextPainter(
         text: TextSpan(
-          text: digits[i],
-          style: TextStyle(
-            fontSize: box.height * .72,
-            fontWeight: FontWeight.w900,
-            color: i == digits.length - 1 ? Colors.white : const Color(0xFF1B2433),
-          ),
+          text: ch,
+          style: TextStyle(fontSize: box.height * .72, fontWeight: FontWeight.w900, color: ink),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(cell.center.dx - tp.width / 2, cell.center.dy - tp.height / 2));
+      tp.paint(canvas, Offset(cell.center.dx - tp.width / 2, cell.center.dy - tp.height / 2 + dy));
+    }
+    final shift = n - prevDigits.length;
+    for (var i = 0; i < n; i++) {
+      final cell = Rect.fromLTWH(box.left + 1.5 + i * cellW + 1.2, box.top + 1.5, cellW - 2.4, box.height - 3);
+      canvas.drawRect(cell, Paint()..color = Colors.white);
+      final now = digits[i];
+      final j = i - shift;
+      final before = (j >= 0 && j < prevDigits.length) ? prevDigits[j] : '';
+      if (before == now || roll >= 1) {
+        drawChar(now, cell, 0);
+        continue;
+      }
+      canvas.save();
+      canvas.clipRect(cell);
+      if (before.isNotEmpty) drawChar(before, cell, -roll * cell.height);
+      drawChar(now, cell, (1 - roll) * cell.height);
+      canvas.restore();
+    }
+    if (done) {
+      final cc = Offset(c.dx + r * .62, c.dy - r * .62);
+      canvas.drawCircle(cc, r * .22 * (0.6 + 0.4 * roll), Paint()..color = const Color(0xFF2E7D32));
+      final chk = Path()
+        ..moveTo(cc.dx - r * .1, cc.dy)
+        ..lineTo(cc.dx - r * .02, cc.dy + r * .08)
+        ..lineTo(cc.dx + r * .11, cc.dy - r * .08);
+      canvas.drawPath(
+          chk,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = r * .05
+            ..strokeCap = StrokeCap.round
+            ..color = Colors.white);
     }
 
     // قطرة الماء على الوجه
@@ -1228,5 +1303,6 @@ class _MeterPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _MeterPainter o) =>
+      o.digits != digits || o.prevDigits != prevDigits || o.roll != roll || o.warn != warn || o.done != done;
 }

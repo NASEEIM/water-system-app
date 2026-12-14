@@ -78,6 +78,33 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
     } catch (_) {}
   }
 
+  /// إشعار جديد من الإدارة (استلام مبلغ، شحن محفظة، فاتورة...) يطلع على الجوال
+  /// مرة وحدة. أول مرة بعد التحديث نعلّم القديم كمقروء للجوال بدون ما نزعجه.
+  Future<void> _popNewNotifications(MeterRecord meter) async {
+    try {
+      const key = 'notif_popped_ids';
+      final prefs = await SharedPreferences.getInstance();
+      final first = !prefs.containsKey(key);
+      final seen = (prefs.getStringList(key) ?? const <String>[]).toSet();
+      final fresh = [
+        for (final n in meter.notifications)
+          if (n['read'] != true && !seen.contains('${n['id']}')) n
+      ];
+      if (!first) {
+        for (var i = 0; i < fresh.length && i < 3; i++) {
+          final n = fresh[i];
+          await LocalNotify.show(LocalNotify.popBase + i, '${n['title'] ?? 'مياه الداودية'}',
+              '${n['body'] ?? ''}');
+        }
+      }
+      final ids = [
+        for (final n in meter.notifications) '${n['id']}',
+        ...seen,
+      ].toSet().take(300).toList();
+      await prefs.setStringList(key, ids);
+    } catch (_) {}
+  }
+
   /// يعيد جدولة تذكيرات الجوال بعد كل مزامنة (تطلع في وقتها حتى بدون نت)
   Future<void> _rescheduleReminders() async {
     final sync = _sync;
@@ -99,6 +126,7 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
         for (var i = 0; i < plan.length && i < 20; i++) {
           await LocalNotify.schedule(LocalNotify.clientBase + i, plan[i].title, plan[i].body, plan[i].when);
         }
+        await _popNewNotifications(meter);
       } else {
         // تنبيه قبل ما تخلص مهلة العمل بدون نت (يوم للمحصّل، 3 ساعات للإدارة)
         final at = sync.lastOnlineAt;

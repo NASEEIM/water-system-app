@@ -246,6 +246,162 @@ extension _CashCustodyPart on _DawadiyaControllerScreenState {
         ]),
       );
 
+  /// تقرير المحصّلين لشهر: كم قرأ، وكم ما قدر يقرأ (مسافر/مقفول)، وكم استلم وكم عنده.
+  /// المحصّل يشوف نفسه، والمسؤول والمالك يشوفون الكل.
+  Future<void> _openCollectorReport({required bool mine}) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('التقرير يحتاج اتصال بالسيرفر.', isError: true);
+      return;
+    }
+    final now = DateTime.now();
+    final months = [
+      for (var k = 0; k < 6; k++)
+        () {
+          final d = DateTime(now.year, now.month - k, 1);
+          return '${kArabicMonthNames[d.month - 1]} ${d.year}';
+        }()
+    ];
+    var month = months.first;
+    var loaded = '';
+    List<Map<String, dynamic>>? rows;
+    String? error;
+    final total = _store.meters.where((m) => !m.isArchived).length;
+    await _pushThemedPage(mine ? 'تقريري' : 'تقارير المحصّلين',
+        mine ? 'قراءاتي وتحصيلي في الشهر' : 'القراءات والتحصيل لكل محصّل', (setLocal) {
+      if (loaded != month) {
+        loaded = month;
+        rows = null;
+        error = null;
+        final want = month;
+        Future.microtask(() async {
+          final r = await sync.api.collectorReport(want);
+          if (!mounted || want != loaded) return;
+          setLocal(() {
+            if (r.ok) {
+              rows = [
+                for (final x in (r.body['collectors'] as List? ?? const []))
+                  Map<String, dynamic>.from(x as Map)
+              ];
+            } else {
+              error = r.isNetworkError ? 'ما فيه اتصال بالنت.' : r.error;
+            }
+          });
+        });
+      }
+      final read = _store.meters
+          .where((m) => !m.isArchived && m.monthCurrentReadings.containsKey(month))
+          .length;
+      final skipped = _store.meters
+          .where((m) =>
+              !m.isArchived &&
+              !m.monthCurrentReadings.containsKey(month) &&
+              m.monthSkips.containsKey(month))
+          .length;
+      Widget stat(String label, String value, Color color, IconData icon) => Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+              decoration: BoxDecoration(
+                color: DawadiyaColors.tint(Colors.white),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(children: [
+                Icon(icon, color: color, size: 22),
+                const SizedBox(height: 4),
+                Text(value,
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: color)),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+              ]),
+            ),
+          );
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 40),
+        children: [
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final mo in months)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: ChoiceChip(
+                      label: Text(mo),
+                      selected: mo == month,
+                      onSelected: (_) => setLocal(() => month = mo),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (!mine)
+            Row(children: [
+              stat('انقرأ', '$read / $total', _cashGreen, Icons.check_circle_outline),
+              const SizedBox(width: 6),
+              stat('مسافر / مقفول', '$skipped', const Color(0xFF6D4C41),
+                  Icons.door_front_door_outlined),
+              const SizedBox(width: 6),
+              stat('باقي', '${total - read - skipped}', DawadiyaColors.warning,
+                  Icons.hourglass_bottom),
+            ]),
+          const SizedBox(height: 10),
+          if (error != null)
+            _custodyMessage(Icons.wifi_off, error!)
+          else if (rows == null)
+            const Padding(
+              padding: EdgeInsets.all(30),
+              child: Center(child: CircularProgressIndicator(color: Colors.white)),
+            )
+          else if (rows!.isEmpty)
+            _custodyMessage(Icons.inbox_outlined, 'ما فيه قراءات ولا تحصيل في $month.')
+          else
+            for (final x in rows!)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: DawadiyaColors.tint(Colors.white),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      const Icon(Icons.badge_outlined, color: kDawadiyaBlue),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('${x['name']}',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 16,
+                                color: DawadiyaColors.text)),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      stat('قراءات', '${x['readings']}', kDawadiyaBlue, Icons.speed),
+                      const SizedBox(width: 6),
+                      stat('ما انقرأ', '${x['skipped']}', const Color(0xFF6D4C41),
+                          Icons.door_front_door_outlined),
+                      const SizedBox(width: 6),
+                      stat('استلم (${x['cashOps']})',
+                          ((x['cash'] as num?) ?? 0).toStringAsFixed(0), _cashGreen,
+                          Icons.payments_outlined),
+                      const SizedBox(width: 6),
+                      stat('عنده للحين', ((x['held'] as num?) ?? 0).toStringAsFixed(0),
+                          DawadiyaColors.warning, Icons.account_balance_wallet_outlined),
+                    ]),
+                  ],
+                ),
+              ),
+        ],
+      );
+    });
+  }
+
   /// المحصّل: سجل تحصيله هو (نفس الصفحة بدون أزرار الإدارة)
   Future<void> _openMyCustodyPage() => _openCollectionsLog(mine: true);
 

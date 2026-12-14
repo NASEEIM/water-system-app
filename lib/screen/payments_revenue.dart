@@ -550,6 +550,19 @@ extension _PaymentsRevenuePart on _DawadiyaControllerScreenState {
             ),
           ),
           const SizedBox(height: 10),
+          GlassCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.insights_outlined, color: Color(0xFF1565C0), size: 30),
+              title: Text('تقارير المحصّلين',
+                  style: TextStyle(fontWeight: FontWeight.w900, color: DawadiyaColors.text)),
+              subtitle: Text('كم قرأ كل محصّل، ومين ما انقرأ (مسافر/مقفول)، وكم استلم',
+                  style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => _openCollectorReport(mine: false),
+            ),
+          ),
+          const SizedBox(height: 10),
         ],
         if (heroes.isNotEmpty) ...[
           Row(

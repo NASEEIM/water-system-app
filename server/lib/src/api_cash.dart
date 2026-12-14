@@ -127,6 +127,25 @@ extension CashApi on DawadiyaApi {
     };
   }
 
+  /// المحصّل ما قدر يقرأ العداد (مسافر / مقفول...): ينحفظ السبب للشهر
+  Future<Map<String, dynamic>> _markSkipped(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+    final id = _str(b, 'meterId');
+    final month = _month(b, 'month');
+    _notFutureMonth(month);
+    final reason = _str(b, 'reason');
+    final note = _clip(_str(b, 'note', required: false), 200);
+    final m = await _loadMeter(tx, id, lock: true);
+    if (m.isArchived) throw ApiError(409, 'العداد مؤرشف.');
+    final who = c.isOwner ? 'المالك' : c.displayName.isEmpty ? c.username : c.displayName;
+    final err = m.markSkipped(month, reason, note: note, by: who);
+    if (err != null) throw ApiError(409, err);
+    final ev = await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: 'mark_skipped', meterId: id,
+        payload: {'month': month, 'reason': reason, if (note.isNotEmpty) 'note': note});
+    return {'meter': await _saveMeter(tx, m, ev)};
+  }
+
   /// المسؤول استلم الفلوس من المحصّل: كل المبالغ اللي عنده (أو المحددة)
   Future<Map<String, dynamic>> _handOverCash(
       TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
@@ -263,5 +282,59 @@ extension CashApi on DawadiyaApi {
           }
       ],
     });
+  }
+
+  /// تقرير المحصّلين لشهر: كم قرأ، وكم سجّل «ما انقرأ» (مسافر/مقفول)، وكم استلم.
+  /// المحصّل يشوف نفسه بس، والمسؤول والمالك يشوفون الكل (المسؤول بدون المالك).
+  Future<Response> _collectorReport(Request req, TokenClaims c) async {
+    if (c.isClient) throw ApiError(403, 'غير مسموح.');
+    final month = _clip(req.url.queryParameters['month'], 40);
+    if (monthSortRank(month) == null) throw ApiError(400, 'الشهر غير صالح.');
+    final parts = month.split(' ');
+    final mi = kArabicMonthNames.indexOf(parts[0]);
+    final y = int.parse(parts[1]);
+    final from = DateTime.utc(y, mi + 1, 1).subtract(const Duration(hours: 3));
+    final to = DateTime.utc(y, mi + 2, 1).subtract(const Duration(hours: 3));
+    final mine = c.isStaff;
+    final ownerOut = (!mine && !c.isOwner) ? "AND role <> 'owner'" : '';
+    final me = c.actorLabel;
+    final reads = await pool.execute(
+      Sql.named('''
+        SELECT actor, type, count(DISTINCT meter_id) FROM events
+        WHERE type IN ('record_reading', 'mark_skipped') AND payload->>'month' = @mo
+          ${mine ? 'AND actor = @me' : ''} $ownerOut
+        GROUP BY actor, type
+      '''),
+      parameters: {'mo': month, if (mine) 'me': me},
+    );
+    final cash = await pool.execute(
+      Sql.named('''
+        SELECT collector_name, collector_role, count(*), coalesce(sum(halalas), 0)::bigint,
+               coalesce(sum(halalas) FILTER (WHERE status = 'held'), 0)::bigint
+        FROM cash_custody WHERE status <> 'cancelled' AND at >= @f AND at < @t
+          ${mine ? 'AND collector = @u AND collector_role = @r' : ''}
+          ${(!mine && !c.isOwner) ? "AND collector_role <> 'owner'" : ''}
+        GROUP BY collector_name, collector_role
+      '''),
+      parameters: {'f': from, 't': to, if (mine) 'u': c.username, if (mine) 'r': c.role},
+    );
+    // الاسم الظاهر: «محصّل: علي» → «علي»
+    String clean(Object? a) => '${a ?? ''}'.replaceFirst(RegExp(r'^[^:]+:\s*'), '').trim();
+    final rows = <String, Map<String, dynamic>>{};
+    Map<String, dynamic> row(String n) => rows.putIfAbsent(
+        n, () => {'name': n, 'readings': 0, 'skipped': 0, 'cash': 0.0, 'held': 0.0, 'cashOps': 0});
+    for (final r in reads) {
+      final x = row(clean(r[0]));
+      x[r[1] == 'record_reading' ? 'readings' : 'skipped'] = (r[2] as num).toInt();
+    }
+    for (final r in cash) {
+      final x = row(clean(r[0]));
+      x['cashOps'] = (r[2] as num).toInt();
+      x['cash'] = double.parse(halalasToRiyalsText((r[3] as num).toInt()));
+      x['held'] = double.parse(halalasToRiyalsText((r[4] as num).toInt()));
+    }
+    final list = rows.values.toList()
+      ..sort((a, b) => (b['readings'] as int).compareTo(a['readings'] as int));
+    return _json({'ok': true, 'month': month, 'collectors': list});
   }
 }

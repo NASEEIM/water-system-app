@@ -334,6 +334,9 @@ extension CommandsApi on DawadiyaApi {
       case 'collect_cash':
         _need(c.isAdmin || c.isStaff);
         return _collectCash(tx, c, b);
+      case 'mark_skipped':
+        _need(c.isAdmin || c.isStaff);
+        return _markSkipped(tx, c, b);
       case 'hand_over_cash':
         _need(c.isAdmin);
         return _handOverCash(tx, c, b);
@@ -468,6 +471,7 @@ const _staffMeterKeys = {
   'monthPreviousReadings', 'monthCurrentReadings', 'meterResetStartReadings',
   'meterCarryOverConsumption', 'replacementNotes', 'physicalDeviceSerial',
   'meterNumberHistory', 'accountNumber', 'zoneName', 'squareName', 'isArchived',
+  'monthSkips',
 };
 
 Map<String, dynamic> _staffMeter(Map<String, dynamic> doc) =>
