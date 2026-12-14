@@ -55,4 +55,40 @@ void main() {
     // توقيع ملف PNG
     expect(png!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
   });
+
+  testWidgets('الفاتورة داخل نافذة: الأسماء الطويلة ما تكسر الكلمات ولا ترمي أخطاء', (tester) async {
+    final meter = MeterRecord(
+      id: 'Y',
+      clientName: 'يحيى محمد علي عبدالله الحاج',
+      meterUsername: 'm2',
+      meterNumber: '319',
+      billedMonths: ['سبتمبر 2026'],
+    )
+      ..zoneName = 'الوسطى'
+      ..squareName = 'الوسطي';
+    meter.recordReading('سبتمبر 2026', 15, tariff: 150, collectorName: 'المسؤول');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(builder: (ctx) {
+          return AlertDialog(
+            content: SizedBox(
+              width: 720,
+              child: SingleChildScrollView(
+                child: OfficialWaterInvoiceSheet(
+                  meter: meter,
+                  monthLabel: 'سبتمبر 2026',
+                  unitPrice: 150,
+                  singlePageCompact: true,
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('الوسطى'), findsOneWidget);
+    expect(find.text('المدفوعات السابقة'), findsOneWidget);
+  });
 }
