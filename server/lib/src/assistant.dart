@@ -157,7 +157,7 @@ class AssistantData {
   Map<String, dynamic> warningCustomers({String? zone, String? square, int limit = 30}) {
     final th = store.debtAlertEnabled ? store.debtAlertThreshold : 0.0;
     double arrearsOf(MeterRecord m) {
-      final months = sortMonthsChronologically(
+      final months = MeterRecord.sortMonthsChronologically(
           {...m.billedMonths, ...m.customMonthAmounts.keys}.toList());
       if (months.isEmpty) return m.totalUnpaidAmount;
       final last = months.last;
