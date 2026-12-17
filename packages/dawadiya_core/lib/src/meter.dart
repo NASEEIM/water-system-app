@@ -10,6 +10,8 @@ class MeterRecord {
   String email;
   // البريد اللي تأكد العميل منه بالكود (الإيميلات تروح له بس). فاضي = غير مؤكد
   String emailVerified = '';
+  // رمز التحقق (اختياري): بصمة الرمز في السيرفر بس، والتطبيق يعرف إذا مفعّل
+  String pin = '';
   // إشعارات انضافت في هذي العملية (للجوال والبريد بعد الحفظ؛ ما تنحفظ)
   final List<Map<String, dynamic>> pendingOut = [];
   String password;
@@ -1084,6 +1086,7 @@ class MeterRecord {
         'phone': phone,
         'email': email,
         'emailVerified': emailVerified,
+        'pin': pin,
         'password': password,
         'previousReading': previousReading,
         'currentReading': currentReading,
@@ -1307,6 +1310,7 @@ class MeterRecord {
               v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}))
           : <String, Map<String, dynamic>>{}
       ..emailVerified = (json['emailVerified'] ?? '').toString()
+      ..pin = (json['pin'] ?? '').toString()
       ..recoveryCode = (json['recoveryCode'] ?? '').toString();
   }
 }

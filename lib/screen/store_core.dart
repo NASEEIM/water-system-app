@@ -289,6 +289,47 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       _showSnack('بدون نت — تشتغل على آخر بيانات محفوظة، وكل شي يتحدّث لما يرجع النت.');
       return true;
     }
+    // الحساب عنده رمز تحقق والجوال جديد: نطلب الرمز ونعيد الدخول
+    if (r.error == 'رمز التحقق مطلوب.' && pin.isEmpty && mounted) {
+      final ctrl = TextEditingController();
+      final typed = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.phonelink_lock, size: 36, color: DawadiyaColors.blue),
+          title: const Text('رمز التحقق'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('حسابك عليه رمز تحقق. اكتبه مرة وحدة، وهذا الجوال يتذكره.',
+                textAlign: TextAlign.center),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              obscureText: true,
+              maxLength: 6,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(counterText: '', border: OutlineInputBorder()),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('دخول')),
+          ],
+        ),
+      );
+      if (typed == null || typed.isEmpty) return false;
+      return _serverLogin(
+        type: type,
+        password: password,
+        username: username,
+        pin: typed,
+        meterNumber: meterNumber,
+        clientName: clientName,
+        onError: onError,
+      );
+    }
     if (r.error != null) {
       final who = type == 'client'
           ? 'عميل (عداد $meterNumber)'

@@ -185,6 +185,7 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
             subtitle: 'يتطلب كلمة المرور الحالية',
             onTap: () => _openChangeOwnPasswordDialog(_session!),
           ),
+          _pinTile(s, setLocal),
           _biometricTile(setLocal),
           if (isClient && meter != null) ...[
             SettingsTile(

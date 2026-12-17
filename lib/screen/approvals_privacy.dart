@@ -210,6 +210,7 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
               subtitle: 'تتطلب كلمة المرور الحالية',
               onTap: () => _openChangeOwnPasswordDialog(_session!),
             ),
+            _pinTile(_session!, setLocal),
             _biometricTile(setLocal),
             SettingsTile(
               icon: Icons.devices,
@@ -223,6 +224,7 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
         children: [
+          _pinTile(_session!, setLocal),
           SettingsTile(
             icon: Icons.devices,
             title: 'الجلسات',

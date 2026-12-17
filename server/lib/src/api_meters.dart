@@ -270,6 +270,11 @@ extension MetersApi on DawadiyaApi {
       final m = await _loadMeter(tx, c.meterId!, lock: true);
       final problem = clientPasswordProblem(newP, meterNumber: m.meterNumber, phone: m.phone);
       if (problem != null) throw ApiError(400, problem);
+      if (m.pin.isNotEmpty &&
+          !PasswordSecurityUtil.verifyPassword((b['pin'] ?? '').toString().trim(), m.pin)) {
+        _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
+        throw ApiError(403, 'رمز التحقق (PIN) غير صحيح.');
+      }
       if (!PasswordSecurityUtil.verifyPassword(oldP, m.password)) {
         _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
         throw ApiError(403, 'كلمة المرور الحالية غير صحيحة.');
@@ -288,10 +293,14 @@ extension MetersApi on DawadiyaApi {
     final store = await _loadStore(tx, lock: true);
     // المالك والمسؤول: تغيير الكلمة يحتاج رمز التحقق (لو عنده رمز)،
     // عشان جوال موثّق مفتوح ما يكفي لتغيير الكلمة
-    if (c.isAdmin) {
+    {
       var pinHash = '';
       if (c.isOwner) {
         if (store.adminTwoFactorEnabled) pinHash = store.adminTwoFactorPin;
+      } else if (c.isStaff) {
+        for (final s in store.staffAccounts) {
+          if (s.username == c.username) pinHash = s.pin;
+        }
       } else {
         for (final a in store.adminAccounts) {
           if (a.username == c.username) pinHash = a.pin;
@@ -536,6 +545,8 @@ extension MetersApi on DawadiyaApi {
     incoming.dismissedAt = '';
     incoming.dismissedBy = '';
     final current = i >= 0 ? store.staffAccounts[i].password : '';
+    // رمز التحقق حق الموظف ما يتغير من هنا (هو يحطه أو يشيله بنفسه)
+    incoming.pin = i >= 0 ? store.staffAccounts[i].pin : '';
     incoming.password = _acceptPassword(incoming.password, current);
     if (incoming.password.isEmpty) throw ApiError(400, 'كلمة مرور الموظف مطلوبة.');
     // كلمة جديدة من المالك/المسؤول = مؤقتة، يغيّرها الموظف أول دخول

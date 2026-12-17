@@ -4,11 +4,20 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// الوضع الليلي: يتغير من الإعدادات ويُحفظ
+/// الوضع الليلي: زر 🌙/☀️ في الشريط العلوي بكل الشاشات، ويُحفظ
 class DawadiyaTheme {
   static final ValueNotifier<bool> dark = ValueNotifier<bool>(false);
   static bool get isDark => dark.value;
+
+  static Future<void> toggle() async {
+    dark.value = !dark.value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('dark_mode', dark.value);
+    } catch (_) {}
+  }
 }
 
 class DawadiyaColors {
@@ -263,6 +272,16 @@ class DawadiyaHeader extends StatelessWidget {
             ),
           ),
           if (trailing != null) trailing!,
+          // الوضع الليلي: ضغطة وحدة من أي شاشة
+          IconButton(
+            tooltip: DawadiyaTheme.isDark ? 'الوضع النهاري' : 'الوضع الليلي',
+            onPressed: DawadiyaTheme.toggle,
+            icon: Icon(
+              DawadiyaTheme.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+              color: DawadiyaTheme.isDark ? const Color(0xFFFFD54F) : Colors.white,
+              size: 24,
+            ),
+          ),
           if (onBack != null)
             IconButton.filled(
               style: IconButton.styleFrom(

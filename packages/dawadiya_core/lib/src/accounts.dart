@@ -213,6 +213,8 @@ class StaffAccount {
   String username;
   String password;
   String phone;
+  // رمز التحقق (اختياري، بصمة)
+  String pin = '';
   bool isActive;
   bool canManageMeters;
   bool canRecordPayments;
@@ -245,6 +247,7 @@ class StaffAccount {
         'username': username,
         'password': password,
         'phone': phone,
+        'pin': pin,
         'isActive': isActive,
         'canManageMeters': canManageMeters,
         'canRecordPayments': canRecordPayments,
@@ -272,7 +275,7 @@ class StaffAccount {
       passwordChanged: json['passwordChanged'] == true,
       dismissedAt: (json['dismissedAt'] ?? '').toString(),
       dismissedBy: (json['dismissedBy'] ?? '').toString(),
-    );
+    )..pin = (json['pin'] ?? '').toString();
   }
 }
 

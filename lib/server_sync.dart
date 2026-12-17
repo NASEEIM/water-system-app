@@ -174,6 +174,16 @@ class ServerSync {
     if (trustTokens.remove(user.trim().toLowerCase()) != null) await _saveConfig();
   }
 
+  /// مفتاح توثيق الجوال: المسؤول باسمه (مثل قبل)، والعميل والمحصّل بنوعهم
+  static String _trustKey(String type, String username, String meterNumber) =>
+      type == 'admin'
+          ? username.trim().toLowerCase()
+          : '$type:${(type == 'client' ? meterNumber : username).trim().toLowerCase()}';
+
+  /// يحفظ توثيق الجوال لحساب الجلسة الحالية (بعد ما يحط رمز التحقق)
+  Future<void> saveTrustForSession(Object? token) => saveTrust(
+      role == 'client' || role == 'staff' ? '$role:$username' : username, token);
+
   Future<void> saveTrust(String user, Object? token) async {
     final t = (token ?? '').toString();
     if (t.isEmpty) return;
@@ -342,7 +352,7 @@ class ServerSync {
       clientName: clientName,
       deviceId: await DeviceIdentity.id(),
       deviceLabel: await DeviceIdentity.label(),
-      trustToken: type == 'admin' ? (trustTokens[username.trim().toLowerCase()] ?? '') : '',
+      trustToken: trustTokens[_trustKey(type, username, meterNumber)] ?? '',
     );
     if (r.isNetworkError) {
       online = false;
@@ -350,7 +360,7 @@ class ServerSync {
     }
     if (!r.ok) return (error: r.error, offline: false);
     if (r.body['trustToken'] != null) {
-      trustTokens[username.trim().toLowerCase()] = r.body['trustToken'].toString();
+      trustTokens[_trustKey(type, username, meterNumber)] = r.body['trustToken'].toString();
     }
     final newRole = (r.body['role'] ?? '').toString();
     mustChangePassword = r.body['mustChangePassword'] == true;

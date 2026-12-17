@@ -363,23 +363,6 @@ extension _StaffManagementPart on _DawadiyaControllerScreenState {
     _showSnack('تم حفظ بيانات الموظف.');
   }
 
-  Widget _darkModeTile() {
-    return SettingsTile(
-      icon: Icons.dark_mode,
-      title: 'الوضع الليلي',
-      subtitle: 'ألوان داكنة مريحة للعين',
-      trailing: Switch(
-        value: DawadiyaTheme.isDark,
-        onChanged: (v) async {
-          DawadiyaTheme.dark.value = v;
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool(kDarkModePrefKey, v);
-          if (mounted) setState(() {});
-        },
-      ),
-    );
-  }
-
   String get _currentMonthLabel {
     final now = DateTime.now();
     return '${kArabicMonthNames[now.month - 1]} ${now.year}';
