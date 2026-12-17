@@ -52,10 +52,15 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     try {
       final bytes = ProjectExcelExport.build(_store);
       if (bytes.isEmpty) throw StateError('empty');
-      final dir = await getTemporaryDirectory();
       final now = DateTime.now();
       final name = 'حسابات-الداودية-${now.year}-${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}.xlsx';
+      if (kIsWeb) {
+        downloadInBrowser(Uint8List.fromList(bytes), name,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        return;
+      }
+      final dir = await getTemporaryDirectory();
       final f = File('${dir.path}/$name');
       await f.writeAsBytes(bytes, flush: true);
       await Share.shareXFiles([
@@ -97,7 +102,7 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
     ImageProvider? avatar;
     if (role == AssistantRole.owner || role == AssistantRole.admin) {
       final path = _store.adminAvatarPath;
-      if (path.isNotEmpty && File(path).existsSync()) avatar = FileImage(File(path));
+      if (fileExists(path)) avatar = FileImage(File(path));
     }
     final rem = st.body['remaining'];
     final lim = st.body['limit'];

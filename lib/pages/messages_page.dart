@@ -8,6 +8,7 @@ import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../platform/platform_utils.dart';
 import '../theme/dawadiya_theme.dart';
 
 class MessagesPage extends StatefulWidget {
@@ -412,11 +413,13 @@ class _MessagesPageState extends State<MessagesPage> {
                 ]),
               ),
             Expanded(
-              child: switch (tabs[_tab]) {
-                'القوالب' => _templatesTab(),
-                'المناسبات' => _occasionsTab(),
-                _ => _broadcastTab(),
-              },
+              child: WideCenter(
+                child: switch (tabs[_tab]) {
+                  'القوالب' => _templatesTab(),
+                  'المناسبات' => _occasionsTab(),
+                  _ => _broadcastTab(),
+                },
+              ),
             ),
           ]),
         ),

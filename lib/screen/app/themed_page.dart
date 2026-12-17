@@ -19,7 +19,7 @@ extension _ThemedPagePart on _DawadiyaControllerScreenState {
                     subtitle: subtitle,
                     onBack: () => Navigator.of(ctx).pop(),
                   ),
-                  Expanded(child: builder(setLocal)),
+                  Expanded(child: WideCenter(child: builder(setLocal))),
                 ],
               ),
             ),

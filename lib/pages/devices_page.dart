@@ -6,6 +6,7 @@ import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../platform/platform_utils.dart';
 import '../theme/dawadiya_theme.dart';
 
 class DevicesPage extends StatefulWidget {
@@ -196,7 +197,7 @@ class _DevicesPageState extends State<DevicesPage> {
               subtitle: 'الجوالات المسجّل دخولها بحسابك',
               onBack: () => Navigator.of(context).pop(),
             ),
-            Expanded(child: _body()),
+            Expanded(child: WideCenter(child: _body())),
           ]),
         ),
       ),

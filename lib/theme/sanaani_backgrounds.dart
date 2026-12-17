@@ -1,6 +1,7 @@
 // خلفيات صنعانية جاهزة لبطاقة العميل (مرسومة بالكود — لا تحتاج صوراً)
 // + عنصر يعرض خلفية العميل: صورة من الجوال أو خلفية جاهزة.
 
+import '../platform/platform_utils.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -38,7 +39,7 @@ class ProfileBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget bg;
-    if (imagePath.isNotEmpty && File(imagePath).existsSync()) {
+    if (fileExists(imagePath)) {
       bg = Image.file(File(imagePath), fit: BoxFit.cover);
     } else if (presetId.isNotEmpty) {
       bg = CustomPaint(painter: SanaaniPainter(presetId));

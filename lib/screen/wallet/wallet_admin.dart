@@ -386,7 +386,7 @@ extension _WalletAdminPart on _DawadiyaControllerScreenState {
     return _pushThemedPage('تفاصيل طلب الشحن', d.clientName, (setLocal) {
       final pending = d.status == 'قيد المراجعة';
       final img = d.receiptImagePath.trim();
-      final hasImg = img.isNotEmpty && File(img).existsSync();
+      final hasImg = fileExists(img);
 
       Widget row(IconData icon, String label, String value) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),

@@ -5,7 +5,7 @@ part of '../../main.dart';
 extension _AdminSettingsPart on _DawadiyaControllerScreenState {
   Widget _buildAdminSettingsPage(SessionInfo s, int pending) {
     final hasAvatar = _store.adminAvatarPath.isNotEmpty &&
-        File(_store.adminAvatarPath).existsSync();
+        fileExists(_store.adminAvatarPath);
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
       children: [
@@ -320,7 +320,7 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
     final phoneCtrl = TextEditingController(text: _store.adminPhone);
     return _pushThemedPage('ملف المسؤول', 'الصورة والاسم ورقم الجوال', (setLocal) {
       final hasAvatar = _store.adminAvatarPath.isNotEmpty &&
-          File(_store.adminAvatarPath).existsSync();
+          fileExists(_store.adminAvatarPath);
       Future<void> pick(bool camera) async {
         final path = await _pickImagePath(fromCamera: camera);
         if (path == null || path.isEmpty) return;

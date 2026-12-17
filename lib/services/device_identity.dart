@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,6 +34,10 @@ class DeviceIdentity {
   static Future<String> label() async {
     if (_label != null) return _label!;
     var v = '';
+    if (kIsWeb) {
+      _label = 'متصفح (كمبيوتر)';
+      return _label!;
+    }
     // اسم الجوال من إعداداته (نفس «حول الهاتف»)، وإلا الشركة والموديل
     try {
       if (Platform.isAndroid) {

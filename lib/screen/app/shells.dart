@@ -22,6 +22,29 @@ extension _ShellsPart on _DawadiyaControllerScreenState {
     required int index,
     required ValueChanged<int> onTab,
   }) {
+    // نسخة الكمبيوتر (شاشة عريضة): قائمة جانبية، والمحتوى في الوسط
+    if (isWideScreen(context)) {
+      return Scaffold(
+        backgroundColor: DawadiyaColors.navy,
+        body: WaterBackground(
+          child: SafeArea(
+            child: Row(children: [
+              _sideNav(items, index, onTab),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: _isOfflineSession
+                        ? Column(children: [_offlineBanner(), Expanded(child: body)])
+                        : body,
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: DawadiyaColors.navy,
       extendBody: true,
@@ -38,6 +61,58 @@ extension _ShellsPart on _DawadiyaControllerScreenState {
         index: index,
         onChanged: onTab,
       ),
+    );
+  }
+
+  /// القائمة الجانبية لنسخة الكمبيوتر
+  Widget _sideNav(List<DawadiyaNavItem> items, int index, ValueChanged<int> onTab) {
+    return Container(
+      width: 210,
+      margin: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
+      decoration: BoxDecoration(
+        color: DawadiyaTheme.isDark ? const Color(0xF0162238) : Colors.white.withOpacity(0.95),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 18),
+          child: Column(children: [
+            Icon(Icons.water_drop_rounded, color: DawadiyaColors.blue, size: 40),
+            SizedBox(height: 6),
+            Text('مياه الداودية',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: DawadiyaColors.blue)),
+          ]),
+        ),
+        for (var i = 0; i < items.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Material(
+              color: i == index ? DawadiyaColors.blue : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => onTab(i),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                  child: Row(children: [
+                    Icon(items[i].icon, color: i == index ? Colors.white : DawadiyaColors.blue),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(items[i].label,
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: i == index
+                                  ? Colors.white
+                                  : (DawadiyaTheme.isDark ? Colors.white : DawadiyaColors.navy))),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 
