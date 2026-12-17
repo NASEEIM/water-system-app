@@ -41,3 +41,10 @@ jobs:
           name: web-build
           path: build/web
           retention-days: 3
+      - name: Smoke test in a real browser
+        run: |
+          mkdir -p /tmp/site && cp -r build/web /tmp/site/web
+          (cd /tmp/site && python3 -m http.server 8000 >/dev/null 2>&1 &)
+          cd /tmp && npm init -y >/dev/null && npm i puppeteer-core@23 >/dev/null 2>&1
+          cp $GITHUB_WORKSPACE/tool/web_smoke.mjs /tmp/web_smoke.mjs
+          node /tmp/web_smoke.mjs http://127.0.0.1:8000/web/
