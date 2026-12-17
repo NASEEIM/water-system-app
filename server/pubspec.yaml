@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   crypto: ^3.0.3
+  googleapis_auth: ^1.6.0
   http: ^1.2.2
   dawadiya_core:
     path: ../packages/dawadiya_core

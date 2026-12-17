@@ -432,6 +432,12 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
               onTap: () => Navigator.pop(ctx, 'code'),
             ),
             ListTile(
+              leading: const Icon(Icons.alternate_email),
+              title: const Text('أرسل لي كود على بريدي'),
+              subtitle: const Text('لو أكّدت بريدك في التطبيق قبل'),
+              onTap: () => Navigator.pop(ctx, 'email'),
+            ),
+            ListTile(
               leading: const Icon(Icons.support_agent),
               title: const Text('ما عندي رمز'),
               subtitle: const Text('يوصل طلب للمسؤول، يتأكد منك ويعطيك كلمة مؤقتة'),
@@ -524,7 +530,11 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
           }
 
           return AlertDialog(
-            title: Text(choice == 'request' ? 'طلب للمسؤول' : 'الاستعادة بالرمز'),
+            title: Text(choice == 'request'
+                ? 'طلب للمسؤول'
+                : choice == 'email'
+                    ? 'الاستعادة بالبريد'
+                    : 'الاستعادة بالرمز'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -559,12 +569,46 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                         decoration: const InputDecoration(
                             labelText: 'ملاحظة (اختياري)', border: OutlineInputBorder())),
                   ] else ...[
+                    if (choice == 'email')
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.send),
+                          label: const Text('أرسل الكود على بريدي'),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  if (nameCtrl.text.trim().isEmpty || numCtrl.text.trim().isEmpty) {
+                                    setD(() => err = 'اكتب الاسم ورقم العداد أول.');
+                                    return;
+                                  }
+                                  setD(() {
+                                    busy = true;
+                                    err = null;
+                                  });
+                                  final r = await sync.api.emailReset({
+                                    'meterNumber': numCtrl.text.trim(),
+                                    'clientName': nameCtrl.text.trim(),
+                                  });
+                                  setD(() {
+                                    busy = false;
+                                    err = r.ok
+                                        ? null
+                                        : (r.isNetworkError ? 'ما فيه اتصال بالسيرفر.' : r.error);
+                                  });
+                                  if (r.ok) {
+                                    _showSnack('لو بريدك مؤكد، وصلك كود الحين (شوف الرسائل غير المرغوبة).');
+                                  }
+                                },
+                        ),
+                      ),
                     TextField(
                         controller: codeCtrl,
                         keyboardType: TextInputType.number,
                         maxLength: 6,
-                        decoration: const InputDecoration(
-                            labelText: 'رمز الاستعادة', border: OutlineInputBorder())),
+                        decoration: InputDecoration(
+                            labelText: choice == 'email' ? 'الكود اللي وصلك على البريد' : 'رمز الاستعادة',
+                            border: const OutlineInputBorder())),
                     TextField(
                         controller: newCtrl,
                         obscureText: true,

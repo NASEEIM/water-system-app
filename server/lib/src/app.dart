@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io' show HttpConnectionInfo, File;
+import 'dart:io' show HttpConnectionInfo, File, stderr;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -20,6 +20,7 @@ import 'assistant.dart';
 import 'auth.dart';
 import 'db.dart';
 import 'ops.dart';
+import 'outbound.dart';
 
 part 'demo.dart';
 part 'api_auth.dart';
@@ -31,6 +32,7 @@ part 'api_announcements.dart';
 part 'api_releases.dart';
 part 'api_wallet.dart';
 part 'api_cash.dart';
+part 'api_push.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -81,6 +83,9 @@ class DawadiyaApi {
   /// تنبيهات تيليجرام للمالك (null = بدون تنبيهات)
   final OpsNotifier? ops;
 
+  /// إشعارات الجوال والبريد (null = مقفلة)
+  final Outbound? outbound;
+
   DawadiyaApi(
     this.pool,
     this.signer, {
@@ -89,6 +94,7 @@ class DawadiyaApi {
     this.releaseUploadToken = '',
     this.assistant,
     this.ops,
+    this.outbound,
     this.deviceFailLimit = 10,
     this.ipFailLimit = 20,
     this.strictAuth = false,
@@ -197,6 +203,10 @@ class DawadiyaApi {
       ..post('/api/auth/login', _login)
       ..post('/api/auth/recover', _recover)
       ..post('/api/auth/forgot', _forgot)
+      ..post('/api/auth/email_reset', _emailResetCode)
+      ..get('/u', _unsubscribe)
+      ..post('/api/push/register', _guard(_pushRegister))
+      ..post('/api/push/unregister', _guard(_pushUnregister))
       ..post('/api/auth/logout', _guard(_logout))
       ..get('/api/me', _guard(_me))
       ..get('/api/sessions', _guard(_listSessions))
@@ -337,6 +347,7 @@ class DawadiyaApi {
       '''),
       parameters: {'id': m.id, 'v': version, 'doc': doc, 'e': eventId},
     );
+    _queueOut(m);
     return {'id': m.id, 'rev': r.first[1], 'doc': _publicMeter(m.toJson())};
   }
 }

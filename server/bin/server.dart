@@ -53,6 +53,7 @@ Future<void> main() async {
       releaseUploadToken: env['RELEASE_UPLOAD_TOKEN'] ?? '',
       assistant: Assistant(AssistantConfig.fromEnv(env)),
       ops: ops.enabled ? ops : null,
+      outbound: Outbound(OutboundConfig.fromEnv(env), unsubSecret: secret),
       // الحماية الكاملة شغّالة دايماً (تنقفل بس لو STRICT_AUTH=false صراحة)
       strictAuth: (env['STRICT_AUTH'] ?? '').trim().toLowerCase() != 'false');
   final handler = const Pipeline().addMiddleware(logRequests()).addHandler(api.handler);

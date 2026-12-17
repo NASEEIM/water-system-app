@@ -425,9 +425,165 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          GlassCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  const Icon(Icons.alternate_email, color: DawadiyaColors.blue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('البريد الإلكتروني',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15.5,
+                            color: DawadiyaColors.text)),
+                  ),
+                  if (meter.hasVerifiedEmail)
+                    const Chip(
+                      label: Text('مؤكد ✓'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ]),
+                const SizedBox(height: 6),
+                Text(
+                  meter.hasVerifiedEmail
+                      ? meter.email
+                      : 'أضف بريدك عشان توصلك الإيصالات والإشعارات المهمة، '
+                          'وتقدر تستعيد كلمة المرور لو نسيتها.',
+                  style: TextStyle(fontSize: 13.5, color: DawadiyaColors.muted),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    await _openEmailSetup(meter);
+                    setLocal(() {});
+                  },
+                  icon: Icon(meter.hasVerifiedEmail ? Icons.edit : Icons.add),
+                  label: Text(meter.hasVerifiedEmail ? 'تغيير البريد' : 'إضافة بريد'),
+                ),
+                if (meter.hasVerifiedEmail)
+                  TextButton(
+                    onPressed: () async {
+                      final err = await _sync?.sendNow('email_remove', {});
+                      if (err != null) {
+                        _showSnack(err, isError: true);
+                        return;
+                      }
+                      meter.email = '';
+                      meter.emailVerified = '';
+                      await _saveStore(persistOnly: true);
+                      setLocal(() {});
+                      _showSnack('انحذف بريدك، وما بتوصلك رسائل عليه.');
+                    },
+                    child: const Text('حذف البريد وإلغاء الاشتراك'),
+                  ),
+              ],
+            ),
+          ),
         ],
       );
     });
+  }
+
+  /// إضافة البريد: يوصله كود 6 أرقام، يكتبه وينحفظ البريد مؤكد
+  Future<void> _openEmailSetup(MeterRecord meter) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) {
+      _showSnack('إضافة البريد تحتاج اتصال بالسيرفر.', isError: true);
+      return;
+    }
+    final emailCtrl = TextEditingController(text: meter.email);
+    final codeCtrl = TextEditingController();
+    var sent = false;
+    var busy = false;
+    String? err;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          icon: const Icon(Icons.alternate_email, size: 34),
+          title: Text(sent ? 'اكتب الكود' : 'إضافة بريد إلكتروني'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: emailCtrl,
+                enabled: !sent,
+                keyboardType: TextInputType.emailAddress,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(
+                  labelText: 'البريد',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (sent) ...[
+                const SizedBox(height: 10),
+                Text('أرسلنا كود من 6 أرقام لبريدك (شوف الرسائل غير المرغوبة لو ما لقيته).',
+                    style: TextStyle(fontSize: 13, color: DawadiyaColors.muted)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: codeCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 22, letterSpacing: 6, fontWeight: FontWeight.bold),
+                  decoration: const InputDecoration(counterText: '', border: OutlineInputBorder()),
+                ),
+              ],
+              if (err != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(err!, style: const TextStyle(color: DawadiyaColors.danger)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setD(() {
+                        busy = true;
+                        err = null;
+                      });
+                      if (!sent) {
+                        final e = await sync.sendNow(
+                            'email_send_code', {'email': emailCtrl.text.trim()});
+                        setD(() {
+                          busy = false;
+                          if (e == null) {
+                            sent = true;
+                          } else {
+                            err = e;
+                          }
+                        });
+                        return;
+                      }
+                      final e = await sync.sendNow('email_verify', {'code': codeCtrl.text.trim()});
+                      if (e != null) {
+                        setD(() {
+                          busy = false;
+                          err = e;
+                        });
+                        return;
+                      }
+                      meter.email = emailCtrl.text.trim().toLowerCase();
+                      meter.emailVerified = meter.email;
+                      await _saveStore(persistOnly: true);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _showSnack('تم تأكيد بريدك ✅');
+                      unawaited(sync.pull());
+                    },
+              child: Text(sent ? 'تأكيد' : 'أرسل الكود'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ---------------- محفظتي ----------------

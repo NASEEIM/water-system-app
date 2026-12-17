@@ -145,6 +145,7 @@ extension AnnouncementsApi on DawadiyaApi {
     } else {
       a.createdBy = c.actorLabel;
     }
+    final isNew = old.isEmpty;
     a.endedAt = '';
     a.endedBy = '';
     await tx.execute(
@@ -154,6 +155,7 @@ extension AnnouncementsApi on DawadiyaApi {
       '''),
       parameters: {'id': a.id, 'doc': jsonEncode(a.toJson())},
     );
+    if (isNew) _queueAnnouncement(a);
     await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'save_announcement',
         payload: {

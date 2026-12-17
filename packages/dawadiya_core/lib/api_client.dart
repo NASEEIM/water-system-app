@@ -161,6 +161,16 @@ class DawadiyaApiClient {
   Future<ApiResponse> recover(Map<String, dynamic> body) =>
       _send('POST', '/api/auth/recover', body: body);
 
+  /// نسيت كلمة المرور: كود على البريد المؤكد (الرد دايماً تم)
+  Future<ApiResponse> emailReset(Map<String, dynamic> body) =>
+      _send('POST', '/api/auth/email_reset', body: body);
+
+  /// رمز إشعارات الجوال (Firebase)
+  Future<ApiResponse> pushRegister(String token) =>
+      _send('POST', '/api/push/register', body: {'token': token});
+  Future<ApiResponse> pushUnregister(String token) =>
+      _send('POST', '/api/push/unregister', body: {'token': token});
+
   /// نسيت كلمة المرور بدون رمز: طلب للمسؤول
   Future<ApiResponse> forgot(Map<String, dynamic> body) =>
       _send('POST', '/api/auth/forgot', body: body);

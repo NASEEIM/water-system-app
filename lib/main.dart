@@ -21,6 +21,7 @@ import 'dawadiya_theme.dart';
 import 'sanaani_backgrounds.dart';
 import 'meter_import.dart';
 import 'secure_store.dart';
+import 'push_service.dart';
 import 'server_sync.dart';
 import 'device_identity.dart';
 import 'app_update.dart';

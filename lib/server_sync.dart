@@ -19,6 +19,7 @@ import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'device_identity.dart';
+import 'push_service.dart';
 import 'secure_store.dart';
 
 const String kDefaultServerUrl = 'https://dawadiya.runbots.online';
@@ -384,7 +385,10 @@ class ServerSync {
     _timer?.cancel();
     _stopWatch();
     _changeToken = '';
-    if (api.token != null) await api.logout();
+    if (api.token != null) {
+      await PushService.unregister(api);
+      await api.logout();
+    }
     role = '';
     clientMeterId = null;
     await _saveConfig();
@@ -545,6 +549,9 @@ class ServerSync {
         'record_reading': 'تسجيل قراءة',
         'pay': 'سداد',
         'collect_cash': 'استلام مبلغ',
+        'email_send_code': 'إرسال كود البريد',
+        'email_verify': 'تأكيد البريد',
+        'email_remove': 'حذف البريد',
         'mark_skipped': 'عداد ما انقرأ',
         'hand_over_cash': 'استلام من المحصّل',
         'cancel_cash': 'إلغاء مبلغ محصّل',
@@ -951,6 +958,11 @@ class ServerSync {
       }
       await _saveConfig();
       afterPull?.call();
+      // إشعارات الجوال من السيرفر (للعميل): نسجّل الجوال مرة بعد الدخول
+      if (role == 'client') {
+        PushService.onForeground ??= () => pull();
+        unawaited(PushService.register(api, 'client:$username'));
+      }
     } catch (_) {
       lastError = 'تعذّرت المزامنة';
     } finally {
