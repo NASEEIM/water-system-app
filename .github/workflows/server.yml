@@ -48,4 +48,5 @@ jobs:
           dart analyze --no-fatal-warnings
           dart test --reporter expanded -j 1
       - name: Docker image builds
-        run: docker build -f server/Dockerfile -t dawadiya-server .
+        # نسخة الكمبيوتر الحقيقية تنبني في Server image؛ هنا مجلد فاضي يكفي للفحص
+        run: mkdir -p build/web && touch build/web/.keep && docker build -f server/Dockerfile -t dawadiya-server .
