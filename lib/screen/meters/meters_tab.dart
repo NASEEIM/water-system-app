@@ -280,10 +280,8 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
                   child:
                       Text('لا توجد عدادات نشطة مطابقة للفلترة أو البحث الحالي.'),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
-                  itemCount: filteredMeters.length,
-                  itemBuilder: (ctx, i) {
+              : Builder(builder: (context) {
+                  Widget item(BuildContext ctx, int i) {
                     final m = filteredMeters[i];
                     final sortedMonths =
                         MeterRecord.sortMonthsChronologically(m.billedMonths);
@@ -299,8 +297,26 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
                           ? () => setState(() => _focusedMeter = m)
                           : () => _openAdminMeterActions(session, m, activeMonth),
                     );
-                  },
-                ),
+                  }
+                  // نسخة الكمبيوتر: البطاقات في أعمدة بدل قائمة وحدة
+                  if (isWideScreen(context)) {
+                    return GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 420,
+                        mainAxisExtent: 76,
+                        crossAxisSpacing: 12,
+                      ),
+                      itemCount: filteredMeters.length,
+                      itemBuilder: item,
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
+                    itemCount: filteredMeters.length,
+                    itemBuilder: item,
+                  );
+                }),
         ),
       ],
     );

@@ -115,7 +115,8 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
   /// مفتاح «الدخول بالبصمة» في الخصوصية والأمان (لكل الحسابات)
   Widget _biometricTile(StateSetter setLocal) {
     final s = _session;
-    if (s == null) return const SizedBox.shrink();
+    // البصمة للجوال بس (المتصفح ما يدعمها)
+    if (s == null || kIsWeb) return const SizedBox.shrink();
     final key = _bioKey(s);
     return FutureBuilder<BiometricAccount?>(
       future: BiometricLogin.find(key),

@@ -7,6 +7,11 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
   String _appVersionLabel() => _appVersion.isEmpty ? '…' : _appVersion;
 
   Future<String?> _pickImagePath({bool fromCamera = false}) async {
+    // نسخة الكمبيوتر: الصور تنرفع من تطبيق الجوال (تنحفظ على الجهاز نفسه)
+    if (kIsWeb) {
+      _showSnack('إرفاق الصور من تطبيق الجوال.', isError: true);
+      return null;
+    }
     try {
       final XFile? picked = await _imagePicker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
