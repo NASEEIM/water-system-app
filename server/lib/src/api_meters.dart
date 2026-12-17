@@ -116,6 +116,15 @@ extension MetersApi on DawadiyaApi {
         collectorPhone: phone,
         warnThreshold: store.debtAlertEnabled ? store.debtAlertThreshold : 0);
     if (err != null) throw ApiError(409, err);
+    // فاتورة جديدة: إشعار للعميل بالمبلغ واللي عليه
+    final billAmt = m.amountForMonth(month);
+    if (billAmt > 0) {
+      m.addNotification(
+          'فاتورة $month 🧾',
+          'قراءة العداد ${reading.toStringAsFixed(0)}، مبلغ الفاتورة ${billAmt.toStringAsFixed(2)} ر.ي. '
+              'عليكم الآن ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي.'
+              '${m.invoiceWarning(month) ? ' ⚠️ عليكم إنذار فصل، نرجو السداد.' : ''}');
+    }
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -152,6 +161,14 @@ extension MetersApi on DawadiyaApi {
     } on StateError catch (e) {
       throw ApiError(409, e.message);
     }
+    // إشعار للعميل (يوصل جواله وبريده المؤكد)
+    final dueNow = m.totalUnpaidAmount;
+    m.addNotification(
+        fromWallet ? 'تم السداد من محفظتك ✅' : 'تم استلام دفعتك ✅',
+        'سُجّلت دفعة ${amount.toStringAsFixed(2)} ر.ي. '
+            '${dueNow > 0 ? 'المتبقي عليكم: ${dueNow.toStringAsFixed(2)} ر.ي.' : 'ما عليكم شي الحين 👍'}'
+            '${m.walletBalance > 0 ? ' رصيد محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : ''}'
+            '${note.isNotEmpty ? ' ملاحظة: $note' : ''}');
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -446,6 +463,13 @@ extension MetersApi on DawadiyaApi {
       updated = MeterRecord.fromJson(doc);
     } catch (_) {
       throw ApiError(400, 'بيانات غير صالحة.');
+    }
+    // إشعار جديد أضافته الإدارة من التطبيق (مثل رفض الشحن): يوصل الجوال والبريد
+    if (!c.isClient) {
+      final before = {for (final n in m.notifications) '${n['id']}'};
+      for (final n in updated.notifications) {
+        if (!before.contains('${n['id']}')) updated.pendingOut.add(n);
+      }
     }
     final ev = await appendEvent(tx,
         actor: c.actorLabel, role: c.role, type: 'patch_meter', meterId: id,

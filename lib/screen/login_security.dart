@@ -175,7 +175,6 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
   Future<void> _openAccountSecurityPage(SessionInfo s) {
     final isClient = s.role == UserRoleType.client;
     final meter = s.clientMeter;
-    final emailCtrl = TextEditingController(text: meter?.email ?? '');
     return _pushThemedPage('الخصوصية والأمان', 'حماية حسابك', (setLocal) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
@@ -198,38 +197,6 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                 await _promptRecoveryCode();
                 setLocal(() {});
               },
-            ),
-            GlassCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'البريد الإلكتروني',
-                      helperText: 'لاستعادة كلمة المرور (قريباً)',
-                      prefixIcon: Icon(Icons.email_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      final e = emailCtrl.text.trim();
-                      if (e.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e)) {
-                        _showSnack('البريد الإلكتروني غير صحيح.', isError: true);
-                        return;
-                      }
-                      meter.email = e;
-                      await _saveStore();
-                      _showSnack('تم حفظ البريد.');
-                    },
-                    icon: const Icon(Icons.save),
-                    label: const Text('حفظ البريد'),
-                  ),
-                ],
-              ),
             ),
           ],
           if (!isClient)
@@ -466,6 +433,7 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
     final confirmCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
+    final mailCtrl = TextEditingController();
     String? err;
     var busy = false;
     await showDialog<void>(
@@ -569,6 +537,15 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                         decoration: const InputDecoration(
                             labelText: 'ملاحظة (اختياري)', border: OutlineInputBorder())),
                   ] else ...[
+                    if (choice == 'email') ...[
+                      TextField(
+                          controller: mailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          textDirection: TextDirection.ltr,
+                          decoration: const InputDecoration(
+                              labelText: 'بريدك المؤكد', border: OutlineInputBorder())),
+                      const SizedBox(height: 4),
+                    ],
                     if (choice == 'email')
                       Align(
                         alignment: AlignmentDirectional.centerStart,
@@ -578,8 +555,10 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                           onPressed: busy
                               ? null
                               : () async {
-                                  if (nameCtrl.text.trim().isEmpty || numCtrl.text.trim().isEmpty) {
-                                    setD(() => err = 'اكتب الاسم ورقم العداد أول.');
+                                  if (nameCtrl.text.trim().isEmpty ||
+                                      numCtrl.text.trim().isEmpty ||
+                                      mailCtrl.text.trim().isEmpty) {
+                                    setD(() => err = 'اكتب الاسم ورقم العداد والبريد أول.');
                                     return;
                                   }
                                   setD(() {
@@ -589,6 +568,7 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                                   final r = await sync.api.emailReset({
                                     'meterNumber': numCtrl.text.trim(),
                                     'clientName': nameCtrl.text.trim(),
+                                    'email': mailCtrl.text.trim(),
                                   });
                                   setD(() {
                                     busy = false;
@@ -597,7 +577,7 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
                                         : (r.isNetworkError ? 'ما فيه اتصال بالسيرفر.' : r.error);
                                   });
                                   if (r.ok) {
-                                    _showSnack('لو بريدك مؤكد، وصلك كود الحين (شوف الرسائل غير المرغوبة).');
+                                    _showSnack('تم إرسال الكود ✅ شوف بريدك (والرسائل غير المرغوبة).');
                                   }
                                 },
                         ),
