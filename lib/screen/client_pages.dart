@@ -219,7 +219,8 @@ extension _ClientPagesPart on _DawadiyaControllerScreenState {
     );
     if (meter.unreadNotifications > 0) {
       setState(meter.markNotificationsRead);
-      await _saveStore(persistOnly: true);
+      // تنرسل «مقروءة» للسيرفر، عشان ما ترجع جديدة بعد الدخول مرة ثانية
+      await _saveStore();
     }
   }
 
