@@ -316,6 +316,27 @@ const List<String> kMigrations = [
   'CREATE INDEX IF NOT EXISTS cash_custody_held ON cash_custody (status, collector_role, collector)',
   // الزايد عن دين العميل اللي راح لمحفظته (المبلغ كامل عند المحصّل)
   'ALTER TABLE cash_custody ADD COLUMN IF NOT EXISTS wallet_halalas BIGINT NOT NULL DEFAULT 0',
+  // أجهزة العملاء لإشعارات الجوال (Firebase)
+  '''CREATE TABLE IF NOT EXISTS push_tokens (
+    token TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    username TEXT NOT NULL,
+    meter_id TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )''',
+  'CREATE INDEX IF NOT EXISTS push_tokens_meter ON push_tokens (meter_id)',
+  // أكواد البريد (تأكيد البريد واستعادة كلمة المرور): نحفظ بصمة الكود بس
+  '''CREATE TABLE IF NOT EXISTS email_codes (
+    id BIGSERIAL PRIMARY KEY,
+    meter_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    email TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+  )''',
+  'CREATE INDEX IF NOT EXISTS email_codes_meter ON email_codes (meter_id, purpose)',
 ];
 
 Future<void> migrate(Session db) async {

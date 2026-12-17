@@ -8,6 +8,10 @@ class MeterRecord {
   String meterNumber;
   String phone;
   String email;
+  // البريد اللي تأكد العميل منه بالكود (الإيميلات تروح له بس). فاضي = غير مؤكد
+  String emailVerified = '';
+  // إشعارات انضافت في هذي العملية (للجوال والبريد بعد الحفظ؛ ما تنحفظ)
+  final List<Map<String, dynamic>> pendingOut = [];
   String password;
   double previousReading;
   double currentReading;
@@ -467,14 +471,19 @@ class MeterRecord {
   int get unreadNotifications =>
       notifications.where((n) => n['read'] != true).length;
 
+  bool get hasVerifiedEmail =>
+      emailVerified.isNotEmpty && emailVerified.toLowerCase() == email.trim().toLowerCase();
+
   void addNotification(String title, String body) {
-    notifications.insert(0, {
+    final n = {
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
       'title': title,
       'body': body,
       'date': formatFullTimestamp(DateTime.now()),
       'read': false,
-    });
+    };
+    notifications.insert(0, n);
+    pendingOut.add(n);
     if (notifications.length > 100) {
       notifications.removeRange(100, notifications.length);
     }
@@ -1074,6 +1083,7 @@ class MeterRecord {
         'meterNumber': meterNumber,
         'phone': phone,
         'email': email,
+        'emailVerified': emailVerified,
         'password': password,
         'previousReading': previousReading,
         'currentReading': currentReading,
@@ -1296,6 +1306,7 @@ class MeterRecord {
           ? (json['monthSkips'] as Map).map((k, v) => MapEntry(k.toString(),
               v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}))
           : <String, Map<String, dynamic>>{}
+      ..emailVerified = (json['emailVerified'] ?? '').toString()
       ..recoveryCode = (json['recoveryCode'] ?? '').toString();
   }
 }

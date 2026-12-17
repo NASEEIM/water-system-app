@@ -397,6 +397,15 @@ extension CommandsApi on DawadiyaApi {
       case 'end_announcement':
         _need(c.isAdmin);
         return _endAnnouncement(tx, c, b);
+      case 'email_send_code':
+        _need(c.isClient);
+        return _emailSendCode(tx, c, b);
+      case 'email_verify':
+        _need(c.isClient);
+        return _emailVerify(tx, c, b);
+      case 'email_remove':
+        _need(c.isClient);
+        return _emailRemove(tx, c, b);
       case 'set_recovery_code':
         _need(c.isClient || c.isOwner);
         return _setRecoveryCode(tx, c, b);

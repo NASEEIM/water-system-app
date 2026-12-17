@@ -105,9 +105,11 @@ extension ReportsApi on DawadiyaApi {
         known = r.isNotEmpty;
         if (r.isNotEmpty) {
           final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
+          // رمز الاستعادة اللي سواه العميل، أو كود وصله على بريده المؤكد
           if (normalizeArabicName(m.clientName) == normalizeArabicName(name) &&
-              m.recoveryCode.isNotEmpty &&
-              PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) {
+              ((m.recoveryCode.isNotEmpty &&
+                      PasswordSecurityUtil.verifyPassword(code, m.recoveryCode)) ||
+                  (code.length == 6 && await _checkEmailResetCode(tx, m.id, code)))) {
             meter = m;
             ok = true;
           }

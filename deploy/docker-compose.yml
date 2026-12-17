@@ -56,9 +56,15 @@ services:
       TG_WEEKLY_CHAT: ${TG_WEEKLY_CHAT:-}
       TG_MONTHLY_CHAT: ${TG_MONTHLY_CHAT:-}
       BACKUPS_DIR: /backups
+      # إشعارات الجوال (Firebase) والبريد (Brevo). فاضية = مقفلة
+      FIREBASE_SA_FILE: /secrets/firebase-sa.json
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@aldawadiya.runbots.online}
     volumes:
       # يقرأ حالة النسخ الاحتياطية للتقرير اليومي (قراءة بس)
       - ./backups:/backups:ro
+      # مفتاح Firebase (قراءة بس، ما يدخل الصورة ولا GitHub)
+      - ./firebase-sa.json:/secrets/firebase-sa.json:ro
     ports:
       - "127.0.0.1:8090:8090"
     cpus: "0.8"

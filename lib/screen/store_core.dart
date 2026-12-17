@@ -90,7 +90,8 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
         for (final n in meter.notifications)
           if (n['read'] != true && !seen.contains('${n['id']}')) n
       ];
-      if (!first) {
+      // لو إشعارات السيرفر شغّالة، هي توصل لحالها (ما نكررها)
+      if (!first && !PushService.active) {
         for (var i = 0; i < fresh.length && i < 3; i++) {
           final n = fresh[i];
           await LocalNotify.show(LocalNotify.popBase + i, '${n['title'] ?? 'مياه الداودية'}',
