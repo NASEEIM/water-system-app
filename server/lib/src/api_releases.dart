@@ -335,4 +335,38 @@ extension ReleasesApi on DawadiyaApi {
   }
 }
 
-const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
+const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'
+  /// صفحة تحميل التطبيق للعملاء: زر واحد لآخر نسخة منشورة
+  Future<Response> _downloadPage(Request req) async {
+    final r = await pool.execute(
+        "SELECT version_code, version_name FROM app_releases WHERE status = 'published' "
+        'ORDER BY version_code DESC LIMIT 1');
+    final has = r.isNotEmpty;
+    final code = has ? r.first[0] : 0;
+    final name = has ? '${r.first[1]}' : '';
+    final btn = has
+        ? '<a class="btn" href="/api/app/apk/$code">⬇️ تحميل التطبيق</a>'
+            '<p class="v">الإصدار $name</p>'
+        : '<p>ما فيه نسخة منشورة حالياً، جرّب بعدين.</p>';
+    final html = '''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تطبيق مشروع مياه الداودية</title>
+<style>
+body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180deg,#061a3a,#0d47a1);color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center}
+.c{max-width:420px;width:90%;text-align:center;padding:28px 18px}
+.d{font-size:64px}h1{margin:6px 0 2px;font-size:26px}.s{color:#bbdefb;margin:0 0 26px}
+.btn{display:block;background:#1e88e5;color:#fff;text-decoration:none;font-size:21px;font-weight:bold;padding:18px;border-radius:40px;box-shadow:0 6px 20px rgba(30,136,229,.5)}
+.v{color:#90caf9;font-size:13px;margin-top:8px}
+.st{text-align:right;background:rgba(255,255,255,.09);border-radius:16px;padding:14px 18px;margin-top:24px;line-height:1.9;font-size:15px}
+</style></head><body><div class="c">
+<div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جوالك</p>
+$btn
+<div class="st"><b>طريقة التثبيت:</b><br>
+1. اضغط «تحميل التطبيق» وانتظر لين يخلص.<br>
+2. افتح الملف من الإشعارات أو التنزيلات.<br>
+3. لو طلب «السماح بالتثبيت من هذا المصدر»: وافق.<br>
+4. ادخل باسمك ورقم العداد وكلمة المرور (المؤقتة 1111 إذا ما غيرتها).</div>
+<p class="v">للأندرويد فقط</p></div></body></html>''';
+    return Response.ok(html, headers: {'content-type': 'text/html; charset=utf-8'});
+  }
+};

@@ -15,30 +15,129 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
       final ready = await u.readyFile(r);
       if (ready != null && mounted) {
         _updatePromptShown = true;
-        await _showUpdateReady(r, ready);
+        _showUpdateBar(_UpdateBar(r, stage: 'ready', path: ready));
         return;
       }
     }
     if (u.mustUpdate) {
       await _showForcedUpdate(r);
     } else if (u.hasUpdate && !_updatePromptShown) {
-      // يطلع حتى في شاشة الدخول: اللي ما يقدر يدخل بنسخة قديمة يقدر يحدّث
+      // اختياري: شريط صغير تحت، والمستخدم يكمّل شغله
       _updatePromptShown = true;
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          icon: const Icon(Icons.system_update, size: 38, color: Color(0xFF2E7D32)),
-          title: const Text('فيه تحديث جديد'),
-          content: Text(r.notes.isEmpty
-              ? 'نسخة جديدة من التطبيق جاهزة. التحديث سريع وبياناتك تبقى مثل ما هي.'
-              : r.notes),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تحديث')),
-          ],
+      _showUpdateBar(_UpdateBar(r));
+    }
+  }
+
+  // ------------------------------------------------ شريط التحديث الاختياري
+
+  void _showUpdateBar(_UpdateBar? bar) {
+    _updBar.value = bar;
+    if (bar == null) {
+      _updBarEntry?.remove();
+      _updBarEntry = null;
+      return;
+    }
+    if (_updBarEntry != null || !mounted) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _updBarEntry = OverlayEntry(
+      builder: (_) => Positioned(
+        left: 12,
+        right: 12,
+        bottom: 96 + MediaQuery.of(context).padding.bottom,
+        child: ValueListenableBuilder<_UpdateBar?>(
+          valueListenable: _updBar,
+          builder: (_, b, __) => b == null ? const SizedBox.shrink() : _updateBarView(b),
         ),
-      );
-      if (go == true) await _startUpdate(r);
+      ),
+    );
+    overlay.insert(_updBarEntry!);
+  }
+
+  Widget _updateBarView(_UpdateBar b) {
+    final r = b.release;
+    String title;
+    Widget action;
+    switch (b.stage) {
+      case 'downloading':
+        title = 'جاري تنزيل التحديث ${(b.progress * 100).clamp(0, 100).toStringAsFixed(0)}%';
+        action = SizedBox(
+          width: 26,
+          height: 26,
+          child: CircularProgressIndicator(
+              value: b.progress > 0 ? b.progress : null, strokeWidth: 3, color: Colors.white),
+        );
+      case 'ready':
+        title = 'التحديث جاهز ✅';
+        action = FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF2E7D32)),
+          onPressed: () async {
+            final e = await _updater?.install(b.path!);
+            if (e != null) _showSnack(e, isError: true);
+          },
+          child: const Text('تثبيت'),
+        );
+      case 'error':
+        title = 'ما اكتمل التنزيل';
+        action = TextButton(
+          onPressed: () => _runBarDownload(r),
+          child: const Text('حاول مرة ثانية', style: TextStyle(color: Colors.white)),
+        );
+      default:
+        title = 'فيه تحديث جديد${r.versionName.isEmpty ? '' : ' (${r.versionName})'}';
+        action = FilledButton(
+          onPressed: () => _runBarDownload(r),
+          child: const Text('تحميل'),
+        );
+    }
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
+        decoration: BoxDecoration(
+          color: const Color(0xEE0B2A66),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: const Color(0x5582B1FF)),
+          boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 16)],
+        ),
+        child: Row(children: [
+          if (b.stage != 'downloading')
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'إخفاء',
+              onPressed: () => _showUpdateBar(null),
+              icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+            ),
+          const Icon(Icons.system_update_rounded, color: Color(0xFF90CAF9)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          ),
+          action,
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _runBarDownload(AppReleaseInfo r) async {
+    final u = _updater;
+    if (u == null) return;
+    _updBar.value = _UpdateBar(r, stage: 'downloading');
+    final res = await u.download(r, onProgress: (p) {
+      final cur = _updBar.value;
+      if (cur != null && cur.stage == 'downloading') {
+        _updBar.value = _UpdateBar(r, stage: 'downloading', progress: p);
+      }
+    });
+    if (!mounted) return;
+    if (res.path != null && res.error == null) {
+      _showUpdateBar(_UpdateBar(r, stage: 'ready', path: res.path));
+      _updBar.value = _UpdateBar(r, stage: 'ready', path: res.path);
+    } else {
+      _updBar.value = _UpdateBar(r, stage: 'error');
     }
   }
 
@@ -533,4 +632,13 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
         ? 'تم تفعيل الربط بالسيرفر. سجّل الدخول ليتم جلب البيانات.'
         : 'تم إيقاف الربط بالسيرفر. التطبيق يعمل على بيانات الجوال.');
   }
+}
+
+/// حالة شريط التحديث: available | downloading | ready | error
+class _UpdateBar {
+  final AppReleaseInfo release;
+  final String stage;
+  final double progress;
+  final String? path;
+  const _UpdateBar(this.release, {this.stage = 'available', this.progress = 0, this.path});
 }

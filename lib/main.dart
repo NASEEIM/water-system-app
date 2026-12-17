@@ -6,6 +6,7 @@ import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:dawadiya_core/api_client.dart' show ApiResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
@@ -380,6 +381,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   // فلاتر الإيرادات: null = الكل (تبدأ بالسنة والشهر الحاليين)
   int? _revYear = DateTime.now().year;
   String? _revMonth = kArabicMonthNames[DateTime.now().month - 1];
+  bool _revIncomeOpen = false; // تفصيل «الدخل» لكل محصّل
   String _revenueCategoryFilter = 'الكل';
   String _searchQuery = '';
   // فلاتر شاشة الموظف (تُحفظ ويتذكرها التطبيق)
@@ -417,6 +419,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   bool _netChecked = false;
   bool _updatePromptShown = false;
   bool _forcedUpdateOpen = false;
+  // شريط التحديث الاختياري تحت (مثل تيليجرام)
+  final ValueNotifier<_UpdateBar?> _updBar = ValueNotifier<_UpdateBar?>(null);
+  OverlayEntry? _updBarEntry;
   bool _announcementOpen = false;
   // التنبيهات اللي طلعت في هذي الفتحة، لكل حساب لحاله
   final Set<String> _announcementsShown = {};

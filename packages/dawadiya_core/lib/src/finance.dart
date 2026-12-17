@@ -138,6 +138,53 @@ class RevenueSummary {
 
   static int _h(num v) => riyalsToHalalas(v);
 
+  /// اسم «من استلم» من سطر الدفعة: المحصّل باسمه، والمحفظة والتحويلات لحالها
+  static String collectorOf(Map p) {
+    final method = '${p['method'] ?? ''}';
+    if (method == 'wallet' || _h((p['wd'] as num?) ?? 0) > 0) return 'المحفظة';
+    if (method == 'تحويل' || method == 'transfer' || method == 'deposit') return 'تحويلات';
+    final by = '${p['by'] ?? ''}'.trim();
+    final i = by.indexOf(':');
+    final name = (i >= 0 ? by.substring(i + 1) : by).trim();
+    return name.isEmpty ? 'غير معروف' : name;
+  }
+
+  /// الدخل لكل محصّل في الفترة (نفس حساب «الدخل (المحصّل)»)، مع تفاصيل كل دفعة
+  static Map<String, List<Map<String, dynamic>>> collectedByCollector(
+    List<MeterRecord> meters, {
+    int? year,
+    String? monthName,
+  }) {
+    final allTime = year == null && monthName == null;
+    final out = <String, List<Map<String, dynamic>>>{};
+    void add(MeterRecord m, String month, Map p) {
+      final amt = _h((p['amt'] as num?) ?? 0);
+      if (amt <= 0) return;
+      out.putIfAbsent(collectorOf(p), () => []).add({
+        'client': m.clientName,
+        'meter': m.meterNumber,
+        'month': month,
+        'halalas': amt,
+        'date': '${p['date'] ?? ''}',
+      });
+    }
+
+    for (final m in meters) {
+      m.monthPayments.forEach((k, list) {
+        if (!inScope(k, year: year, monthName: monthName)) return;
+        for (final p in list) {
+          add(m, k, p);
+        }
+      });
+      if (allTime) {
+        for (final p in m.openingPayments) {
+          add(m, 'رصيد سابق', p);
+        }
+      }
+    }
+    return out;
+  }
+
   static RevenueSummary compute(
     List<MeterRecord> meters,
     List<MaintenanceExpense> expenses, {

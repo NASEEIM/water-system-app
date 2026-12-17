@@ -5,6 +5,26 @@ part of 'app.dart';
 String _codeHash(String code) => sha256.convert(utf8.encode('mail:$code')).toString();
 
 extension PushApi on DawadiyaApi {
+  /// بيانات التواصل تحت كل بريد (من إعدادات الدعم في التطبيق)
+  Future<String> _mailFooter() async {
+    try {
+      final r = await pool.execute(
+          "SELECT doc->'supportConfig'->>'whatsappNumber', doc->'supportConfig'->>'supportPhone' "
+          'FROM store_settings WHERE id = 1');
+      if (r.isEmpty) return '';
+      final wa = '${r.first[0] ?? ''}'.trim();
+      final ph = '${r.first[1] ?? ''}'.trim();
+      return [
+        if (wa.isNotEmpty) '💬 واتساب الدعم: $wa',
+        if (ph.isNotEmpty && ph != wa) '📞 للتواصل: $ph',
+        if (wa.isEmpty && ph.isEmpty) 'للتواصل: من «الدعم الفني» داخل التطبيق',
+        'هذا البريد للإرسال فقط، الرد عليه ما يوصل.',
+      ].join('\n');
+    } catch (_) {
+      return '';
+    }
+  }
+
   // ------------------------------------------------------------ push tokens
 
   /// الجوال يسجّل رمز الإشعارات بعد الدخول (العميل بس)
@@ -82,7 +102,12 @@ extension PushApi on DawadiyaApi {
             }
           }
           if (saved.hasVerifiedEmail) {
-            await out.mail(to: saved.email.trim(), subject: title, text: body, meterId: meterId);
+            await out.mail(
+                to: saved.email.trim(),
+                subject: title,
+                text: body,
+                meterId: meterId,
+                footer: await _mailFooter());
           }
         }
       } catch (e) {

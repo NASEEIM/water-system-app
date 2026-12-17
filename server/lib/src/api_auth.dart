@@ -117,7 +117,8 @@ extension AuthApi on DawadiyaApi {
                 break;
               }
               issueTrust = pinTyped;
-              mustSetPin = strictAuth && !hasPin;
+              // المسؤول: الرمز اختياري (تنبيه بس في التطبيق)
+              mustSetPin = false;
               role = 'admin';
               mustChange = !a.passwordChanged;
               displayName = a.name;
@@ -145,6 +146,18 @@ extension AuthApi on DawadiyaApi {
           if (st.isActive &&
               st.username.trim().toLowerCase() == username.toLowerCase() &&
               PasswordSecurityUtil.verifyPassword(password, st.password)) {
+            if (st.pin.isNotEmpty) {
+              final typed = (b['pin'] ?? '').toString().trim();
+              if (typed.isEmpty) {
+                if (!await _isTrusted(tx, 'staff', st.username, deviceId, trustToken)) {
+                  throw ApiError(401, kNeedPinMessage);
+                }
+              } else if (PasswordSecurityUtil.verifyPassword(typed, st.pin)) {
+                issueTrust = true;
+              } else {
+                break; // رمز غلط: محاولة فاشلة
+              }
+            }
             role = 'staff';
             mustChange = !st.passwordChanged;
             displayName = st.name;
@@ -177,7 +190,23 @@ extension AuthApi on DawadiyaApi {
           // كلمة المرور تنفحص دايماً (حتى لو الاسم غلط) عشان الوقت ما يكشف صحة الاسم
           final pwOk = PasswordSecurityUtil.verifyPassword(password, m.password);
           // الاسم يتسامح بالحروف المتشابهة بس (ى/ي، ة/ه، أ/ا)؛ الرقم والكلمة بالضبط
+          var pinAllowed = true;
           if (normalizeArabicName(m.clientName) == normalizeArabicName(name) && pwOk) {
+            // رمز التحقق (لو العميل مفعّله): مطلوب في الجوال غير الموثّق
+            if (m.pin.isNotEmpty) {
+              final typed = (b['pin'] ?? '').toString().trim();
+              if (typed.isEmpty) {
+                if (!await _isTrusted(tx, 'client', number, deviceId, trustToken)) {
+                  throw ApiError(401, kNeedPinMessage);
+                }
+              } else if (PasswordSecurityUtil.verifyPassword(typed, m.pin)) {
+                issueTrust = true;
+              } else {
+                pinAllowed = false; // رمز غلط: محاولة فاشلة
+              }
+            }
+          }
+          if (normalizeArabicName(m.clientName) == normalizeArabicName(name) && pwOk && pinAllowed) {
             role = 'client';
             displayName = m.clientName;
             meterId = m.id;
@@ -324,7 +353,7 @@ extension AuthApi on DawadiyaApi {
         },
       );
       String? newTrust;
-      if (issueTrust && deviceId.isNotEmpty && (role == 'owner' || role == 'admin')) {
+      if (issueTrust && deviceId.isNotEmpty) {
         newTrust = await _trustDevice(tx, role!, username, deviceId);
       }
       final claims = TokenClaims(
@@ -525,3 +554,6 @@ extension AuthApi on DawadiyaApi {
     return _json(out);
   }
 }
+
+/// رد الدخول لما الحساب عنده رمز تحقق والجوال غير موثّق (التطبيق يطلب الرمز ويعيد)
+const kNeedPinMessage = 'رمز التحقق مطلوب.';

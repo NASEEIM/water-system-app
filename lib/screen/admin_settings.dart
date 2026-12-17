@@ -253,6 +253,12 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
             onTap: _openReleasesPage,
           ),
         SettingsTile(
+          icon: Icons.qr_code_2,
+          title: 'رابط تحميل التطبيق',
+          subtitle: 'رابط وQR ترسله للعملاء أو تطبعه',
+          onTap: _openDownloadLink,
+        ),
+        SettingsTile(
           icon: Icons.tune,
           title: 'إعدادات المشروع',
           subtitle: 'سعر الوحدة، حسابات الدفع والتحويل',
@@ -301,7 +307,6 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
               : (_isOwnerSession ? 'غير مربوط — اضغط للإعداد' : 'غير مربوط — المالك يفعّله'),
           onTap: _isOwnerSession ? _openServerSettings : _openSyncStatus,
         ),
-        _darkModeTile(),
         SettingsTile(
           icon: Icons.headset_mic,
           title: 'الدعم الفني',
@@ -883,5 +888,44 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
     );
     await _saveStore();
     _showSnack('تم حفظ حسابات الدفع.');
+  }
+
+  /// رابط صفحة التحميل + QR: العميل يمسحه وينزل التطبيق
+  Future<void> _openDownloadLink() async {
+    const link = '$kDefaultServerUrl/download';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تحميل التطبيق'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.all(10),
+              child: QrImageView(data: link, size: 220, backgroundColor: Colors.white),
+            ),
+            const SizedBox(height: 10),
+            const SelectableText(link, textDirection: TextDirection.ltr),
+            const SizedBox(height: 6),
+            Text('يمسحه العميل بكاميرا جواله، أو ترسل له الرابط واتساب.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: DawadiyaColors.muted)),
+          ],
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(const ClipboardData(text: link));
+              if (ctx.mounted) Navigator.pop(ctx);
+              _showSnack('نسخت الرابط ✅');
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('نسخ الرابط'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
+        ],
+      ),
+    );
   }
 }

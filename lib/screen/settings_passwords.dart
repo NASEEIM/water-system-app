@@ -22,7 +22,11 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
             children: [
+              // بطاقة الاسم: تفتح «معلوماتي» (العميل)
               GlassCard(
+                onTap: isClient && s.clientMeter != null
+                    ? () => _openMyInfoPage(s.clientMeter!)
+                    : null,
                 child: Row(
                   children: [
                     const CircleAvatar(
@@ -41,19 +45,18 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                                   fontWeight: FontWeight.w900,
                                   color: DawadiyaColors.text)),
                           Text(sub),
+                          if (isClient)
+                            Text('معلوماتي: الجوال، البريد، خلفية البطاقة',
+                                style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
                         ],
                       ),
                     ),
+                    if (isClient) const Icon(Icons.chevron_left, color: DawadiyaColors.blue),
                   ],
                 ),
               ),
+              _settingsSection('حسابي'),
               if (isClient && s.clientMeter != null) ...[
-                SettingsTile(
-                  icon: Icons.badge,
-                  title: 'معلوماتي الخاصة',
-                  subtitle: 'الجوال وخلفية بطاقتي',
-                  onTap: () => _openMyInfoPage(s.clientMeter!),
-                ),
                 SettingsTile(
                   icon: Icons.account_balance_wallet,
                   title: 'محفظتي',
@@ -74,14 +77,16 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                       : '${s.staffAccount!.phone} — يظهر في الفواتير التي تقرأها',
                   onTap: () => _editStaffPhone(s.staffAccount!),
                 ),
+              _settingsSection('الأمان'),
               SettingsTile(
                 icon: Icons.lock,
                 title: 'الخصوصية والأمان',
                 subtitle: isClient
-                    ? 'كلمة المرور، البصمة، رمز الاستعادة، البريد'
-                    : 'كلمة المرور، البصمة، الجلسات',
+                    ? 'كلمة المرور، رمز التحقق، البصمة، رمز الاستعادة'
+                    : 'كلمة المرور، رمز التحقق، البصمة، الجلسات',
                 onTap: () => _openAccountSecurityPage(s),
               ),
+              _settingsSection('التطبيق'),
               if (isClient && s.clientMeter != null)
                 SettingsTile(
                   icon: Icons.notifications,
@@ -105,13 +110,13 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                   subtitle: 'تنبيهات التطبيق',
                   trailing: soon,
                 ),
-              _darkModeTile(),
               SettingsTile(
                 icon: Icons.info,
                 title: 'معلومات التطبيق',
                 subtitle: '$kProjectName • الإصدار ${_appVersionLabel()}',
                 trailing: const SizedBox.shrink(),
               ),
+              const SizedBox(height: 8),
               SettingsTile(
                 icon: Icons.logout,
                 title: 'تسجيل الخروج',
@@ -196,10 +201,8 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
-    // المالك والمسؤول: تغيير الكلمة يحتاج رمز التحقق (لو عنده رمز)
-    final askPin = s.role == UserRoleType.admin &&
-        (_sync?.loggedIn ?? false) &&
-        _sync?.mustSetPin != true;
+    // تغيير الكلمة يحتاج رمز التحقق لو الحساب مفعّله (أي نوع حساب)
+    final askPin = (_sync?.loggedIn ?? false) && _sync?.mustSetPin != true;
     String? error;
     var changed = false;
     var busy = false;
@@ -259,7 +262,7 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(
-                        labelText: 'رمز التحقق (PIN)',
+                        labelText: 'رمز التحقق (لو مفعّل عندك)',
                         counterText: '',
                         prefixIcon: Icon(Icons.phonelink_lock),
                         border: OutlineInputBorder()),
@@ -439,7 +442,25 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
         return;
       }
     }
-    // رمز التحقق (PIN) إجباري للمالك والمسؤول
+    // المسؤول (غير المالك) بدون رمز: تنبيه لطيف مرة في الجلسة
+    if (s.role == UserRoleType.admin && !s.isOwner && mounted && _session == s &&
+        (_sync?.loggedIn ?? false) && !await _myPinSet(s) && mounted) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.phonelink_lock, size: 36, color: DawadiyaColors.blue),
+          title: const Text('فعّل رمز التحقق لحمايتك'),
+          content: const Text('لو أحد عرف كلمة مرورك، ما يقدر يدخل من جوال ثاني بدون الرمز. '
+              'تقدر تفعّله الحين أو بعدين من «الخصوصية والأمان».'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تفعيل')),
+          ],
+        ),
+      );
+      if (go == true && mounted) await _openSetPinDialog(s);
+    }
+    // رمز التحقق (PIN) إجباري للمالك
     if (s.role == UserRoleType.admin && _sync?.mustSetPin == true && mounted && _session == s) {
       final ok = await _openSetPinDialog(s, forced: true);
       if (!ok && mounted) {
@@ -542,8 +563,13 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
                       }
                       sync.mustSetPin = false;
                       // هذا الجوال صار موثّق: ما يطلب الرمز في الدخول الجاي
-                      await sync.saveTrust(sync.username, r.body['trustToken']);
-                      if (s.isOwner) {
+                      await sync.saveTrustForSession(r.body['trustToken']);
+                      if (s.role == UserRoleType.client) {
+                        s.clientMeter?.pin = 'SET';
+                        await _saveStore(persistOnly: true);
+                      } else if (s.role == UserRoleType.staff) {
+                        await _setLocalPinFlag(true);
+                      } else if (s.isOwner) {
                         _store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
                         _store.adminTwoFactorEnabled = true;
                         await _saveStore(persistOnly: true);
@@ -566,5 +592,122 @@ extension _SettingsPasswordsPart on _DawadiyaControllerScreenState {
       ),
     );
     return ok == true;
+  }
+
+  /// عنوان صغير يفصل مجموعات الإعدادات
+  Widget _settingsSection(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+        child: Text(t,
+            style: const TextStyle(
+                color: Color(0xFFBBDEFB), fontSize: 13.5, fontWeight: FontWeight.w800)),
+      );
+
+  // ------------------------------------------------ رمز التحقق الاختياري
+
+  Future<bool> _localPinFlag() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool('pin_set_${_sync?.role}_${_sync?.username}') ?? false;
+  }
+
+  Future<void> _setLocalPinFlag(bool v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('pin_set_${_sync?.role}_${_sync?.username}', v);
+  }
+
+  /// هل الحساب الحالي عنده رمز تحقق؟
+  Future<bool> _myPinSet(SessionInfo s) async {
+    if (s.isOwner) return _store.adminTwoFactorEnabled && _store.adminTwoFactorPin.isNotEmpty;
+    if (s.role == UserRoleType.client) return (s.clientMeter?.pin ?? '').isNotEmpty;
+    if (s.role == UserRoleType.admin) {
+      final u = (_sync?.username ?? '').trim().toLowerCase();
+      return _store.adminAccounts.any((a) => a.username.trim().toLowerCase() == u && a.pin.isNotEmpty);
+    }
+    return _localPinFlag();
+  }
+
+  /// سطر «رمز التحقق» في الخصوصية والأمان (لكل الحسابات)
+  Widget _pinTile(SessionInfo s, StateSetter setLocal) {
+    return FutureBuilder<bool>(
+      future: _myPinSet(s),
+      builder: (_, snap) {
+        final on = snap.data == true;
+        return SettingsTile(
+          icon: Icons.phonelink_lock,
+          title: 'رمز التحقق',
+          subtitle: on
+              ? 'مفعّل ✅ يُطلب في الجوال الجديد ومع تغيير كلمة المرور'
+              : s.isOwner
+                  ? 'إجباري للمالك'
+                  : 'اختياري: حماية إضافية لو أحد عرف كلمة مرورك',
+          onTap: () async {
+            if (!on) {
+              await _openSetPinDialog(s);
+            } else {
+              final act = await showModalBottomSheet<String>(
+                context: context,
+                builder: (c) => SafeArea(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    ListTile(
+                      leading: const Icon(Icons.edit),
+                      title: const Text('تغيير الرمز'),
+                      onTap: () => Navigator.pop(c, 'change'),
+                    ),
+                    if (!s.isOwner)
+                      ListTile(
+                        leading: const Icon(Icons.lock_open, color: DawadiyaColors.danger),
+                        title: const Text('إلغاء رمز التحقق'),
+                        onTap: () => Navigator.pop(c, 'remove'),
+                      ),
+                  ]),
+                ),
+              );
+              if (act == 'change') await _openSetPinDialog(s);
+              if (act == 'remove') await _removeMyPin(s);
+            }
+            setLocal(() {});
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _removeMyPin(SessionInfo s) async {
+    final sync = _sync;
+    if (sync == null || !sync.loggedIn) return;
+    final passCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إلغاء رمز التحقق'),
+        content: TextField(
+          controller: passCtrl,
+          obscureText: true,
+          decoration:
+              const InputDecoration(labelText: 'كلمة المرور الحالية', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إلغاء الرمز')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final err = await sync.sendNow('remove_my_pin', {'password': passCtrl.text});
+    if (err != null) {
+      _showSnack(err, isError: true);
+      return;
+    }
+    if (s.role == UserRoleType.client) {
+      s.clientMeter?.pin = '';
+    } else if (s.role == UserRoleType.staff) {
+      await _setLocalPinFlag(false);
+    } else {
+      final u = sync.username.trim().toLowerCase();
+      for (final a in _store.adminAccounts) {
+        if (a.username.trim().toLowerCase() == u) a.pin = '';
+      }
+    }
+    await _saveStore(persistOnly: true);
+    _showSnack('انلغى رمز التحقق.');
   }
 }

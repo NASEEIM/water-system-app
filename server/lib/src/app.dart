@@ -225,6 +225,7 @@ class DawadiyaApi {
       ..post('/api/assistant/clear', _guard(_assistantClear))
       ..post('/api/assistant/guest', _assistantGuest)
       ..get('/api/app/latest', _appLatest)
+      ..get('/download', _downloadPage)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
       ..get('/api/releases', _guard(_listReleases))
@@ -394,6 +395,8 @@ const _mustChangeAllowed = {
 Map<String, dynamic> _publicMeter(Map<String, dynamic> doc) {
   final d = Map<String, dynamic>.from(doc);
   d.remove('password');
+  // رمز التحقق: نعرف إذا مفعّل بس
+  d['pin'] = (doc['pin'] ?? '').toString().isNotEmpty ? 'SET' : '';
   // رمز الاستعادة ما يطلع أبداً، بس نعرف إذا موجود
   d['recoveryCode'] = (doc['recoveryCode'] ?? '').toString().isNotEmpty ? 'SET' : '';
   return d;

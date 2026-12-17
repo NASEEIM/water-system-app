@@ -141,6 +141,7 @@ class Outbound {
     required String subject,
     required String text,
     String? meterId,
+    String footer = '',
   }) async {
     if (!mailEnabled) return false;
     final unsub = meterId == null ? null : unsubLink(meterId);
@@ -152,6 +153,10 @@ class Outbound {
       ..write('<div style="border:1px solid #dce8f5;border-top:0;padding:18px;border-radius:0 0 12px 12px">')
       ..write('<h3 style="margin:0 0 10px">${_esc(subject)}</h3>')
       ..write(_esc(text).replaceAll('\n', '<br>'));
+    if (footer.isNotEmpty) {
+      html.write('<div style="margin-top:16px;padding:10px 12px;background:#f2f7fd;border-radius:10px;'
+          'font-size:13.5px">${_esc(footer).replaceAll('\n', '<br>')}</div>');
+    }
     if (unsub != null) {
       html.write('<hr style="border:0;border-top:1px solid #eee;margin:18px 0">'
           '<p style="font-size:12px;color:#888">وصلك هذا البريد لأنك أضفت بريدك في تطبيق المشروع. '
@@ -174,7 +179,8 @@ class Outbound {
               ],
               'subject': _cut(subject, 150),
               'htmlContent': html.toString(),
-              'textContent': '$text${unsub == null ? '' : '\n\nإلغاء الاشتراك: $unsub'}',
+              'textContent': '$text${footer.isEmpty ? '' : '\n\n$footer'}'
+                  '${unsub == null ? '' : '\n\nإلغاء الاشتراك: $unsub'}',
               if (unsub != null) 'headers': {'List-Unsubscribe': '<$unsub>'},
             }),
           )

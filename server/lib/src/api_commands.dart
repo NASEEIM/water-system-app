@@ -185,8 +185,8 @@ extension CommandsApi on DawadiyaApi {
       if (type != 'change_password' && await _mustChange(tx, c)) {
         throw ApiError(403, 'غيّر كلمة المرور المؤقتة أولاً.');
       }
-      // رمز التحقق إجباري للمالك والمسؤول: بدونه ما فيه عمليات
-      if (strictAuth && c.isAdmin && !_pinFree.contains(type) && !await _hasPin(tx, c)) {
+      // رمز التحقق إجباري للمالك بس (المسؤول والعميل والمحصّل اختياري)
+      if (strictAuth && c.isOwner && !_pinFree.contains(type) && !await _hasPin(tx, c)) {
         throw ApiError(403, 'فعّل رمز التحقق (PIN) لحسابك أولاً.');
       }
       final result = await _run(tx, c, type, b);
@@ -232,44 +232,73 @@ extension CommandsApi on DawadiyaApi {
 
   /// المالك أو المسؤول يحط رمز التحقق (أو يغيّره) بكلمة مروره الحالية
   Future<Map<String, dynamic>> _setMyPin(
-      TxSession tx, TokenClaims c, Map<String, dynamic> b) async {
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, {bool remove = false}) async {
     final pin = (b['pin'] ?? '').toString().trim();
     final pw = (b['password'] ?? '').toString();
-    if (!RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) throw ApiError(400, 'رمز التحقق 4 إلى 6 أرقام.');
-    if (RegExp(r'^(.)\1+$').hasMatch(pin) || '01234567890'.contains(pin) || '09876543210'.contains(pin)) {
-      throw ApiError(400, 'رمز التحقق سهل، اختر أرقام ثانية.');
+    if (!remove) {
+      if (!RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) throw ApiError(400, 'رمز التحقق 4 إلى 6 أرقام.');
+      if (RegExp(r'^(.)\1+$').hasMatch(pin) || '01234567890'.contains(pin) || '09876543210'.contains(pin)) {
+        throw ApiError(400, 'رمز التحقق سهل، اختر أرقام ثانية.');
+      }
     }
+    final newHash = remove ? '' : PasswordSecurityUtil.hashPassword(pin);
     if ((_pwGuesses[c.sessionId] ?? 0) >= 5) {
       await pool.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
           parameters: {'id': c.sessionId});
       throw ApiError(401, 'محاولات خاطئة كثيرة. سجّل الدخول من جديد.');
     }
-    final store = await _loadStore(tx, lock: true);
     var ok = false;
-    if (c.isOwner) {
-      if (PasswordSecurityUtil.verifyPassword(pw, store.adminPassword)) {
-        store.adminTwoFactorPin = PasswordSecurityUtil.hashPassword(pin);
-        store.adminTwoFactorEnabled = true;
+    if (c.isClient) {
+      // العميل: الرمز في عداده
+      final m = await _loadMeter(tx, c.meterId!, lock: true);
+      if (PasswordSecurityUtil.verifyPassword(pw, m.password)) {
+        m.pin = newHash;
         ok = true;
+        final ev = await appendEvent(tx,
+            actor: c.actorLabel, role: c.role, type: remove ? 'remove_pin' : 'set_pin',
+            meterId: m.id, payload: {});
+        await _saveMeter(tx, m, ev);
       }
     } else {
-      for (final a in store.adminAccounts) {
-        if (a.username == c.username && PasswordSecurityUtil.verifyPassword(pw, a.password)) {
-          a.pin = PasswordSecurityUtil.hashPassword(pin);
+      final store = await _loadStore(tx, lock: true);
+      if (c.isOwner) {
+        if (PasswordSecurityUtil.verifyPassword(pw, store.adminPassword)) {
+          store.adminTwoFactorPin = newHash;
+          store.adminTwoFactorEnabled = true;
           ok = true;
         }
+      } else if (c.isStaff) {
+        for (final s in store.staffAccounts) {
+          if (s.username == c.username && PasswordSecurityUtil.verifyPassword(pw, s.password)) {
+            s.pin = newHash;
+            ok = true;
+          }
+        }
+      } else {
+        for (final a in store.adminAccounts) {
+          if (a.username == c.username && PasswordSecurityUtil.verifyPassword(pw, a.password)) {
+            a.pin = newHash;
+            ok = true;
+          }
+        }
       }
+      if (ok) await _saveStore(tx, store);
     }
     if (!ok) {
       _pwGuesses[c.sessionId] = (_pwGuesses[c.sessionId] ?? 0) + 1;
       throw ApiError(403, 'كلمة المرور غير صحيحة.');
     }
-    await _saveStore(tx, store);
+    if (remove) {
+      await _untrust(tx, c.role, c.username);
+      return {'pinSet': false};
+    }
     // الجوالات الثانية المفتوحة على الحساب تطلع
     // رمز جديد: كل الجوالات (حتى الموثقة) ترجع تطلبه، وهذا الجوال يتوثّق
     await _untrust(tx, c.role, c.username);
     await _revokeAll(tx, c.role, c.username, except: c.sessionId);
-    await appendEvent(tx, actor: c.actorLabel, role: c.role, type: 'set_pin', payload: {});
+    if (!c.isClient) {
+      await appendEvent(tx, actor: c.actorLabel, role: c.role, type: 'set_pin', payload: {});
+    }
     final dev = await tx.execute(Sql.named('SELECT device_id FROM sessions WHERE id = @id'),
         parameters: {'id': c.sessionId});
     final deviceId = dev.isEmpty ? '' : dev.first[0] as String;
@@ -356,8 +385,10 @@ extension CommandsApi on DawadiyaApi {
       case 'change_password':
         return _changePassword(tx, c, b);
       case 'set_my_pin':
-        _need(c.isAdmin);
         return _setMyPin(tx, c, b);
+      case 'remove_my_pin':
+        _need(!c.isOwner);
+        return _setMyPin(tx, c, b, remove: true);
       case 'replace_meter':
         _need(c.isAdmin);
         return _replaceMeter(tx, c, b);
