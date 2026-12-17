@@ -111,6 +111,16 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
           subtitle: 'أعطال، صيانة، إعلانات — للكل أو منطقة أو مربع',
           onTap: _openAnnouncementsPage,
         ),
+        SettingsTile(
+          icon: Icons.forum_outlined,
+          title: 'الرسائل والمناسبات',
+          subtitle: _isOwnerSession
+              ? 'رسالة جماعية، قوالب السداد والفواتير، تهاني المناسبات'
+              : 'رسالة جماعية للعملاء (تطبيق، جوال، بريد)',
+          onTap: () => _serverMode
+              ? MessagesPage.open(context)
+              : _showSnack('الرسائل تحتاج الربط بالسيرفر.', isError: true),
+        ),
         if (_isOwnerSession)
           SettingsTile(
             icon: Icons.delete_sweep,

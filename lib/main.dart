@@ -29,6 +29,7 @@ import 'services/device_identity.dart';
 import 'services/app_update.dart';
 import 'pages/assistant_screen.dart';
 import 'pages/devices_page.dart';
+import 'pages/messages_page.dart';
 import 'services/biometric_login.dart';
 import 'export/excel_export.dart';
 import 'package:file_picker/file_picker.dart';
