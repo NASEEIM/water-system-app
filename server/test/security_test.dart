@@ -252,7 +252,7 @@ void main() {
         {'meterId': 'M-sec-1', 'month': 'فبراير 2026', 'reading': 12}, opId: id, expect: 409);
   });
 
-  test('المسؤول: رمز تحقق إجباري، والمالك ما يقدر يمسحه بتعديل الحساب', () async {
+  test('المسؤول: رمز التحقق اختياري، ولو حطه المالك ما يقدر يمسحه بتعديل الحساب', () async {
     var (s, j) = await loginRaw(
         {'type': 'admin', 'username': 'admin', 'password': '1234', 'deviceId': 'adm-phone'},
         ip: '10.5.0.1');
@@ -262,9 +262,10 @@ void main() {
     (s, j) = await loginRaw(
         {'type': 'admin', 'username': 'admin', 'password': 'Admin2026x', 'deviceId': 'adm-phone'},
         ip: '10.5.0.1');
-    expect(j['mustSetPin'], isTrue);
+    expect(j['mustSetPin'], isNot(true));
     admin = j['token'] as String;
-    await cmd(admin, 'pay', {'meterId': 'M-sec-1', 'amount': 1}, expect: 403);
+    // بدون رمز يشتغل عادي
+    await cmd(admin, 'pay', {'meterId': 'M-sec-1', 'amount': 1});
     await cmd(admin, 'set_my_pin', {'pin': '5938', 'password': 'Admin2026x'});
     // المالك يعدّل حساب المسؤول: الرمز يبقى
     final (_, set) = await call('GET', '/api/settings', token: owner);
@@ -284,6 +285,39 @@ void main() {
     await cmd(j['token'] as String, 'pay', {'meterId': 'M-sec-1', 'amount': 1});
   });
 
+  test('المحصّل: رمز تحقق اختياري يُطلب في الجوال الجديد، ويقدر يلغيه', () async {
+    var (s, j) = await loginRaw(
+        {'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-a'},
+        ip: '10.6.0.1');
+    expect(s, 200, reason: '$j');
+    var t = j['token'] as String;
+    final set = await cmd(t, 'set_my_pin', {'pin': '7391', 'password': 'Ali2026xyz'});
+    expect(set['trustToken'], isNotNull);
+    // جوال جديد بدون رمز: يطلب الرمز
+    (s, j) = await loginRaw(
+        {'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-b'},
+        ip: '10.6.0.1');
+    expect(s, 401);
+    expect('${j['error']}', contains('رمز التحقق'));
+    // الجوال الموثّق ما يطلبه
+    (s, j) = await loginRaw({
+      'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-a',
+      'trustToken': set['trustToken']
+    }, ip: '10.6.0.1');
+    expect(s, 200, reason: '$j');
+    // بالرمز يدخل من الجوال الجديد
+    (s, j) = await loginRaw({
+      'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-b', 'pin': '7391'
+    }, ip: '10.6.0.1');
+    expect(s, 200, reason: '$j');
+    t = j['token'] as String;
+    await cmd(t, 'remove_my_pin', {'password': 'Ali2026xyz'});
+    (s, j) = await loginRaw(
+        {'type': 'staff', 'username': 'ali', 'password': 'Ali2026xyz', 'deviceId': 'ali-c'},
+        ip: '10.6.0.1');
+    expect(s, 200, reason: '$j');
+  });
+
   test('حد لطلبات «نسيت كلمة المرور» من نفس الشبكة', () async {
     var last = 0;
     for (var i = 0; i < 11; i++) {
@@ -295,7 +329,7 @@ void main() {
     expect(last, 429);
   });
 
-  test('مسؤول جديد يضيفه المالك من التطبيق يقدر يدخل، ويُطلب منه يغيّر كلمته ويحط رمزه', () async {
+  test('مسؤول جديد يضيفه المالك من التطبيق يقدر يدخل، ويُطلب منه يغيّر كلمته، والرمز اختياري', () async {
     // التطبيق يرسل الكلمة المؤقتة مشفّرة
     await cmd(owner, 'save_admin', {
       'admin': {
@@ -312,7 +346,7 @@ void main() {
         ip: '10.9.0.1');
     expect(s, 200, reason: '$j');
     expect(j['mustChangePassword'], isTrue);
-    expect(j['mustSetPin'], isTrue);
+    expect(j['mustSetPin'], isNot(true));
     var t = j['token'] as String;
     await cmd(t, 'change_password', {'oldPassword': 'Temp2026', 'newPassword': 'NewAdm2026x'});
     (s, j) = await loginRaw(
