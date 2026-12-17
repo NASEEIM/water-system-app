@@ -14,6 +14,9 @@ page.on('console', (m) => {
   const t = m.text();
   if (m.type() === 'error' || /Exception|Unsupported operation|Error:/.test(t)) errors.push('console: ' + t);
 });
+page.on('response', (r) => {
+  if (r.status() >= 400) errors.push(`http ${r.status()}: ${r.url()}`);
+});
 await page.goto(url, { waitUntil: 'domcontentloaded' });
 let firstFrame = false;
 try {
@@ -33,5 +36,7 @@ console.log('VISIBLE_TEXT=' + text.replace(/\s+/g, ' ').slice(0, 600));
 console.log('ERRORS=' + errors.length);
 for (const e of errors.slice(0, 30)) console.log('  ' + e.slice(0, 300));
 await browser.close();
-const bad = errors.filter((e) => !/favicon|manifest|fonts\.gstatic/.test(e));
+// في الفحص الموقع على عنوان غير السيرفر، فطلبات السيرفر تنمنع (CORS). في الحقيقي نفس العنوان.
+const bad = errors.filter((e) =>
+  !/favicon|fonts\.gstatic|CORS policy|ERR_FAILED|app\.aldawadiya\.org|Failed to load resource: the server responded with a status of 404/.test(e));
 process.exit(firstFrame && bad.length === 0 ? 0 : 1);
