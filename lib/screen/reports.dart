@@ -164,7 +164,7 @@ extension _ReportsPart on _DawadiyaControllerScreenState {
     await sync.pull();
     if (!mounted) return;
     var query = '';
-    var statusFilter = 'open'; // open | new | in_progress | resolved | all
+    var statusFilter = 'all'; // all | open | new | in_progress | resolved
     String? kindFilter;
     await _pushThemedPage('البلاغات', 'بلاغات العملاء وطلبات نسيان كلمة المرور', (setLocal) {
       final open = [for (final r in sync.reports) if (r['status'] != 'resolved') r];
@@ -279,29 +279,30 @@ extension _ReportsPart on _DawadiyaControllerScreenState {
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: edge),
               ),
-              child: Row(children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c.withOpacity(.18),
-                    boxShadow: [BoxShadow(color: c.withOpacity(.35), blurRadius: 12)],
-                  ),
-                  child: Icon(icon, color: c, size: 22),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    FittedBox(
-                      child: Text('$n',
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
+              child: Column(children: [
+                Row(children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: c.withOpacity(.18),
+                      boxShadow: [BoxShadow(color: c.withOpacity(.35), blurRadius: 12)],
                     ),
-                    Text(label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFFB9C8EE), fontSize: 12)),
-                  ]),
+                    child: Icon(icon, color: c, size: 20),
+                  ),
+                  const Spacer(),
+                  Text('$n',
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
+                ]),
+                const SizedBox(height: 6),
+                // العنوان كامل: يتصغّر شوي لو ضاق بدل ما ينقص
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          color: Color(0xFFD6E2FF), fontSize: 13, fontWeight: FontWeight.w700)),
                 ),
               ]),
             ),
@@ -521,7 +522,9 @@ extension _ReportsPart on _DawadiyaControllerScreenState {
                       .toLowerCase()
                       .contains(q)))
             r
-      ];
+      ]
+        // المفتوحة أول، والمحلولة تحت
+        ..sort((x, y) => (x['status'] == 'resolved' ? 1 : 0).compareTo(y['status'] == 'resolved' ? 1 : 0));
 
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
@@ -592,7 +595,7 @@ extension _ReportsPart on _DawadiyaControllerScreenState {
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
-                  if (statusFilter != 'open' || kindFilter != null)
+                  if (statusFilter != 'all' || kindFilter != null)
                     const Padding(
                       padding: EdgeInsetsDirectional.only(start: 4),
                       child: Icon(Icons.circle, size: 8, color: Color(0xFFFFA726)),

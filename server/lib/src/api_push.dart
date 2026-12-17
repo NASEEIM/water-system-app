@@ -263,6 +263,10 @@ extension PushApi on DawadiyaApi {
     final b = await _body(req);
     final number = _clip(b['meterNumber'], 30).trim();
     final name = _clip(b['clientName'], 120).trim();
+    final email = _clip(b['email'], 120).trim().toLowerCase();
+    if (number.isEmpty || name.isEmpty || email.isEmpty) {
+      throw ApiError(400, 'اكتب الاسم ورقم العداد والبريد.');
+    }
     final out = outbound;
     if (out == null || !out.mailEnabled) throw ApiError(503, 'خدمة البريد غير مفعّلة حالياً.');
     String? to;
@@ -275,7 +279,12 @@ extension PushApi on DawadiyaApi {
       );
       if (r.isEmpty) return;
       final m = MeterRecord.fromJson(jsonDecode(r.first[0] as String) as Map<String, dynamic>);
-      if (normalizeArabicName(m.clientName) != normalizeArabicName(name) || !m.hasVerifiedEmail) return;
+      // الثلاثة لازم تتطابق (الاسم والعداد والبريد المؤكد)
+      if (normalizeArabicName(m.clientName) != normalizeArabicName(name) ||
+          !m.hasVerifiedEmail ||
+          m.email.trim().toLowerCase() != email) {
+        return;
+      }
       final recent = await tx.execute(
         Sql.named('''
           SELECT count(*) FROM email_codes
@@ -298,7 +307,11 @@ extension PushApi on DawadiyaApi {
       meterId = m.id;
     });
     final dest = to;
-    if (dest != null) {
+    if (dest == null) {
+      throw ApiError(404,
+          'البيانات غير مطابقة، أو ما عندك بريد مؤكد. اختار «ما عندي رمز» ويتواصل معك المسؤول.');
+    }
+    {
       await out.mail(
         to: dest,
         subject: 'كود استعادة كلمة المرور: $code',

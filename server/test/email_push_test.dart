@@ -97,10 +97,16 @@ void main() {
     final anon = DawadiyaApiClient('$base/');
     // اسم غلط: الرد «تم» بس ما يطلع بريد
     final before = sent.length;
-    var r = await anon.emailReset({'meterNumber': '7701', 'clientName': 'غلط'});
-    expect(r.ok, isTrue);
+    var r = await anon.emailReset(
+        {'meterNumber': '7701', 'clientName': 'غلط', 'email': 'salem@example.com'});
+    expect(r.ok, isFalse);
+    expect(r.error, contains('غير مطابقة'));
+    r = await anon.emailReset(
+        {'meterNumber': '7701', 'clientName': 'سالم', 'email': 'other@example.com'});
+    expect(r.ok, isFalse);
     expect(sent.length, before);
-    r = await anon.emailReset({'meterNumber': '7701', 'clientName': 'سالم'});
+    r = await anon.emailReset(
+        {'meterNumber': '7701', 'clientName': 'سالم', 'email': 'Salem@Example.com'});
     expect(r.ok, isTrue);
     expect(sent.length, before + 1);
     final code = lastCode();
