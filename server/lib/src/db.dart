@@ -246,6 +246,17 @@ const List<String> kMigrations = [
   "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS city TEXT NOT NULL DEFAULT ''",
   'CREATE TABLE IF NOT EXISTS ops_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  '''
+  CREATE TABLE IF NOT EXISTS mail_queue (
+    id BIGSERIAL PRIMARY KEY,
+    to_addr TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    meter_id TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at TIMESTAMPTZ
+  )
+  ''',
   // محاولات الدخول الفاشلة (للقفل على الجهاز والشبكة، وللعرض للمالك)
   '''
   CREATE TABLE IF NOT EXISTS login_failures (

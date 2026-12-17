@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io' show HttpConnectionInfo, File, stderr;
+import 'dart:io' show HttpConnectionInfo, File, Platform, stderr;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -33,6 +33,7 @@ part 'api_releases.dart';
 part 'api_wallet.dart';
 part 'api_cash.dart';
 part 'api_push.dart';
+part 'api_broadcast.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -106,6 +107,16 @@ class DawadiyaApi {
 
   /// تحميلات التطبيق الشغّالة الحين (حد للذاكرة والشبكة)
   int _activeDownloads = 0;
+
+  // طابور البريد الجماعي
+  bool _mailDraining = false;
+  Timer? _mailTimer;
+
+  /// شغل الخلفية: يكمّل طابور البريد كل ساعة (لو وقف عند حد اليوم)
+  void startBackground() {
+    _mailTimer ??= Timer.periodic(const Duration(hours: 1), (_) => _kickMailQueue());
+    _kickMailQueue();
+  }
 
   /// أغلاط الكلمة الحالية في «تغيير كلمة المرور» لكل جلسة
   final Map<String, int> _pwGuesses = {};

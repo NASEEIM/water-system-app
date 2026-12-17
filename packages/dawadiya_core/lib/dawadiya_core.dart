@@ -14,3 +14,4 @@ part 'src/meter_ledger.dart';
 part 'src/store.dart';
 part 'src/words.dart';
 part 'src/finance.dart';
+part 'src/messages.dart';

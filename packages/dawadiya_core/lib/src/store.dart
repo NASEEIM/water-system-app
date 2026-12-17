@@ -163,6 +163,10 @@ class DawadiyaStore {
   List<MaintenanceExpense> maintenanceExpenses = [];
   SupportAndAiConfig supportConfig = const SupportAndAiConfig();
   SecurityLockState securityLock = SecurityLockState();
+  // قوالب رسائل العميل اللي عدّلها المالك: المفتاح ← {title, body} (الباقي يبقى الأصلي)
+  Map<String, Map<String, String>> messageTemplates = {};
+  // المناسبات المجدولة: {id, name, text, start: yyyy-mm-dd, end: yyyy-mm-dd}
+  List<Map<String, dynamic>> occasions = [];
 
   DawadiyaStore({
     String? adminPassword,
@@ -204,6 +208,8 @@ class DawadiyaStore {
             maintenanceExpenses.map((e) => e.toJson()).toList(),
         'supportConfig': supportConfig.toJson(),
         'securityLock': securityLock.toJson(),
+        'messageTemplates': messageTemplates,
+        'occasions': occasions,
       };
 
   factory DawadiyaStore.fromJson(Map<String, dynamic> json) {
@@ -306,6 +312,21 @@ class DawadiyaStore {
       s.maintenanceExpenses = (json['maintenanceExpenses'] as List)
           .map((e) => MaintenanceExpense.fromJson(Map<String, dynamic>.from(e)))
           .toList();
+    }
+    if (json['messageTemplates'] is Map) {
+      s.messageTemplates = {
+        for (final e in (json['messageTemplates'] as Map).entries)
+          if (e.value is Map)
+            e.key.toString(): {
+              for (final f in (e.value as Map).entries) f.key.toString(): '${f.value ?? ''}'
+            }
+      };
+    }
+    if (json['occasions'] is List) {
+      s.occasions = [
+        for (final o in json['occasions'] as List)
+          if (o is Map) Map<String, dynamic>.from(o)
+      ];
     }
     if (json['supportConfig'] is Map) {
       s.supportConfig = SupportAndAiConfig.fromJson(

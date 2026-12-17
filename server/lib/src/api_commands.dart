@@ -425,6 +425,9 @@ extension CommandsApi on DawadiyaApi {
       case 'save_announcement':
         _need(c.isAdmin);
         return _saveAnnouncement(tx, c, b);
+      case 'send_broadcast':
+        _need(c.isAdmin);
+        return _sendBroadcast(tx, c, b);
       case 'end_announcement':
         _need(c.isAdmin);
         return _endAnnouncement(tx, c, b);
