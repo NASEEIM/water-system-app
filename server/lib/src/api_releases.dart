@@ -334,7 +334,7 @@ extension ReleasesApi on DawadiyaApi {
     return Response.ok(body, headers: {...headers, 'content-length': '$total'});
   }
 
-  /// صفحة تحميل التطبيق للعملاء: زر واحد لآخر نسخة منشورة
+  /// صفحة تحميل التطبيق: أندرويد، كمبيوتر (نسخة المتصفح لين تجهز نسخة ويندوز)، آيفون قريباً
   Future<Response> _downloadPage(Request req) async {
     final r = await pool.execute(
         "SELECT version_code, version_name FROM app_releases WHERE status = 'published' "
@@ -342,29 +342,47 @@ extension ReleasesApi on DawadiyaApi {
     final has = r.isNotEmpty;
     final code = has ? r.first[0] : 0;
     final name = has ? '${r.first[1]}' : '';
-    final btn = has
-        ? '<a class="btn" href="/api/app/apk/$code">⬇️ تحميل التطبيق</a>'
+    final android = has
+        ? '<a class="btn" href="/api/app/apk/$code" data-t="a">📱 تحميل لهاتف أندرويد</a>'
             '<p class="v">الإصدار $name</p>'
-        : '<p>ما فيه نسخة منشورة حالياً، جرّب بعدين.</p>';
+        : '<p class="btn off">📱 أندرويد: ما فيه نسخة منشورة حالياً</p>';
     final html = '''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>تطبيق مشروع مياه الداودية</title>
 <style>
 body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180deg,#061a3a,#0d47a1);color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center}
-.c{max-width:420px;width:90%;text-align:center;padding:28px 18px}
-.d{font-size:64px}h1{margin:6px 0 2px;font-size:26px}.s{color:#bbdefb;margin:0 0 26px}
-.btn{display:block;background:#1e88e5;color:#fff;text-decoration:none;font-size:21px;font-weight:bold;padding:18px;border-radius:40px;box-shadow:0 6px 20px rgba(30,136,229,.5)}
-.v{color:#90caf9;font-size:13px;margin-top:8px}
-.st{text-align:right;background:rgba(255,255,255,.09);border-radius:16px;padding:14px 18px;margin-top:24px;line-height:1.9;font-size:15px}
+.c{max-width:440px;width:90%;text-align:center;padding:28px 18px}
+.d{font-size:64px}h1{margin:6px 0 2px;font-size:26px}.s{color:#bbdefb;margin:0 0 24px}
+.btn{display:block;background:#1e88e5;color:#fff;text-decoration:none;font-size:19px;font-weight:bold;padding:16px;border-radius:40px;margin:12px 0 0;box-shadow:0 6px 20px rgba(30,136,229,.45)}
+.btn.pc{background:#1565c0}
+.btn.off{background:rgba(255,255,255,.12);color:#9fb8d8;box-shadow:none;cursor:default}
+.v{color:#90caf9;font-size:13px;margin:6px 0 0}
+.web{display:inline-block;margin-top:18px;color:#bbdefb;font-size:15px}
+.st{text-align:right;background:rgba(255,255,255,.09);border-radius:16px;padding:14px 18px;margin-top:22px;line-height:1.9;font-size:15px}
+.st div{display:none}.st div.on{display:block}
 </style></head><body><div class="c">
-<div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جوالك</p>
-$btn
-<div class="st"><b>طريقة التثبيت:</b><br>
-1. اضغط «تحميل التطبيق» وانتظر لين يخلص.<br>
+<div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جهازك</p>
+$android
+<a class="btn pc" href="/web/" data-t="p">💻 تحميل للكمبيوتر</a>
+<p class="btn off">🍎 تحميل للآيفون — قريباً</p>
+<a class="web" href="/web/">أو ادخل من المتصفح بدون تحميل ←</a>
+<div class="st">
+<div id="ta" class="on"><b>طريقة التثبيت على أندرويد:</b><br>
+1. اضغط «تحميل لهاتف أندرويد» وانتظر لين يخلص.<br>
 2. افتح الملف من الإشعارات أو التنزيلات.<br>
 3. لو طلب «السماح بالتثبيت من هذا المصدر»: وافق.<br>
-4. ادخل باسمك ورقم العداد وكلمة المرور (المؤقتة 1111 إذا ما غيرتها).</div>
-<p class="v">للأندرويد فقط</p></div></body></html>''';
+4. ادخل باسمك ورقم العداد وكلمة المرور.</div>
+<div id="tp"><b>على الكمبيوتر:</b><br>
+1. اضغط «تحميل للكمبيوتر» ويفتح لك التطبيق في المتصفح.<br>
+2. ادخل باسمك ورقم العداد وكلمة المرور.<br>
+3. نسخة ويندوز اللي تشتغل بدون نت قريباً.</div>
+</div>
+<p class="v">الدخول من المتصفح يحتاج نت دائماً. التطبيق المحمّل يحتاج نت أول دخول بس.</p>
+</div>
+<script>
+(function(){var w=/Windows|Macintosh|Linux x86|CrOS/.test(navigator.userAgent)&&!/Android|iPhone|iPad/.test(navigator.userAgent);
+if(w){document.getElementById('ta').className='';document.getElementById('tp').className='on';}})();
+</script></body></html>''';
     return Response.ok(html, headers: {'content-type': 'text/html; charset=utf-8'});
   }
 }

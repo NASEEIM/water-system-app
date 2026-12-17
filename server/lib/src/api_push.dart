@@ -187,9 +187,11 @@ extension PushApi on DawadiyaApi {
     );
     final ok = await out.mail(
       to: email,
-      subject: 'كود تأكيد البريد: $code',
-      text: 'كود تأكيد بريدك في تطبيق مشروع مياه الداودية هو:\n\n$code\n\n'
-          'الكود صالح 15 دقيقة. إذا ما طلبته أنت، تجاهل هذي الرسالة.',
+      subject: 'Verification code: $code | رمز تأكيد البريد',
+      code: code,
+      text: 'رمز تأكيد بريدك في تطبيق مشروع مياه الداودية هو: $code\n\n'
+          'الرمز صالح 15 دقيقة. لا تعطيه لأي أحد.\n'
+          'إذا ما طلبته أنت، تجاهل هذي الرسالة.',
     );
     if (!ok) throw ApiError(502, 'ما قدرنا نرسل البريد، تأكد من العنوان وجرّب مرة ثانية.');
     return {'sent': true};
@@ -339,9 +341,10 @@ extension PushApi on DawadiyaApi {
     {
       await out.mail(
         to: dest,
-        subject: 'كود استعادة كلمة المرور: $code',
-        text: 'طلبت تغيير كلمة المرور لعداد $number.\n\nالكود: $code\n\n'
-            'اكتبه في التطبيق مع كلمة المرور الجديدة. صالح 15 دقيقة.\n'
+        subject: 'Verification code: $code | رمز استعادة كلمة المرور',
+        code: code,
+        text: 'طلبت تغيير كلمة المرور لعداد $number.\n\nالرمز: $code\n\n'
+            'اكتبه في التطبيق مع كلمة المرور الجديدة. صالح 15 دقيقة. لا تعطيه لأي أحد.\n'
             'إذا ما طلبته أنت، تجاهل الرسالة وكلمتك تبقى نفسها.',
         meterId: meterId,
       );

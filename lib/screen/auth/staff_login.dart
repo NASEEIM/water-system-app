@@ -149,15 +149,15 @@ extension _StaffLoginPart on _DawadiyaControllerScreenState {
                             return;
                           }
 
-                          StaffAccount? matchedStaff;
-                          for (final st in _store.staffAccounts) {
-                            if (st.username.trim() == u &&
-                                PasswordSecurityUtil.verifyPassword(
-                                    p, st.password)) {
-                              matchedStaff = st;
-                              break;
+                          final matchedStaff = await _matchAfterLogin<StaffAccount>(() {
+                            for (final st in _store.staffAccounts) {
+                              if (st.username.trim() == u &&
+                                  PasswordSecurityUtil.verifyPassword(p, st.password)) {
+                                return st;
+                              }
                             }
-                          }
+                            return null;
+                          });
 
                           if (matchedStaff == null) {
                             await _recordFailedAttempt('موظف: $u', key: 's:$u');

@@ -1527,4 +1527,16 @@ void main() {
     expect(await get('/web/'), anyOf(200, 404));
     expect(await get('/web'), 302);
   });
+
+  test('صفحة التحميل: أندرويد وكمبيوتر وآيفون قريباً، بدون كلمة المرور المؤقتة', () async {
+    final r = await handler(Request('GET', Uri.parse('http://localhost/download')));
+    expect(r.statusCode, 200);
+    final html = await r.readAsString();
+    expect(html, contains('تحميل للكمبيوتر'));
+    expect(html, contains('تحميل للآيفون'));
+    expect(html, contains('href="/web/"'));
+    expect(html, isNot(contains('1111')));
+    expect(html, isNot(contains('للأندرويد فقط')));
+    expect(html.indexOf('أندرويد'), lessThan(html.indexOf('تحميل للكمبيوتر')));
+  });
 }
