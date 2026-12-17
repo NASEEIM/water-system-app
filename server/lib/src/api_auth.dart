@@ -328,7 +328,8 @@ extension AuthApi on DawadiyaApi {
         }
       }
       final sid = newId('S');
-      final ttl = role == 'client' ? clientTokenTtl : staffTokenTtl;
+      // العميل والموظف (قارئ العدادات) يبقون داخلين شهر، المسؤول والمالك 12 ساعة
+      final ttl = role == 'client' || role == 'staff' ? clientTokenTtl : staffTokenTtl;
       final exp = DateTime.now().toUtc().add(ttl);
       // نفس الجوال يدخل مرة ثانية: الجلسة القديمة منه تنقفل (ما تتكرر في القائمة)
       if (deviceId.isNotEmpty) {

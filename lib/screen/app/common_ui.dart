@@ -267,14 +267,13 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
       return;
     }
 
-    final now = DateTime.now();
-    if (_lastBackPressAt != null &&
-        now.difference(_lastBackPressAt!) <= const Duration(seconds: 2)) {
-      _lastBackPressAt = null;
-      await _logout();
-    } else {
-      _lastBackPressAt = now;
-      _showSnack('اضغط مرة أخرى على زر الرجوع لتسجيل الخروج من الحساب.');
+    // مثل واتساب: الرجوع يطلع من التطبيق بدون تسجيل خروج (الإشعارات تبقى توصل).
+    // تسجيل الخروج من زره في الإعدادات فقط.
+    if (_navIndex != 0) {
+      setState(() => _navIndex = 0);
+      return;
     }
+    _lastBackPressAt = null;
+    await SystemNavigator.pop();
   }
 }

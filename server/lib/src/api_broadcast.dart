@@ -24,12 +24,11 @@ extension BroadcastApi on DawadiyaApi {
     if ((audience == 'zone' || audience == 'square') && zone.isEmpty) throw ApiError(400, 'اختر المنطقة.');
     if (audience == 'square' && square.isEmpty) throw ApiError(400, 'اختر المربع.');
 
-    // العدادات المستهدفة (غير المؤرشفة)
+    // العدادات المستهدفة (والمؤرشفة معها: قرار المالك إن الرسائل الجماعية توصل للكل)
     final rows = await tx.execute('SELECT doc::text FROM meters');
     final targets = <MeterRecord>[];
     for (final r in rows) {
       final m = MeterRecord.fromJson(jsonDecode(r[0] as String) as Map<String, dynamic>);
-      if (m.isArchived) continue;
       final ok = switch (audience) {
         'zone' => m.zoneName.trim().toLowerCase() == zone,
         'square' => m.zoneName.trim().toLowerCase() == zone && m.squareName.trim().toLowerCase() == square,
