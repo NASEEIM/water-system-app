@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: File size guard
+        run: bash tool/check_file_sizes.sh
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.5'

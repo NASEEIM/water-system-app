@@ -11,7 +11,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:water_system_app/main.dart';
-import 'package:water_system_app/secure_store.dart';
+import 'package:water_system_app/services/secure_store.dart';
 
 const double kTariff = 3.5; // سعر الوحدة الافتراضي في التطبيق
 

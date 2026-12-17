@@ -1,0 +1,597 @@
+// ignore_for_file: invalid_use_of_protected_member, unused_element
+part of '../../main.dart';
+
+/// المحفظة (جهة العميل): الرصيد، الشحن، سداد الفواتير
+extension _ClientWalletPart on _DawadiyaControllerScreenState {
+  // ---------------- محفظتي ----------------
+  Future<void> _openWalletPage(MeterRecord meter) {
+    return _pushThemedPage('محفظتي', 'الرصيد وشحن المحفظة', (setLocal) {
+      final mine = _store.depositSubmissions
+          .where((d) => d.clientId == meter.id || d.meterNumber == meter.meterNumber)
+          .toList();
+      Color stColor(String st) => st == 'مؤكد'
+          ? DawadiyaColors.success
+          : st == 'مرفوض'
+              ? DawadiyaColors.danger
+              : DawadiyaColors.warning;
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          GlassCard(
+            child: Column(
+              children: [
+                const Icon(Icons.account_balance_wallet,
+                    color: DawadiyaColors.blue, size: 40),
+                const SizedBox(height: 4),
+                Text('رصيد محفظتي',
+                    style: TextStyle(fontSize: 14, color: DawadiyaColors.muted)),
+                Text('${meter.walletBalance.toStringAsFixed(2)} ر.ي',
+                    style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w900,
+                        color: DawadiyaColors.text)),
+                const SizedBox(height: 12),
+                PrimaryPillButton(
+                  label: 'شحن محفظتي',
+                  icon: Icons.add_card,
+                  onPressed: () async {
+                    await _startWalletTopUp(meter);
+                    setLocal(() {});
+                  },
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 50,
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: DawadiyaColors.deep,
+                      side: const BorderSide(color: DawadiyaColors.blue, width: 1.4),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () async {
+                      await _openPayBillsFromWallet(meter);
+                      setLocal(() {});
+                    },
+                    icon: const Icon(Icons.receipt_long),
+                    label: Text(
+                        'تسديد الفواتير (${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي)',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (mine.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
+              child: Text('طلبات الشحن',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+          for (final r in mine)
+            GlassCard(
+              accent: stColor(r.status),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('${r.amount.toStringAsFixed(2)} ر.ي — ${r.channel}',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                      ),
+                      Text(r.status,
+                          style: TextStyle(
+                              color: stColor(r.status), fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  Text('رقم العملية: ${r.receiptLabel}', style: const TextStyle(fontSize: 13)),
+                  Text(r.timestamp,
+                      style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+                  if (r.reviewNote.isNotEmpty)
+                    Text('ملاحظة المسؤول: ${r.reviewNote}',
+                        style: const TextStyle(fontSize: 12.5, color: DawadiyaColors.danger)),
+                ],
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  /// تسديد الفواتير من رصيد المحفظة: يختار العميل آخر شهر أو أي شهر مستحق
+  /// أو الرصيد السابق، أو "تسديد الكل".
+  /// زر «سداد» على الفاتورة: من المحفظة، أو تحويل مربوط بالفاتورة، أو نقداً للمحصّل
+  Future<void> _openPayInvoiceSheet(MeterRecord meter, String month) async {
+    final remaining = meter.remainingFor(month);
+    if (remaining <= 0) {
+      _showSnack('فاتورة $month مسددة ✅');
+      return;
+    }
+    final collector = meter.collectorNameFor(month).isNotEmpty
+        ? meter.collectorNameFor(month)
+        : meter.collectorName;
+    final collectorPhone = meter.collectorPhoneFor(month).isNotEmpty
+        ? meter.collectorPhoneFor(month)
+        : meter.collectorPhone;
+    Widget option(IconData icon, Color color, String title, String sub, String value,
+            {bool enabled = true}) =>
+        Builder(
+          builder: (ctx) => Card(
+            elevation: 0,
+            color: DawadiyaColors.tint(Colors.white),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: ListTile(
+              enabled: enabled,
+              leading: CircleAvatar(
+                backgroundColor: color.withOpacity(0.12),
+                child: Icon(icon, color: color),
+              ),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(sub, style: const TextStyle(fontSize: 12.5)),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.pop(ctx, value),
+            ),
+          ),
+        );
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('سداد فاتورة $month',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+              Text('المتبقي: ${remaining.toStringAsFixed(2)} ر.ي',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.bold, color: DawadiyaColors.danger)),
+              const SizedBox(height: 10),
+              option(
+                Icons.account_balance_wallet_outlined,
+                DawadiyaColors.blue,
+                'من محفظتي',
+                meter.walletBalance > 0
+                    ? 'رصيدك ${meter.walletBalance.toStringAsFixed(2)} ر.ي — تتسدد فوراً'
+                    : 'ما عندك رصيد في المحفظة',
+                'wallet',
+                enabled: meter.walletBalance > 0,
+              ),
+              option(
+                Icons.account_balance_outlined,
+                const Color(0xFF00838F),
+                'تحويل (الكريمي / جيب)',
+                'حوّل وارفع الإيصال، ولما يعتمده المسؤول تتسدد الفاتورة',
+                'transfer',
+              ),
+              option(
+                Icons.payments_outlined,
+                DawadiyaColors.success,
+                'نقداً للمحصّل',
+                collector.isEmpty
+                    ? 'ادفع للمحصّل لما يجي يقرأ العداد'
+                    : 'المحصّل: $collector${collectorPhone.isEmpty ? '' : ' — $collectorPhone'}',
+                'cash',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'wallet':
+        await _openPayBillsFromWallet(meter, month: month);
+      case 'transfer':
+        await _startWalletTopUp(meter, forMonth: month);
+      case 'cash':
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.payments_outlined, size: 36, color: DawadiyaColors.success),
+            title: const Text('السداد نقداً للمحصّل'),
+            content: Text(
+              '${collector.isEmpty ? 'ادفع للمحصّل لما يجي يقرأ العداد.' : 'ادفع المبلغ للمحصّل $collector${collectorPhone.isEmpty ? '' : ' (جواله: $collectorPhone)'}.'}\n\n'
+              'أول ما يسجّل المبلغ في جواله ينقص دينك فوراً، ويوصلك إشعار فيه المبلغ ورقم العملية. '
+              'لا تسلّم فلوس لأحد بدون ما يوصلك هذا الإشعار.',
+              style: const TextStyle(height: 1.5),
+            ),
+            actions: [
+              if (collectorPhone.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: collectorPhone));
+                    Navigator.pop(ctx);
+                    _showSnack('تم نسخ رقم المحصّل.');
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('نسخ رقمه'),
+                ),
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+            ],
+          ),
+        );
+    }
+  }
+
+  Future<void> _openPayBillsFromWallet(MeterRecord meter, {String? month}) async {
+    if (_needsNet('السداد من المحفظة')) return;
+    final items = meter.dueItems();
+    if (items.isEmpty) {
+      _showSnack('لا توجد مستحقات عليك 🎉');
+      return;
+    }
+    if (meter.walletBalance <= 0) {
+      final topUp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.account_balance_wallet_outlined,
+              size: 40, color: DawadiyaColors.danger),
+          title: const Text('لا يوجد لديك رصيد في محفظتك'),
+          content: Text(
+              'عليك ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي. اشحن محفظتك بتحويل '
+              'المبلغ وإرسال صورة الإيصال، وبعد ما يعتمده المسؤول تقدر تسدد من هنا.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إغلاق')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.add_card),
+              label: const Text('شحن محفظتي'),
+            ),
+          ],
+        ),
+      );
+      if (topUp == true && mounted) await _startWalletTopUp(meter);
+      return;
+    }
+    final total = meter.totalUnpaidAmount;
+    // من زر «سداد» على فاتورة: الشهر محدد، ما نسأل
+    final choice = month != null && meter.remainingFor(month) > 0
+        ? month
+        : await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.75),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            children: [
+              const Text('تسديد الفواتير من محفظتي',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              Text('رصيد محفظتك: ${meter.walletBalance.toStringAsFixed(2)} ر.ي',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+              const SizedBox(height: 8),
+              for (int i = 0; i < items.length; i++)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    i == 0 ? Icons.star_rounded : Icons.receipt_outlined,
+                    size: 20,
+                    color: i == 0 ? DawadiyaColors.warning : DawadiyaColors.blue,
+                  ),
+                  title: Text(
+                    i == 0 && items[i]['key'] != MeterRecord.kOpeningKey
+                        ? 'آخر شهر: ${items[i]['label']}'
+                        : '${items[i]['label']}',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  trailing: Text(
+                    '${(items[i]['remaining'] as double).toStringAsFixed(2)} ر.ي',
+                    style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: DawadiyaColors.danger),
+                  ),
+                  onTap: () => Navigator.pop(ctx, items[i]['key'] as String),
+                ),
+              const Divider(),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.done_all,
+                    size: 20, color: DawadiyaColors.success),
+                title: const Text('تسديد كل المستحقات',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                trailing: Text('${total.toStringAsFixed(2)} ر.ي',
+                    style: const TextStyle(
+                        fontSize: 13.5, fontWeight: FontWeight.bold)),
+                onTap: () => Navigator.pop(ctx, '__all__'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    final bool all = choice == '__all__';
+    final double due = all ? total : meter.remainingFor(choice);
+    final double pay = due < meter.walletBalance ? due : meter.walletBalance;
+    final label = all
+        ? 'كل المستحقات'
+        : (choice == MeterRecord.kOpeningKey ? MeterRecord.kOpeningLabel : choice);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأكيد التسديد'),
+        content: Text(
+          'سيتم خصم ${pay.toStringAsFixed(2)} ر.ي من محفظتك لتسديد $label.'
+          '${pay < due ? '\nرصيدك لا يكفي للمبلغ كاملاً (${due.toStringAsFixed(2)})، وسيبقى ${(due - pay).toStringAsFixed(2)} ر.ي.' : ''}',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تسديد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final preferKey = all ? (meter.dueItems().first['key'] as String) : choice;
+      final parts = meter.applyPayment(
+        pay,
+        preferKey: preferKey,
+        method: 'المحفظة',
+        by: meter.clientName,
+        fromWallet: true,
+      );
+      _sync?.send('pay', {
+        'meterId': meter.id,
+        'amount': pay,
+        if (preferKey != MeterRecord.kOpeningKey) 'month': preferKey,
+        'fromWallet': true,
+      }, meterId: meter.id);
+      final desc = parts
+          .map((p) => '${p['label']}: ${(p['amt'] as double).toStringAsFixed(2)}')
+          .join(' • ');
+      meter.addNotification('تم التسديد من محفظتك ✅',
+          'تم خصم ${pay.toStringAsFixed(2)} ر.ي ($desc). المتبقي عليك ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي.');
+      _addLog(
+        category: 'payment',
+        monthKey: all ? _selectedMonthFilter : choice,
+        title: 'تسديد من المحفظة — ${meter.clientName}',
+        details:
+            'العميل ${meter.clientName} (عداد ${meter.meterNumber}) سدّد من محفظته '
+            '${pay.toStringAsFixed(2)} ر.ي | $desc.',
+        actor: meter.clientName,
+      );
+      await _saveStore();
+      if (mounted) setState(() {});
+      _showSnack('تم التسديد. المتبقي عليك ${meter.totalUnpaidAmount.toStringAsFixed(2)} ر.ي');
+    } on StateError catch (e) {
+      _showSnack(e.message, isError: true);
+    }
+  }
+
+  /// خطوات الشحن: الطريقة ← المبلغ ورقم العملية والإيصال ← إرسال للمسؤول
+  Future<void> _startWalletTopUp(MeterRecord meter, {String forMonth = ''}) async {
+    if (_needsNet(forMonth.isEmpty ? 'شحن المحفظة' : 'السداد بتحويل')) return;
+    final methods = <Map<String, String>>[
+      {'name': 'جيب', 'account': _store.jaibWalletAccount, 'icon': 'wallet'},
+      {'name': 'الكريمي', 'account': _store.kuraimiAccount, 'icon': 'bank'},
+      {'name': 'تحويل بنكي', 'account': _store.customPaymentAccount, 'icon': 'transfer'},
+    ];
+    final method = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      backgroundColor: DawadiyaColors.panel,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(forMonth.isEmpty ? 'اختر طريقة الشحن' : 'اختر طريقة التحويل لفاتورة $forMonth',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              for (final m in methods)
+                ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: CircleAvatar(
+                    radius: 17,
+                    backgroundColor: DawadiyaColors.ice,
+                    child: Icon(
+                      m['icon'] == 'wallet'
+                          ? Icons.account_balance_wallet_outlined
+                          : m['icon'] == 'bank'
+                              ? Icons.account_balance_outlined
+                              : Icons.swap_horiz,
+                      size: 18,
+                      color: DawadiyaColors.blue,
+                    ),
+                  ),
+                  title: Text(m['name']!,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                      (m['account'] ?? '').isEmpty ? 'رقم الحساب غير مضاف بعد' : 'الحساب: ${m['account']}',
+                      style: const TextStyle(fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_left, size: 20),
+                  onTap: () => Navigator.pop(ctx, m),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (method == null || !mounted) return;
+
+    final amountCtrl = TextEditingController(
+        text: forMonth.isEmpty ? '' : meter.remainingFor(forMonth).toStringAsFixed(2));
+    final refCtrl = TextEditingController();
+    String imagePath = '';
+    String? error;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: DawadiyaColors.panel,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              16, 14, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(forMonth.isEmpty
+                        ? 'الشحن عبر ${method['name']}'
+                        : 'سداد فاتورة $forMonth عبر ${method['name']}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                if ((method['account'] ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('حوّل المبلغ إلى: ${method['account']}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12.5, color: DawadiyaColors.muted)),
+                  ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    labelText: 'المبلغ (ر.ي)',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    labelText: 'رقم العملية (إجباري)',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final p = await _pickImagePath(fromCamera: false);
+                          if (p != null && p.isNotEmpty) setSheet(() => imagePath = p);
+                        },
+                        icon: const Icon(Icons.photo_library_outlined, size: 17),
+                        label: const Text('صورة الإيصال', style: TextStyle(fontSize: 13)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final p = await _pickImagePath(fromCamera: true);
+                        if (p != null && p.isNotEmpty) setSheet(() => imagePath = p);
+                      },
+                      icon: const Icon(Icons.photo_camera_outlined, size: 17),
+                      label: const Text('تصوير', style: TextStyle(fontSize: 13)),
+                    ),
+                  ],
+                ),
+                Text(
+                  imagePath.isEmpty ? 'صورة الإيصال اختيارية' : '✓ تم إرفاق صورة الإيصال',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: imagePath.isEmpty ? DawadiyaColors.muted : DawadiyaColors.success),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 6),
+                  Text(error!,
+                      style: const TextStyle(color: DawadiyaColors.danger, fontSize: 13)),
+                ],
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final amt = double.tryParse(
+                        amountCtrl.text.trim().replaceAll(',', '.'));
+                    final ref = refCtrl.text.trim();
+                    if (amt == null || amt <= 0) {
+                      setSheet(() => error = 'أدخل مبلغاً صحيحاً.');
+                      return;
+                    }
+                    if (ref.length < 3) {
+                      setSheet(() => error = 'رقم العملية إجباري.');
+                      return;
+                    }
+                    final dup = _store.depositSubmissions.any((d) =>
+                        d.status != 'مرفوض' &&
+                        d.receiptLabel.trim().toLowerCase() == ref.toLowerCase());
+                    if (dup) {
+                      setSheet(() => error = 'رقم العملية هذا مُرسل مسبقاً.');
+                      return;
+                    }
+                    final sub = DepositReceiptSubmission(
+                      id: DateTime.now().microsecondsSinceEpoch.toString(),
+                      clientId: meter.id,
+                      clientName: meter.clientName,
+                      meterNumber: meter.meterNumber,
+                      phone: meter.phone,
+                      channel: method['name']!,
+                      amount: double.parse(amt.toStringAsFixed(2)),
+                      receiptLabel: ref,
+                      receiptImagePath: imagePath,
+                      timestamp: formatFullTimestamp(DateTime.now()),
+                      forMonth: forMonth,
+                    );
+                    _store.depositSubmissions.insert(0, sub);
+                    _sync?.submitDeposit(sub);
+                    _addLog(
+                      category: 'general',
+                      monthKey: _selectedMonthFilter,
+                      title: 'طلب شحن محفظة (${method['name']}) — ${meter.clientName}',
+                      details:
+                          'العميل ${meter.clientName} (عداد ${meter.meterNumber}) طلب شحن '
+                          '${amt.toStringAsFixed(2)} ر.ي عبر ${method['name']} برقم العملية $ref'
+                          '${imagePath.isEmpty ? '' : ' مع صورة الإيصال'} — بانتظار اعتماد المسؤول.',
+                      actor: meter.clientName,
+                    );
+                    meter.addNotification(
+                        forMonth.isEmpty ? 'تم استلام طلب الشحن' : 'تم استلام طلب السداد',
+                        forMonth.isEmpty
+                            ? 'طلبك بشحن ${amt.toStringAsFixed(2)} ر.ي قيد المراجعة، وسيصلك إشعار بعد تحقق المسؤول.'
+                            : 'تحويلك ${amt.toStringAsFixed(2)} ر.ي لفاتورة $forMonth قيد المراجعة، '
+                                'ولما يعتمده المسؤول تتسدد الفاتورة ويوصلك إشعار.');
+                    await _saveStore();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _showSnack(forMonth.isEmpty
+                        ? 'تم إرسال طلب الشحن للمسؤول.'
+                        : 'تم إرسال التحويل للمسؤول، وبتتسدد الفاتورة بعد اعتماده.');
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.send, size: 18),
+                  label: const Text('إرسال للمسؤول'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

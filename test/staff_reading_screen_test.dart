@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:water_system_app/staff_reading_screen.dart';
+import 'package:water_system_app/pages/staff_reading_screen.dart';
 
 Widget _wrap(Widget child) => MaterialApp(home: child);
 
