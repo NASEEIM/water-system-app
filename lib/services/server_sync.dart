@@ -10,6 +10,7 @@
 //   بدون أن تتكرر.
 // - كل 30 ثانية يجلب التطبيق ما تغيّر من السيرفر (من الأجهزة الثانية).
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -263,6 +264,14 @@ class ServerSync {
       // إعدادات تالفة: نبدأ من جديد مربوطين بالسيرفر الأساسي
       enabled = true;
       baseUrl = kDefaultServerUrl;
+    }
+    // نسخة الكمبيوتر: نفس السيرفر اللي فتح الصفحة (لو انفتحت من دومين ثاني يشتغل برضو)
+    if (kIsWeb) {
+      final origin = Uri.base.origin;
+      if (origin.startsWith('https://') && origin != baseUrl.replaceAll(RegExp(r'/+$'), '')) {
+        baseUrl = origin;
+        api = DawadiyaApiClient(baseUrl, token: api.token);
+      }
     }
     // الانتقال لدومين المشروع: نفس السيرفر ونفس البيانات، فالجلسة تبقى
     if (baseUrl.replaceAll(RegExp(r'/+$'), '') == kRunbotsServerUrl) {

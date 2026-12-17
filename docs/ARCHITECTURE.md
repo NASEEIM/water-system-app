@@ -50,6 +50,14 @@ lib/
 
 **كيف تشتغل الشاشات القديمة:** كل ملف في `screen/` هو `extension` على حالة التطبيق الرئيسية، يعني يشارك نفس البيانات (`_store`، `_session`، `_sync`). أي ملف جديد يُضاف بسطر `part` في `main.dart`.
 
+## نسخة الكمبيوتر (المتصفح)
+
+- الرابط: `https://app.aldawadiya.org/web/` — السيرفر نفسه يقدّمها (`server/lib/src/web_static.dart`).
+- تنبني في GitHub داخل صورة السيرفر (`flutter build web --base-href /web/`)، وتنفحص في متصفح حقيقي (`tool/web_smoke.mjs`).
+- `lib/platform/platform_utils.dart`: `fileExists` و`isWideScreen` و`WideCenter` وتنزيل الملفات في المتصفح.
+- الشاشة العريضة: قائمة جانبية بدل الشريط السفلي، والعدادات أعمدة، والصفحات في الوسط.
+- في المتصفح ما فيه: البصمة، تحديث APK، إرفاق الصور، الإشعارات المحلية (كلها تختفي بهدوء).
+
 ## الحسابات المشتركة `packages/dawadiya_core/lib/src/`
 
 | الملف | المحتوى |

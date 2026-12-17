@@ -34,6 +34,7 @@ part 'api_wallet.dart';
 part 'api_cash.dart';
 part 'api_push.dart';
 part 'api_broadcast.dart';
+part 'web_static.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -238,6 +239,8 @@ class DawadiyaApi {
       ..post('/api/assistant/guest', _assistantGuest)
       ..get('/api/app/latest', _appLatest)
       ..get('/download', _downloadPage)
+      ..get('/web', (Request _) => Response.found('/web/'))
+      ..get('/web/<rest|.*>', _webFile)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
       ..get('/api/releases', _guard(_listReleases))

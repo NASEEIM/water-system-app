@@ -12,5 +12,7 @@ COPY --from=build /runtime/ /
 COPY --from=build /app/server.exe /app/server
 # نسخة من إعدادات السيرفر عشان تنسحب مع الصورة (docker cp) بدل اللصق اليدوي
 COPY deploy/docker-compose.yml /deploy/docker-compose.yml
+# نسخة الكمبيوتر (تنبني في GitHub قبل الصورة)
+COPY build/web /app/web
 EXPOSE 8080
 CMD ["/app/server"]

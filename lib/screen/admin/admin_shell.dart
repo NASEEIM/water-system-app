@@ -79,7 +79,7 @@ extension _AdminShellPart on _DawadiyaControllerScreenState {
                       child: content,
                     )
                   : Container(
-                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 92),
+                  margin: EdgeInsets.fromLTRB(8, 0, 8, isWideScreen(context) ? 16 : 92),
                   decoration: BoxDecoration(
                     color: DawadiyaColors.panel,
                     borderRadius: BorderRadius.circular(24),

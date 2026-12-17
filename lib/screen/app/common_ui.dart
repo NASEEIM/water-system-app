@@ -7,6 +7,11 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
   String _appVersionLabel() => _appVersion.isEmpty ? '…' : _appVersion;
 
   Future<String?> _pickImagePath({bool fromCamera = false}) async {
+    // نسخة الكمبيوتر: الصور تنرفع من تطبيق الجوال (تنحفظ على الجهاز نفسه)
+    if (kIsWeb) {
+      _showSnack('إرفاق الصور من تطبيق الجوال.', isError: true);
+      return null;
+    }
     try {
       final XFile? picked = await _imagePicker.pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
@@ -24,8 +29,7 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
   }
 
   void _openFullImagePreview(String title, String imagePath) {
-    final file = File(imagePath);
-    final exists = imagePath.trim().isNotEmpty && file.existsSync();
+    final exists = fileExists(imagePath);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -40,7 +44,7 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(10),
                     child: Image.file(
-                      file,
+                      File(imagePath),
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => const Padding(
                         padding: EdgeInsets.all(20),
@@ -89,8 +93,7 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
         runSpacing: 8,
         children: List.generate(imagePaths.length, (idx) {
           final path = imagePaths[idx];
-          final file = File(path);
-          final exists = path.trim().isNotEmpty && file.existsSync();
+          final exists = fileExists(path);
           return Stack(
             children: [
               InkWell(
@@ -107,7 +110,7 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
                       ? ClipRRect(
                           borderRadius: BorderRadius.circular(9),
                           child: Image.file(
-                            file,
+                            File(path),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => Icon(
                               Icons.broken_image_outlined,

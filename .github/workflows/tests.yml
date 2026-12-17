@@ -21,3 +21,25 @@ jobs:
       - run: flutter pub get
       - name: Run scenario tests
         run: flutter test --reporter expanded
+
+  web-build:
+    # نسخة الكمبيوتر لازم تنبني بدون أخطاء
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - name: Build web
+        run: flutter build web --release --base-href /web/ --pwa-strategy=none --no-web-resources-cdn
+      - name: Smoke test in a real browser
+        run: |
+          mkdir -p /tmp/site && cp -r build/web /tmp/site/web
+          (cd /tmp/site && python3 -m http.server 8000 >/dev/null 2>&1 &)
+          cd /tmp && npm init -y >/dev/null && npm i puppeteer-core@23 >/dev/null 2>&1
+          cp $GITHUB_WORKSPACE/tool/web_smoke.mjs /tmp/web_smoke.mjs
+          node /tmp/web_smoke.mjs http://127.0.0.1:8000/web/

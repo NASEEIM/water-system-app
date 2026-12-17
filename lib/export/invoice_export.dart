@@ -6,6 +6,8 @@
 //   * PDF: نضع نفس الصورة داخل صفحة A4، فيطابق الملف الفاتورة تماماً
 //     دون الحاجة لخطوط عربية داخل ملف الـ PDF.
 
+import '../platform/platform_utils.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -66,6 +68,10 @@ class InvoiceExporter {
     required String mimeType,
     String? text,
   }) async {
+    if (kIsWeb) {
+      downloadInBrowser(bytes, fileName, mimeType);
+      return;
+    }
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/$fileName');
     await file.writeAsBytes(bytes, flush: true);

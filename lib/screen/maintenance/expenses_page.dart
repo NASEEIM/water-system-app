@@ -195,7 +195,7 @@ extension _ExpensesPart on _DawadiyaControllerScreenState {
               );
           Widget thumb(MaintenanceExpense e) {
             final imgs = [...e.maintenanceInvoiceImages, ...e.replacedPartsImages];
-            final path = imgs.firstWhere((p) => p.trim().isNotEmpty && File(p).existsSync(),
+            final path = imgs.firstWhere((p) => fileExists(p),
                 orElse: () => '');
             return Container(
               width: 60,

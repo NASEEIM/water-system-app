@@ -5,6 +5,8 @@ part of '../../main.dart';
 
 extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
   Future<void> _checkForUpdate() async {
+    // نسخة الكمبيوتر (المتصفح) تتحدث لحالها من السيرفر، ما فيها APK
+    if (kIsWeb) return;
     final sync = _sync;
     if (sync == null || !sync.enabled) return;
     final u = _updater?.baseUrl == sync.baseUrl ? _updater! : AppUpdater(sync.baseUrl);

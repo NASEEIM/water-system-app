@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:dawadiya_core/api_client.dart' show ApiResponse;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -25,6 +26,7 @@ import 'services/secure_store.dart';
 import 'services/push_service.dart';
 import 'services/server_sync.dart';
 import 'state/app_state.dart';
+import 'platform/platform_utils.dart';
 import 'services/device_identity.dart';
 import 'services/app_update.dart';
 import 'pages/assistant_screen.dart';
@@ -553,7 +555,11 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
             ),
             Expanded(
               child: _session == null
-                  ? _buildLoginScaffold()
+                  // نسخة الكمبيوتر: نموذج الدخول في الوسط بعرض مناسب
+                  ? ColoredBox(
+                      color: DawadiyaColors.navy,
+                      child: WideCenter(maxWidth: 560, child: _buildLoginScaffold()),
+                    )
                   : _buildMainScaffold(),
             ),
           ],
