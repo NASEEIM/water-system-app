@@ -214,6 +214,7 @@ class DawadiyaApi {
       ..get('/api/demo/status', _guard(_demoStatus))
       ..post('/api/sessions/revoke', _guard(_revokeSession))
       ..post('/api/sessions/revoke-others', _guard(_revokeOtherSessions))
+      ..post('/api/sessions/idle', _guard(_setSessionIdle))
       ..get('/api/changes', _guard(_changes))
       ..get('/api/announcements', _guard(_announcements))
       ..get('/api/approvals', _guard(_approvals))
@@ -262,14 +263,23 @@ class DawadiyaApi {
       if (!auth.startsWith('Bearer ')) throw ApiError(401, 'يجب تسجيل الدخول.');
       final claims = signer.verify(auth.substring(7).trim());
       if (claims == null) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
+      final idle = await _sessionIdleDays();
       final s = await pool.execute(
         Sql.named('''
-          SELECT last_seen < now() - interval '1 minute', must_change FROM sessions
+          SELECT last_seen < now() - interval '1 minute', must_change,
+                 (@idle > 0 AND last_seen < now() - make_interval(days => @idle))
+          FROM sessions
           WHERE id = @id AND NOT revoked AND expires_at > now()
         '''),
-        parameters: {'id': claims.sessionId},
+        parameters: {'id': claims.sessionId, 'idle': idle},
       );
       if (s.isEmpty) throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
+      // جلسة خاملة أطول من المدة اللي حددها المالك: تنقفل
+      if (s.first[2] == true) {
+        await pool.execute(Sql.named('UPDATE sessions SET revoked = true WHERE id = @id'),
+            parameters: {'id': claims.sessionId});
+        throw ApiError(401, 'انتهت الجلسة، سجّل الدخول من جديد.');
+      }
       if (s.first[0] == true) {
         await pool.execute(
           Sql.named('UPDATE sessions SET last_seen = now() WHERE id = @id'),

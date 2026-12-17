@@ -164,10 +164,20 @@ void main() {
     expect((j['failures'] as List).isNotEmpty, isTrue);
     expect((j['sessions'] as List).cast<Map>().where((x) => x['current'] == true).length, 1);
 
-    // العميل ما يشوف الجلسات
+    // العميل على كلمة مؤقتة ما يوصل للجلسات لين يغيّرها
     final cl = await login({'type': 'client', 'meterNumber': '1001', 'clientName': 'محمد',
         'password': '1111'}).catchError((_) => '');
     if (cl.isNotEmpty) expect((await call('GET', '/api/sessions', token: cl)).$1, 403);
+
+    // إنهاء الخامل تلقائياً: المالك بس، وبمدد محددة
+    (s, j) = await call('POST', '/api/sessions/idle', token: owner, body: {'days': 30});
+    expect(s, 200, reason: '$j');
+    expect(j['idleDays'], 30);
+    expect((await call('POST', '/api/sessions/idle', token: owner, body: {'days': 3})).$1, 400);
+    (s, j) = await call('GET', '/api/sessions', token: owner);
+    expect(j['idleDays'], 30);
+    expect((j['sessions'] as List).cast<Map>().every((x) => x.containsKey('online')), isTrue);
+    await call('POST', '/api/sessions/idle', token: owner, body: {'days': 0});
 
     // الموظف ما ينهي جلسة المالك، والمالك ينهي جلسة الموظف
     final ownerSid = (j['sessions'] as List).cast<Map>().firstWhere((x) => x['current'] == true)['id'];

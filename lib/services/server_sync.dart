@@ -10,6 +10,7 @@
 //   بدون أن تتكرر.
 // - كل 30 ثانية يجلب التطبيق ما تغيّر من السيرفر (من الأجهزة الثانية).
 
+import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -344,6 +345,17 @@ class ServerSync {
   // ---------------------------------------------------------------- login
 
   /// يرجع null عند النجاح، أو رسالة الخطأ. offline=true لما ما فيه اتصال.
+  static String? _ver;
+  static Future<String> _appVersion() async {
+    if (_ver != null) return _ver!;
+    try {
+      _ver = (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      _ver = '';
+    }
+    return _ver!;
+  }
+
   Future<({String? error, bool offline})> login({
     required String type,
     required String password,
@@ -362,6 +374,7 @@ class ServerSync {
       deviceId: await DeviceIdentity.id(),
       deviceLabel: await DeviceIdentity.label(),
       trustToken: trustTokens[_trustKey(type, username, meterNumber)] ?? '',
+      appVersion: await _appVersion(),
     );
     if (r.isNetworkError) {
       online = false;

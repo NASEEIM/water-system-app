@@ -343,12 +343,15 @@ extension AuthApi on DawadiyaApi {
       await tx.execute(
         Sql.named('''
           INSERT INTO sessions (id, username, role, expires_at, device_id, device_label, display_name, ip,
-            must_change)
-          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip, @mc)
+            must_change, app_version, country, city)
+          VALUES (@id, @u, @r, @e::timestamptz, @d, @dl, @dn, @ip, @mc, @av, @cc, @ct)
         '''),
         parameters: {
           'id': sid, 'u': username, 'r': role, 'e': exp.toIso8601String(),
           'd': deviceId, 'dl': deviceLabel, 'dn': _clip(displayName, 80), 'ip': ip,
+          'av': _clip(b['appVersion'], 20),
+          'cc': _clip(req.headers['cf-ipcountry'], 4),
+          'ct': _clip(_decodeCity(req.headers['cf-ipcity']), 40),
           'mc': meter != null && !meter.passwordChanged,
         },
       );
@@ -434,29 +437,35 @@ extension AuthApi on DawadiyaApi {
   // --------------------------------------------------------------- sessions
 
   /// المالك يشوف جلسات المالك والمسؤولين والموظفين، والمسؤول يشوف جلساته
-  /// وجلسات الموظفين، والموظف جلساته.
+  /// وجلسات الموظفين، والموظف والعميل جلساتهم بس.
   Future<Response> _listSessions(Request req, TokenClaims c) async {
-    if (c.isClient) throw ApiError(403, 'غير مسموح.');
     final where = c.isOwner
         ? "role IN ('owner','admin','staff')"
         : c.isAdmin
             ? "((role = 'admin' AND username = @u) OR role = 'staff')"
-            : "(role = 'staff' AND username = @u)";
+            : "(role = @r AND username = @u)";
+    final idle = await _sessionIdleDays();
     final rows = await pool.execute(
       Sql.named('''
         SELECT id, username, role, display_name, device_id, device_label,
-               created_at, last_seen
+               created_at, last_seen, app_version, country, city,
+               last_seen > now() - interval '3 minutes'
         FROM sessions WHERE NOT revoked AND expires_at > now() AND $where
-        ORDER BY last_seen DESC LIMIT 100
+          AND (@idle = 0 OR last_seen > now() - make_interval(days => @idle))
+        ORDER BY last_seen DESC LIMIT 150
       '''),
-      parameters: c.isOwner ? null : {'u': c.username},
+      parameters: {
+        'idle': idle,
+        if (!c.isOwner) 'u': c.username,
+        if (!c.isAdmin) 'r': c.role,
+      },
     );
     final failures = <Map<String, dynamic>>[];
     if (c.isAdmin) {
       final fw = c.isOwner ? "kind IN ('admin','staff')" : "kind = 'staff'";
       final f = await pool.execute('''
         SELECT at, kind, account, known, device_label FROM login_failures
-        WHERE $fw AND at > now() - interval '7 days' ORDER BY at DESC LIMIT 30
+        WHERE $fw AND at > now() - interval '7 days' ORDER BY at DESC LIMIT 200
       ''');
       for (final x in f) {
         failures.add({
@@ -467,6 +476,7 @@ extension AuthApi on DawadiyaApi {
     }
     return _json({
       'ok': true,
+      'idleDays': idle,
       'sessions': [
         for (final r in rows)
           {
@@ -474,11 +484,49 @@ extension AuthApi on DawadiyaApi {
             'deviceId': r[4], 'device': r[5],
             'createdAt': (r[6] as DateTime).toUtc().toIso8601String(),
             'lastSeen': (r[7] as DateTime).toUtc().toIso8601String(),
+            'appVersion': r[8], 'country': r[9], 'city': r[10],
+            'online': r[11] == true,
             'current': r[0] == c.sessionId,
           }
       ],
       'failures': failures,
     });
+  }
+
+  // إنهاء الجلسات الخاملة تلقائياً (يختار المدة المالك). محفوظة في ops_state
+  int _idleDaysCache = 0;
+  DateTime _idleDaysAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<int> _sessionIdleDays() async {
+    if (DateTime.now().difference(_idleDaysAt) < const Duration(seconds: 60)) return _idleDaysCache;
+    try {
+      final r = await pool.execute(
+          Sql.named('SELECT value FROM ops_state WHERE key = @k'), parameters: {'k': 'session_idle_days'});
+      _idleDaysCache = r.isEmpty ? 0 : (int.tryParse('${r.first[0]}') ?? 0);
+    } catch (_) {
+      _idleDaysCache = 0;
+    }
+    _idleDaysAt = DateTime.now();
+    return _idleDaysCache;
+  }
+
+  Future<Response> _setSessionIdle(Request req, TokenClaims c) async {
+    if (!c.isOwner) throw ApiError(403, 'للمالك فقط.');
+    final b = await _body(req);
+    final days = (b['days'] as num?)?.toInt() ?? -1;
+    if (!const [0, 7, 30, 90, 365].contains(days)) throw ApiError(400, 'مدة غير صالحة.');
+    await pool.runTx((tx) async {
+      await tx.execute(
+        Sql.named('INSERT INTO ops_state (key, value) VALUES (@k, @v) '
+            'ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value'),
+        parameters: {'k': 'session_idle_days', 'v': '$days'},
+      );
+      await appendEvent(tx,
+          actor: c.actorLabel, role: c.role, type: 'session_idle', payload: {'days': days});
+    });
+    _idleDaysCache = days;
+    _idleDaysAt = DateTime.now();
+    return _json({'ok': true, 'idleDays': days});
   }
 
   Future<Response> _revokeSession(Request req, TokenClaims c) async {
@@ -557,3 +605,12 @@ extension AuthApi on DawadiyaApi {
 
 /// رد الدخول لما الحساب عنده رمز تحقق والجوال غير موثّق (التطبيق يطلب الرمز ويعيد)
 const kNeedPinMessage = 'رمز التحقق مطلوب.';
+
+String _decodeCity(String? v) {
+  if (v == null || v.isEmpty) return '';
+  try {
+    return Uri.decodeComponent(v);
+  } catch (_) {
+    return v;
+  }
+}

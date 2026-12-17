@@ -24,9 +24,11 @@ import 'logic/meter_import.dart';
 import 'services/secure_store.dart';
 import 'services/push_service.dart';
 import 'services/server_sync.dart';
+import 'state/app_state.dart';
 import 'services/device_identity.dart';
 import 'services/app_update.dart';
 import 'pages/assistant_screen.dart';
+import 'pages/devices_page.dart';
 import 'services/biometric_login.dart';
 import 'export/excel_export.dart';
 import 'package:file_picker/file_picker.dart';
@@ -37,6 +39,8 @@ import 'pages/guest_assistant_screen.dart';
 
 
 export 'package:dawadiya_core/dawadiya_core.dart';
+
+export 'state/app_state.dart' show AppState, SessionInfo, UserRoleType;
 
 part 'screen/admin/admin_settings.dart';
 part 'screen/admin/admin_shell.dart';
@@ -328,31 +332,6 @@ class RoyalBackground extends StatelessWidget {
   }
 }
 
-enum UserRoleType { none, admin, staff, client }
-
-class SessionInfo {
-  final UserRoleType role;
-  final String displayName;
-  final String username;
-  final String sessionId;
-  final StaffAccount? staffAccount;
-  final MeterRecord? clientMeter;
-  // للمسؤول: null = المالك، وإلا حساب المسؤول
-  final AdminAccount? adminAccount;
-
-  const SessionInfo({
-    required this.role,
-    required this.displayName,
-    required this.username,
-    this.sessionId = '',
-    this.staffAccount,
-    this.clientMeter,
-    this.adminAccount,
-  });
-
-  bool get isOwner => role == UserRoleType.admin && adminAccount == null;
-}
-
 class DawadiyaControllerScreen extends StatefulWidget {
   const DawadiyaControllerScreen({super.key});
 
@@ -379,9 +358,13 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     }
   }
 
-  DawadiyaStore _store = DawadiyaStore();
+  // البيانات المشتركة عند مدير البيانات (AppState)، والأسماء القديمة توصل لها
+  final AppState _app = AppState.I;
+  DawadiyaStore get _store => _app.store;
+  set _store(DawadiyaStore v) => _app.store = v;
+  SessionInfo? get _session => _app.session;
+  set _session(SessionInfo? v) => _app.session = v;
   bool _loading = true;
-  SessionInfo? _session;
   Timer? _lockTicker;
   DateTime? _lastBackPressAt;
   MeterRecord? _focusedMeter;
@@ -431,7 +414,8 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   String _adminActiveModule = 'dashboard';
 
   // الربط بالسيرفر (اختياري): null حتى يجهز
-  ServerSync? _sync;
+  ServerSync? get _sync => _app.sync;
+  set _sync(ServerSync? v) => _app.sync = v;
   AppUpdater? _updater;
   String _appVersion = '';
   bool _netChecked = false;
@@ -486,36 +470,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   /// بعد جلب بيانات السيرفر تُستبدل كائنات العدادات والحسابات بنسخ جديدة،
   /// فنربط الجلسة والعداد المفتوح بالنسخ الجديدة حتى تظهر التحديثات.
   void _refreshSyncedReferences() {
-    final s = _session;
-    if (s != null) {
-      MeterRecord? meter;
-      if (s.clientMeter != null) {
-        for (final m in _store.meters) {
-          if (m.id == s.clientMeter!.id) meter = m;
-        }
-      }
-      StaffAccount? staff;
-      if (s.staffAccount != null) {
-        for (final st in _store.staffAccounts) {
-          if (st.username == s.staffAccount!.username) staff = st;
-        }
-      }
-      AdminAccount? admin;
-      if (s.adminAccount != null) {
-        for (final a in _store.adminAccounts) {
-          if (a.id == s.adminAccount!.id) admin = a;
-        }
-      }
-      _session = SessionInfo(
-        role: s.role,
-        displayName: s.displayName,
-        username: s.username,
-        sessionId: s.sessionId,
-        staffAccount: staff ?? s.staffAccount,
-        clientMeter: meter ?? s.clientMeter,
-        adminAccount: admin ?? s.adminAccount,
-      );
-    }
+    _app.refreshSessionReferences();
     final f = _focusedMeter;
     if (f != null) {
       for (final m in _store.meters) {
@@ -531,6 +486,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _app.saveHook = ({bool persistOnly = false}) => _saveStore(persistOnly: persistOnly);
+    _app.toastHook = (msg, {bool isError = false}) => _showSnack(msg, isError: isError);
+    _app.addListener(_onAppStateChanged);
     _loadStore().then((_) => _initServerSync());
     PackageInfo.fromPlatform().then((i) {
       if (mounted) setState(() => _appVersion = i.version);
@@ -549,12 +507,18 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _app.removeListener(_onAppStateChanged);
     _lockTicker?.cancel();
     _sync?.dispose();
     _clientNameCtrl.dispose();
     _meterNumCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  /// صفحة مستقلة غيّرت البيانات: نعيد الرسم
+  void _onAppStateChanged() {
+    if (mounted) setState(() {});
   }
 
   final ImagePicker _imagePicker = ImagePicker();
