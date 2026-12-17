@@ -48,7 +48,7 @@ class _MessagesPageState extends State<MessagesPage> {
   List<String> get _zones {
     final s = <String>{};
     for (final m in _store.meters) {
-      if (!m.isArchived && m.zoneName.trim().isNotEmpty) s.add(m.zoneName.trim());
+      if (m.zoneName.trim().isNotEmpty) s.add(m.zoneName.trim());
     }
     return s.toList()..sort();
   }
@@ -56,15 +56,15 @@ class _MessagesPageState extends State<MessagesPage> {
   List<String> _squares(String? zone) {
     final s = <String>{};
     for (final m in _store.meters) {
-      if (!m.isArchived && m.zoneName.trim() == (zone ?? '') && m.squareName.trim().isNotEmpty) {
+      if (m.zoneName.trim() == (zone ?? '') && m.squareName.trim().isNotEmpty) {
         s.add(m.squareName.trim());
       }
     }
     return s.toList()..sort();
   }
 
+  // تشمل المؤرشفين (الرسائل الجماعية توصل للكل)
   int get _targetCount => _store.meters.where((m) {
-        if (m.isArchived) return false;
         return switch (_audience) {
           'zone' => m.zoneName.trim() == (_zone ?? ''),
           'square' => m.zoneName.trim() == (_zone ?? '') && m.squareName.trim() == (_square ?? ''),

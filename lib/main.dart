@@ -458,6 +458,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     };
     await sync.load();
     _sync = sync;
+    _restoreSavedSession(sync);
     if (sync.loggedIn) {
       sync.pull();
     } else if (sync.enabled) {
@@ -469,6 +470,42 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   }
 
   bool get _serverMode => _sync?.enabled == true;
+
+  /// العميل والموظف يبقون داخلين بعد قفل التطبيق (مثل واتساب) لين يسجلون خروج
+  /// أو تنتهي جلستهم في السيرفر (30 يوم). المسؤول والمالك يدخلون كل مرة.
+  void _restoreSavedSession(ServerSync sync) {
+    if (_session != null || !sync.loggedIn) return;
+    SessionInfo? s;
+    if (sync.role == 'client' && sync.clientMeterId != null) {
+      for (final m in _store.meters) {
+        if (m.id == sync.clientMeterId && m.passwordChanged) {
+          s = SessionInfo(
+            role: UserRoleType.client,
+            displayName: m.clientName,
+            username: m.meterUsername,
+            clientMeter: m,
+          );
+        }
+      }
+    } else if (sync.role == 'staff' && sync.username.isNotEmpty) {
+      for (final st in _store.staffAccounts) {
+        if (st.isActive && st.username.trim() == sync.username.trim()) {
+          s = SessionInfo(
+            role: UserRoleType.staff,
+            displayName: st.name.trim().isNotEmpty ? st.name.trim() : st.username.trim(),
+            username: st.username.trim(),
+            staffAccount: st,
+          );
+        }
+      }
+    }
+    if (s == null || !mounted) return;
+    setState(() {
+      _session = s;
+      _focusedMeter = null;
+      _navIndex = 0;
+    });
+  }
 
   /// بعد جلب بيانات السيرفر تُستبدل كائنات العدادات والحسابات بنسخ جديدة،
   /// فنربط الجلسة والعداد المفتوح بالنسخ الجديدة حتى تظهر التحديثات.
