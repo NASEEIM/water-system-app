@@ -75,6 +75,10 @@ void main() {
     expect(r.ok, isTrue, reason: r.error);
     expect(sent.last['to'][0]['email'], 'salem@example.com');
     expect(sent.last['replyTo']['email'], 'support@test.local');
+    // صيغة زر «نسخ الرمز» في جيميل: الرمز في العنوان وأول سطر في النص
+    final sentCode = RegExp(r'(\d{6})').firstMatch('${sent.last['subject']}')!.group(1);
+    expect('${sent.last['subject']}', startsWith('Verification code: $sentCode'));
+    expect('${sent.last['textContent']}', startsWith('Your verification code is $sentCode.'));
     final code = lastCode();
     r = await c.command('email_verify', {'code': code == '111111' ? '222222' : '111111'}, opId: 'op-email-3');
     expect(r.ok, isFalse);

@@ -24,15 +24,16 @@ extension _ClientLoginPart on _DawadiyaControllerScreenState {
     }
     _lastLoginPassword = p;
 
-    MeterRecord? matchedMeter;
-    for (final m in _store.meters) {
-      if (m.meterNumber.trim() == mNum &&
-          normalizeArabicName(m.clientName) == normalizeArabicName(cName) &&
-          PasswordSecurityUtil.verifyPassword(p, m.password)) {
-        matchedMeter = m;
-        break;
+    final matchedMeter = await _matchAfterLogin<MeterRecord>(() {
+      for (final m in _store.meters) {
+        if (m.meterNumber.trim() == mNum &&
+            normalizeArabicName(m.clientName) == normalizeArabicName(cName) &&
+            PasswordSecurityUtil.verifyPassword(p, m.password)) {
+          return m;
+        }
       }
-    }
+      return null;
+    });
 
     if (matchedMeter == null) {
       await _recordFailedAttempt('عميل: $cName / $mNum', key: 'c:$mNum');

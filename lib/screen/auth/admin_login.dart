@@ -250,6 +250,21 @@ extension _AdminLoginPart on _DawadiyaControllerScreenState {
                                 }))) {
                           return;
                         }
+                        // البيانات المحفوظة قديمة (كلمة تغيّرت من جهاز ثاني): ننتظر التحديث
+                        if (_sync?.hasLoginPull == true) await _matchAfterLogin<bool>(() {
+                          if (u == _store.adminUsername.trim() &&
+                              PasswordSecurityUtil.verifyPassword(p, _store.adminPassword)) {
+                            return true;
+                          }
+                          for (final a in _store.adminAccounts) {
+                            if (a.isActive &&
+                                a.username.trim().toLowerCase() == u.toLowerCase() &&
+                                PasswordSecurityUtil.verifyPassword(p, a.password)) {
+                              return true;
+                            }
+                          }
+                          return null;
+                        });
                         // المالك: الحساب الأساسي. المسؤولون: من قائمة المالك.
                         AdminAccount? matchedAdmin;
                         for (final a in _store.adminAccounts) {

@@ -365,6 +365,18 @@ class ServerSync {
     return _ver!;
   }
 
+  /// السحب اللي بدأ بالخلفية بعد الدخول (لو البيانات المحفوظة طلعت قديمة ننتظره)
+  Future<void>? _loginPull;
+
+  bool get hasLoginPull => _loginPull != null;
+
+  /// يرجّع السحب الجاري بعد الدخول مرة وحدة (ويفرّغه)
+  Future<void>? takeLoginPull() {
+    final p = _loginPull;
+    _loginPull = null;
+    return p;
+  }
+
   Future<({String? error, bool offline})> login({
     required String type,
     required String password,
@@ -398,6 +410,8 @@ class ServerSync {
     mustSetPin = r.body['mustSetPin'] == true;
     final newMeter = r.body['meterId'] as String?;
     final switched = newRole != role || newMeter != clientMeterId;
+    // نفس الحساب وبياناته محفوظة على الجهاز: نفتح على طول والتحديث يكمل بالخلفية
+    final fast = !switched && getStore().meters.isNotEmpty;
     role = newRole;
     this.username = type == 'client' ? meterNumber : username;
     clientMeterId = newMeter;
@@ -409,7 +423,16 @@ class ServerSync {
       _meterSnap = {};
     }
     await _saveConfig();
-    await pull(full: true);
+    if (fast) {
+      late final Future<void> bg;
+      bg = pull(full: true).catchError((Object _) {}).whenComplete(() {
+        if (identical(_loginPull, bg)) _loginPull = null;
+      });
+      _loginPull = bg;
+    } else {
+      _loginPull = null;
+      await pull(full: true);
+    }
     _startTimer();
     return (error: null, offline: false);
   }

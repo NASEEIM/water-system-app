@@ -234,6 +234,17 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
     );
   }
 
+  /// يطابق الحساب بالبيانات المحفوظة. لو ما طابق والتحديث لسا يكمل بالخلفية
+  /// (مثلاً كلمة المرور تغيّرت من جهاز ثاني) ننتظره ونطابق مرة ثانية.
+  Future<T?> _matchAfterLogin<T>(T? Function() match) async {
+    final first = match();
+    if (first != null) return first;
+    final pending = _sync?.takeLoginPull();
+    if (pending == null) return null;
+    await pending;
+    return match();
+  }
+
   /// دخول عبر السيرفر. يرجع true إذا يكمل الدخول المحلي بعده
   /// (نجح السيرفر، أو ما فيه اتصال فنكمل بالبيانات المحفوظة على الجوال).
   Future<bool> _serverLogin({

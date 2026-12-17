@@ -145,6 +145,7 @@ class Outbound {
     required String text,
     String? meterId,
     String footer = '',
+    String? code,
   }) async {
     if (!mailEnabled) return false;
     final unsub = meterId == null ? null : unsubLink(meterId);
@@ -154,8 +155,17 @@ class Outbound {
       ..write('<div style="background:#0f2d52;color:#fff;padding:14px 18px;border-radius:12px 12px 0 0;'
           'font-weight:bold">💧 ${_esc(config.mailFromName)}</div>')
       ..write('<div style="border:1px solid #dce8f5;border-top:0;padding:18px;border-radius:0 0 12px 12px">')
-      ..write('<h3 style="margin:0 0 10px">${_esc(subject)}</h3>')
-      ..write(_esc(text).replaceAll('\n', '<br>'));
+      ..write('<h3 style="margin:0 0 10px">${_esc(subject)}</h3>');
+    if (code != null) {
+      // صيغة يتعرّف عليها جيميل ويطلع زر «نسخ الرمز» (مثل رسائل جت هب)
+      html
+        ..write('<p dir="ltr" style="margin:0 0 6px;text-align:left;color:#0f2d52">'
+            'Your verification code is ${_esc(code)}.</p>')
+        ..write('<div dir="ltr" style="margin:6px 0 14px;padding:14px;text-align:center;'
+            'background:#f2f7fd;border:1px dashed #7fb0e6;border-radius:12px;font-size:30px;'
+            'font-weight:bold;letter-spacing:6px;font-family:Consolas,monospace">${_esc(code)}</div>');
+    }
+    html.write(_esc(text).replaceAll('\n', '<br>'));
     if (footer.isNotEmpty) {
       html.write('<div style="margin-top:16px;padding:10px 12px;background:#f2f7fd;border-radius:10px;'
           'font-size:13.5px">${_esc(footer).replaceAll('\n', '<br>')}</div>');
@@ -184,7 +194,8 @@ class Outbound {
               ],
               'subject': _cut(subject, 150),
               'htmlContent': html.toString(),
-              'textContent': '$text${footer.isEmpty ? '' : '\n\n$footer'}'
+              'textContent': '${code == null ? '' : 'Your verification code is $code.\n\n'}'
+                  '$text${footer.isEmpty ? '' : '\n\n$footer'}'
                   '${unsub == null ? '' : '\n\nإلغاء الاشتراك: $unsub'}',
               if (unsub != null) 'headers': {'List-Unsubscribe': '<$unsub>'},
             }),
