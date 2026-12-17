@@ -116,6 +116,7 @@ MeterRecord reload(MeterRecord m) =>
     MeterRecord.fromJson(jsonDecode(jsonEncode(m.toJson())) as Map<String, dynamic>);
 
 void main() {
+  notificationsSnapshotTest();
   group('عدة عملاء — عدة أشهر', () {
     late MeterRecord a, b, c;
 
@@ -1022,5 +1023,17 @@ void main() {
       final all = [...m.openingPayments, ...m.monthPayments.values.expand((e) => e)];
       expect(all.any((p) => p['note'] == 'دفعة نوفمبر'), isTrue);
     });
+  });
+}
+
+// تعليم الإشعارات «مقروءة» لازم يطلع كتغيير عن لقطة المزامنة (ما يشاركها نفس الكائنات)
+void notificationsSnapshotTest() {
+  test('toJson يرجّع نسخة مستقلة من الإشعارات', () {
+    final m = newMeter('n-1', 'سالم', '901');
+    m.addNotification('تهنئة', 'جمعة مباركة');
+    final snap = m.toJson()['notifications'] as List;
+    m.markNotificationsRead();
+    expect((snap.first as Map)['read'], isNot(true));
+    expect((m.toJson()['notifications'] as List).first['read'], isTrue);
   });
 }

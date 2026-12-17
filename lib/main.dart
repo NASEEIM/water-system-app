@@ -459,6 +459,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
     await sync.load();
     _sync = sync;
     _restoreSavedSession(sync);
+    if (mounted && _loading) setState(() => _loading = false);
     if (sync.loggedIn) {
       sync.pull();
     } else if (sync.enabled) {
