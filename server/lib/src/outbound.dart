@@ -13,20 +13,23 @@ class OutboundConfig {
   final String mailFrom;
   final String mailFromName;
   final String publicUrl; // لروابط إلغاء الاشتراك
+  final String mailReplyTo; // لو العميل ضغط «رد» يوصل للدعم
   const OutboundConfig({
     this.firebaseSaFile = '',
     this.brevoApiKey = '',
     this.mailFrom = '',
     this.mailFromName = 'مشروع مياه الداودية',
     this.publicUrl = '',
+    this.mailReplyTo = '',
   });
 
   factory OutboundConfig.fromEnv(Map<String, String> env) => OutboundConfig(
         firebaseSaFile: (env['FIREBASE_SA_FILE'] ?? '').trim(),
         brevoApiKey: (env['BREVO_API_KEY'] ?? '').trim(),
-        mailFrom: (env['MAIL_FROM'] ?? 'noreply@aldawadiya.runbots.online').trim(),
+        mailFrom: (env['MAIL_FROM'] ?? 'noreply@aldawadiya.org').trim(),
         mailFromName: (env['MAIL_FROM_NAME'] ?? 'مشروع مياه الداودية').trim(),
-        publicUrl: (env['PUBLIC_URL'] ?? 'https://dawadiya.runbots.online').trim(),
+        publicUrl: (env['PUBLIC_URL'] ?? 'https://app.aldawadiya.org').trim(),
+        mailReplyTo: (env['MAIL_REPLY_TO'] ?? 'support@aldawadiya.org').trim(),
       );
 }
 
@@ -174,6 +177,8 @@ class Outbound {
             },
             body: jsonEncode({
               'sender': {'name': config.mailFromName, 'email': config.mailFrom},
+              if (config.mailReplyTo.isNotEmpty)
+                'replyTo': {'name': config.mailFromName, 'email': config.mailReplyTo},
               'to': [
                 {'email': to}
               ],
