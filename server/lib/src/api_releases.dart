@@ -333,9 +333,7 @@ extension ReleasesApi on DawadiyaApi {
     }
     return Response.ok(body, headers: {...headers, 'content-length': '$total'});
   }
-}
 
-const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'
   /// صفحة تحميل التطبيق للعملاء: زر واحد لآخر نسخة منشورة
   Future<Response> _downloadPage(Request req) async {
     final r = await pool.execute(
@@ -369,4 +367,6 @@ $btn
 <p class="v">للأندرويد فقط</p></div></body></html>''';
     return Response.ok(html, headers: {'content-type': 'text/html; charset=utf-8'});
   }
-};
+}
+
+const _knownAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
