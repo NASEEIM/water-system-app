@@ -1517,4 +1517,14 @@ void main() {
       }
     }, expectStatus: 400);
   });
+
+  test('نسخة الكمبيوتر: /web محمي من الخروج من المجلد', () async {
+    Future<int> get(String p) async =>
+        (await handler(Request('GET', Uri.parse('http://localhost$p')))).statusCode;
+    expect(await get('/web/../bin/server'), anyOf(404, 400));
+    expect(await get('/web/%2e%2e/%2e%2e/etc/passwd'), anyOf(404, 400));
+    expect(await get('/web/.env'), 404);
+    expect(await get('/web/'), anyOf(200, 404));
+    expect(await get('/web'), 302);
+  });
 }
