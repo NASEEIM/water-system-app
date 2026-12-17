@@ -10,6 +10,10 @@ on:
       - 'server/**'
       - 'packages/dawadiya_core/**'
       - 'deploy/**'
+      - 'lib/**'
+      - 'web/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
       - '.github/workflows/server_image.yml'
   workflow_dispatch:
 
@@ -20,9 +24,19 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      # نسخة الكمبيوتر: تنبني هنا وتدخل صورة السيرفر (السيرفر يقدّمها على /web/)
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+      - name: Build web app
+        run: |
+          flutter pub get
+          flutter build web --release --base-href /web/ --pwa-strategy=none --no-web-resources-cdn
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

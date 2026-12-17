@@ -21,3 +21,18 @@ jobs:
       - run: flutter pub get
       - name: Run scenario tests
         run: flutter test --reporter expanded
+
+  web-build:
+    # نسخة الكمبيوتر لازم تنبني بدون أخطاء
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - name: Build web
+        run: flutter build web --release --base-href /web/ --pwa-strategy=none --no-web-resources-cdn
