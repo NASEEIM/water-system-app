@@ -60,6 +60,7 @@ Future<void> main() async {
   final port = int.tryParse(env['PORT'] ?? '') ?? 8080;
   final server = await io.serve(handler, InternetAddress.anyIPv4, port);
   stdout.writeln('سيرفر مياه الداودية يعمل على المنفذ ${server.port}');
+  api.startBackground();
   if (ops.enabled) {
     await ops.start();
     stdout.writeln('تنبيهات تيليجرام: مفعّلة');

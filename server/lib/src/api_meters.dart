@@ -119,11 +119,15 @@ extension MetersApi on DawadiyaApi {
     // فاتورة جديدة: إشعار للعميل بالمبلغ واللي عليه
     final billAmt = m.amountForMonth(month);
     if (billAmt > 0) {
-      m.addNotification(
-          'فاتورة $month 🧾',
-          'قراءة العداد ${reading.toStringAsFixed(0)}، مبلغ الفاتورة ${billAmt.toStringAsFixed(2)} ر.ي. '
-              'عليكم الآن ${m.totalUnpaidAmount.toStringAsFixed(2)} ر.ي.'
-              '${m.invoiceWarning(month) ? ' ⚠️ عليكم إنذار فصل، نرجو السداد.' : ''}');
+      final msg = store.renderMessage('invoice', {
+        'الاسم': m.clientName,
+        'الشهر': month,
+        'القراءة': reading.toStringAsFixed(0),
+        'المبلغ': billAmt.toStringAsFixed(2),
+        'المتبقي': m.totalUnpaidAmount.toStringAsFixed(2),
+        'إنذار': m.invoiceWarning(month) ? ' ⚠️ عليكم إنذار فصل، نرجو السداد.' : '',
+      });
+      m.addNotification(msg.title, msg.body);
     }
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
@@ -163,12 +167,15 @@ extension MetersApi on DawadiyaApi {
     }
     // إشعار للعميل (يوصل جواله وبريده المؤكد)
     final dueNow = m.totalUnpaidAmount;
-    m.addNotification(
-        fromWallet ? 'تم السداد من محفظتك ✅' : 'تم استلام دفعتك ✅',
-        'سُجّلت دفعة ${amount.toStringAsFixed(2)} ر.ي. '
-            '${dueNow > 0 ? 'المتبقي عليكم: ${dueNow.toStringAsFixed(2)} ر.ي.' : 'ما عليكم شي الحين 👍'}'
-            '${m.walletBalance > 0 ? ' رصيد محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : ''}'
-            '${note.isNotEmpty ? ' ملاحظة: $note' : ''}');
+    final msg = (await _loadStore(tx)).renderMessage(fromWallet ? 'payment_wallet' : 'payment', {
+      'الاسم': m.clientName,
+      'المبلغ': amount.toStringAsFixed(2),
+      'المتبقي': dueNow.toStringAsFixed(2),
+      'حالة_الحساب': dueNow > 0 ? 'المتبقي عليكم: ${dueNow.toStringAsFixed(2)} ر.ي.' : 'ما عليكم شي الحين 👍',
+      'المحفظة': m.walletBalance > 0 ? ' رصيد محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : '',
+      'ملاحظة': note.isNotEmpty ? ' ملاحظة: $note' : '',
+    });
+    m.addNotification(msg.title, msg.body);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,
@@ -719,11 +726,12 @@ const _adminSettingKeys = {
 const _ownerSettingKeys = {
   'adminDisplayName', 'adminEmail', 'adminPhone', 'adminTwoFactorEnabled',
   'adminTwoFactorPin', 'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount',
+  'messageTemplates', 'occasions',
 };
 // تغييرها يوصل تنبيه بالقيمة القديمة والجديدة
 const _watchedSettingKeys = {
   'kuraimiAccount', 'jaibWalletAccount', 'customPaymentAccount', 'supportConfig',
-  'adminTwoFactorEnabled',
+  'adminTwoFactorEnabled', 'messageTemplates', 'occasions',
 };
 
 String _acceptPassword(String v, String current) {

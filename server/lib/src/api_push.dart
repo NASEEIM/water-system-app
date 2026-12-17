@@ -18,7 +18,7 @@ extension PushApi on DawadiyaApi {
         if (wa.isNotEmpty) '💬 واتساب الدعم: $wa',
         if (ph.isNotEmpty && ph != wa) '📞 للتواصل: $ph',
         if (wa.isEmpty && ph.isEmpty) 'للتواصل: من «الدعم الفني» داخل التطبيق',
-        'هذا البريد للإرسال فقط، الرد عليه ما يوصل.',
+        '✉️ للاستفسار: رد على هذا البريد، أو راسلنا على support@aldawadiya.org',
       ].join('\n');
     } catch (_) {
       return '';

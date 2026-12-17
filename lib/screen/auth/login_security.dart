@@ -202,10 +202,10 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
               },
             ),
           ],
-          if (!isClient)
+          if (!isClient || (_sync?.loggedIn ?? false))
             SettingsTile(
               icon: Icons.devices,
-              title: 'الجلسات',
+              title: 'الأجهزة',
               subtitle: 'الجوالات المسجّل دخولها بحسابك',
               onTap: _openSessionsPage,
             ),

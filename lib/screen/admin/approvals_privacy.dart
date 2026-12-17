@@ -216,7 +216,7 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
             _biometricTile(setLocal),
             SettingsTile(
               icon: Icons.devices,
-              title: 'الجلسات',
+              title: 'الأجهزة',
               subtitle: 'الجوالات المسجّل دخولها بحسابك الآن',
               onTap: _openSessionsPage,
             ),
@@ -229,7 +229,7 @@ extension _ApprovalsPrivacyPart on _DawadiyaControllerScreenState {
           _pinTile(_session!, setLocal),
           SettingsTile(
             icon: Icons.devices,
-            title: 'الجلسات',
+            title: 'الأجهزة',
             subtitle: 'الجوالات المسجّل دخولها الآن',
             onTap: _openSessionsPage,
           ),

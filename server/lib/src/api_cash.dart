@@ -81,10 +81,15 @@ extension CashApi on DawadiyaApi {
         ? ' منها ${(amount - extra).toStringAsFixed(2)} سداد، و${extra.toStringAsFixed(2)} '
             'زيادة أُضيفت لمحفظتك (رصيدك الآن ${m.walletBalance.toStringAsFixed(2)}).'
         : '';
-    m.addNotification('استلام مبلغ 💵',
-        'استلم المحصّل $who منك ${amount.toStringAsFixed(2)} ر.ي نقداً$split '
-            '(رقم العملية: ${id.substring(4, 12).toUpperCase()}). احتفظ بهذا الإشعار.'
-            '${note.isNotEmpty ? ' ملاحظة: $note' : ''}');
+    final msg = (await _loadStore(tx)).renderMessage('cash', {
+      'الاسم': m.clientName,
+      'المحصل': who,
+      'المبلغ': amount.toStringAsFixed(2),
+      'التوزيع': split,
+      'رقم_العملية': id.substring(4, 12).toUpperCase(),
+      'ملاحظة': note.isNotEmpty ? ' ملاحظة: $note' : '',
+    });
+    m.addNotification(msg.title, msg.body);
     final ev = await appendEvent(tx,
         actor: c.actorLabel,
         role: c.role,

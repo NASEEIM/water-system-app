@@ -125,6 +125,53 @@ void main() {
     await client('Rk7#mq29');
   });
 
+  test('قوالب الرسائل وعبارة المناسبة تطبق على السداد الجديد', () async {
+    final today = DateTime.now();
+    String d(DateTime x) => '${x.year}-${x.month.toString().padLeft(2, '0')}-${x.day.toString().padLeft(2, '0')}';
+    final tpl = jsonEncode({
+      'payment': {'title': 'شكراً {الاسم}', 'body': 'وصلتنا دفعتك {المبلغ} ر.ي. {حالة_الحساب}'}
+    });
+    final occ = jsonEncode([
+      {'id': 'o1', 'name': 'العيد', 'text': 'عيدكم مبارك 🎉', 'start': d(today), 'end': d(today)}
+    ]);
+    await pool.execute(Sql.named(
+        "UPDATE store_settings SET doc = jsonb_set(jsonb_set(doc, '{messageTemplates}', @t::jsonb), '{occasions}', @o::jsonb) WHERE id = 1"),
+        parameters: {'t': tpl, 'o': occ});
+    final admin = DawadiyaApiClient('$base/');
+    expect((await admin.login(type: 'admin', username: 'admin', password: '1234')).ok, isTrue);
+    final r = await admin.command('pay', {'meterId': 'M-mail-1', 'amount': 5}, opId: 'op-tpl-pay-1');
+    expect(r.ok, isTrue, reason: r.error);
+    final n = (((r.body['meter'] as Map)['doc'] as Map)['notifications'] as List).first as Map;
+    expect(n['title'], 'شكراً سالم');
+    expect('${n['body']}', startsWith('عيدكم مبارك 🎉'));
+    expect('${n['body']}', contains('وصلتنا دفعتك 5.00 ر.ي.'));
+  });
+
+  test('رسالة جماعية: إشعار التطبيق والبريد حسب الاختيار', () async {
+    final admin = DawadiyaApiClient('$base/');
+    expect((await admin.login(type: 'admin', username: 'admin', password: '1234')).ok, isTrue);
+    var r = await admin.command('send_broadcast', {
+      'title': 'جمعة مباركة', 'body': 'تقبّل الله منا ومنكم',
+      'channels': {'app': false, 'push': false, 'email': false},
+    }, opId: 'op-bc-0001');
+    expect(r.ok, isFalse);
+    r = await admin.command('send_broadcast', {
+      'title': 'جمعة مباركة', 'body': 'تقبّل الله منا ومنكم',
+      'channels': {'app': true, 'push': false, 'email': true},
+      'audience': 'all',
+    }, opId: 'op-bc-0002');
+    expect(r.ok, isTrue, reason: r.error);
+    expect(r.body['count'], greaterThanOrEqualTo(1));
+    expect(r.body['email'], greaterThanOrEqualTo(1));
+    final doc = await pool.execute("SELECT doc FROM meters WHERE id = 'M-mail-1'");
+    final notes = ((doc.first[0] as Map)['notifications'] as List).cast<Map>();
+    expect(notes.any((x) => x['title'] == 'جمعة مباركة'), isTrue);
+    for (var i = 0; i < 20 && !sent.any((m) => m['subject'] == 'جمعة مباركة'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    expect(sent.any((m) => m['subject'] == 'جمعة مباركة'), isTrue);
+  });
+
   test('إلغاء الاشتراك من الرابط، والتوقيع الغلط مرفوض', () async {
     final bad = await http.get(Uri.parse('$base/u?m=M-mail-1&s=0000'));
     expect(bad.statusCode, 400);

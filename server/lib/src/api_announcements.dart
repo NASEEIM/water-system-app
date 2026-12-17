@@ -77,6 +77,7 @@ extension AnnouncementsApi on DawadiyaApi {
     await tx.execute('DELETE FROM reports');
     await tx.execute('DELETE FROM approval_requests');
     await tx.execute('DELETE FROM processed_ops');
+    await tx.execute('DELETE FROM mail_queue');
     // سجل الرقابة ونسخ العدادات: للإضافة فقط، فنوقف الحماية داخل هذي المعاملة بس
     final events = await tx.execute('SELECT count(*) FROM events');
     await tx.execute('ALTER TABLE events DISABLE TRIGGER events_append_only');

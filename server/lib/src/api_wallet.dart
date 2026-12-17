@@ -218,9 +218,14 @@ extension WalletApi on DawadiyaApi {
             method: sub.channel,
             by: c.actorLabel,
             fromWallet: true);
-        m.addNotification('تم سداد فاتورتك ✅',
-            'تم اعتماد تحويلك (${sub.receiptLabel}) وسداد ${pay.toStringAsFixed(2)} ر.ي من فاتورة ${sub.forMonth}.'
-            '${m.walletBalance > 0 ? ' الباقي في محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : ''}');
+        final msg = (await _loadStore(tx)).renderMessage('transfer_approved', {
+          'الاسم': m.clientName,
+          'الإيصال': sub.receiptLabel,
+          'المبلغ': pay.toStringAsFixed(2),
+          'الشهر': sub.forMonth,
+          'المحفظة': m.walletBalance > 0 ? ' الباقي في محفظتك: ${m.walletBalance.toStringAsFixed(2)} ر.ي.' : '',
+        });
+        m.addNotification(msg.title, msg.body);
         ev = await appendEvent(tx,
             actor: c.actorLabel, role: c.role, type: 'pay', meterId: meterId,
             payload: {

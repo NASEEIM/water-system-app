@@ -98,6 +98,7 @@ class DawadiyaApiClient {
     String deviceId = '',
     String deviceLabel = '',
     String trustToken = '',
+    String appVersion = '',
   }) async {
     final r = await _send('POST', '/api/auth/login', body: {
       'type': type,
@@ -109,6 +110,7 @@ class DawadiyaApiClient {
       if (deviceId.isNotEmpty) 'deviceId': deviceId,
       if (deviceLabel.isNotEmpty) 'deviceLabel': deviceLabel,
       if (trustToken.isNotEmpty) 'trustToken': trustToken,
+      if (appVersion.isNotEmpty) 'appVersion': appVersion,
     });
     if (r.ok) token = r.body['token'] as String?;
     return r;
@@ -125,6 +127,10 @@ class DawadiyaApiClient {
 
   Future<ApiResponse> revokeSession(String id) =>
       _send('POST', '/api/sessions/revoke', body: {'id': id});
+
+  /// المالك: إنهاء الجلسات الخاملة تلقائياً بعد [days] يوم (0 = مقفل)
+  Future<ApiResponse> setSessionIdleDays(int days) =>
+      _send('POST', '/api/sessions/idle', body: {'days': days});
 
   Future<ApiResponse> revokeOtherSessions() =>
       _send('POST', '/api/sessions/revoke-others', body: {});
