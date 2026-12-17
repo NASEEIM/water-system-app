@@ -820,7 +820,8 @@ class MeterRecord {
         'meterResetStartReadings': meterResetStartReadings,
         'meterCarryOverConsumption': meterCarryOverConsumption,
         'replacementNotes': replacementNotes,
-        'notifications': notifications,
+        // نسخة مستقلة: تعليم «مقروء» محلياً ما يغيّر لقطة المزامنة فيضيع الإرسال
+        'notifications': [for (final n in notifications) Map<String, dynamic>.from(n)],
         'avatarImagePath': avatarImagePath,
         'avatarPreset': avatarPreset,
         'passwordChanged': passwordChanged,

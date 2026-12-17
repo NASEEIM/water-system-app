@@ -54,7 +54,8 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
       );
       await _saveStore(persistOnly: true);
     }
-    if (mounted) {
+    // أول تشغيل: شاشة التحميل تبقى لين نرجّع الجلسة المحفوظة (ما تومض شاشة الدخول)
+    if (mounted && _sync != null) {
       setState(() => _loading = false);
     }
   }

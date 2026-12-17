@@ -72,7 +72,8 @@ class ServerSync {
   int meterRev = 0;
   String lastSyncAt = '';
   String lastError = '';
-  bool online = false;
+  // نفترض الاتصال لين يفشل أول طلب (ما يطلع شريط «بدون نت» لحظة فتح التطبيق)
+  bool online = true;
 
   /// آخر مرة وصل فيها الجوال للسيرفر: منها تنحسب مهلة العمل بدون نت
   DateTime? lastOnlineAt;
@@ -659,7 +660,7 @@ class ServerSync {
       final diff = ServerMerge.changedFields(snap, m.toJson(), keys);
       if (diff.isEmpty) continue;
       outbox.add('patch_meter', {'meterId': m.id, 'fields': diff}, meterId: m.id);
-      snap.addAll(diff);
+      snap.addAll(jsonDecode(jsonEncode(diff)) as Map<String, dynamic>);
       queued = true;
     }
 
@@ -1063,7 +1064,8 @@ class ServerSync {
 
   void _applyMeter(DawadiyaStore store, Map<String, dynamic> doc) {
     final m = ServerMerge.applyMeterDoc(store.meters, doc);
-    final j = m.toJson();
+    // نسخة عميقة: أي تعديل محلي على العداد ما يلمس اللقطة (عشان يتحسب كتغيير ويتّرسل)
+    final j = jsonDecode(jsonEncode(m.toJson())) as Map<String, dynamic>;
     _meterSnap[m.id] = {
       for (final k in ServerMerge.adminMeterKeys) k: j[k],
     };
