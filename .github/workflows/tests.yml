@@ -36,11 +36,6 @@ jobs:
       - run: flutter pub get
       - name: Build web
         run: flutter build web --release --base-href /web/ --pwa-strategy=none --no-web-resources-cdn
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web-build
-          path: build/web
-          retention-days: 3
       - name: Smoke test in a real browser
         run: |
           mkdir -p /tmp/site && cp -r build/web /tmp/site/web

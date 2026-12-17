@@ -250,6 +250,8 @@ jobs:
         with:
           name: release-apk
           path: build/app/outputs/flutter-apk/app-*-release.apk
+          # نسخة مؤقتة بس (الأصل على السيرفر): ما نملّي مساحة GitHub المجانية
+          retention-days: 2
 
       - name: Send to server for in-app update
         # النسخ من main بس ترتفع للتحديث (نسخ الفروع للتجربة فقط)
