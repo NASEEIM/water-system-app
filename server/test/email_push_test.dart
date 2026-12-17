@@ -69,15 +69,15 @@ void main() {
 
   test('تأكيد البريد بالكود، والكود الغلط مرفوض', () async {
     final c = await client('4826');
-    var r = await c.command('email_send_code', {'email': 'bad'}, opId: 'e1');
+    var r = await c.command('email_send_code', {'email': 'bad'}, opId: 'op-email-1');
     expect(r.ok, isFalse);
-    r = await c.command('email_send_code', {'email': 'Salem@Example.com'}, opId: 'e2');
+    r = await c.command('email_send_code', {'email': 'Salem@Example.com'}, opId: 'op-email-2');
     expect(r.ok, isTrue, reason: r.error);
     expect(sent.last['to'][0]['email'], 'salem@example.com');
     final code = lastCode();
-    r = await c.command('email_verify', {'code': code == '111111' ? '222222' : '111111'}, opId: 'e3');
+    r = await c.command('email_verify', {'code': code == '111111' ? '222222' : '111111'}, opId: 'op-email-3');
     expect(r.ok, isFalse);
-    r = await c.command('email_verify', {'code': code}, opId: 'e4');
+    r = await c.command('email_verify', {'code': code}, opId: 'op-email-4');
     expect(r.ok, isTrue, reason: r.error);
     final doc = (r.body['meter'] as Map)['doc'] as Map;
     expect(doc['emailVerified'], 'salem@example.com');
@@ -85,7 +85,7 @@ void main() {
     final p = await c.command('patch_meter', {
       'meterId': 'M-mail-1',
       'fields': {'emailVerified': 'x@y.z'}
-    }, opId: 'e5');
+    }, opId: 'op-email-5');
     expect(p.ok, isFalse);
     // إشعار التأكيد نفسه يوصل نسخة على البريد (بعد الحفظ)
     await Future<void>.delayed(const Duration(seconds: 3));
