@@ -494,8 +494,8 @@ extension AuthApi on DawadiyaApi {
   }
 
   // إنهاء الجلسات الخاملة تلقائياً (يختار المدة المالك). محفوظة في ops_state
-  int _idleDaysCache = 0;
-  DateTime _idleDaysAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static int _idleDaysCache = 0;
+  static DateTime _idleDaysAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<int> _sessionIdleDays() async {
     if (DateTime.now().difference(_idleDaysAt) < const Duration(seconds: 60)) return _idleDaysCache;
