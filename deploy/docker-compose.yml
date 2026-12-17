@@ -1,6 +1,6 @@
 # مشروع مياه الداودية على سيرفر عبدالرحمن (/opt/dawadiya)
 # - التطبيق على 127.0.0.1:8090 بس، وما نفتح أي منفذ للخارج.
-# - الوصول من برّا عن طريق Cloudflare Tunnel (dawadiya.runbots.online → http://dawadiya-api:8090).
+# - الوصول من برّا عن طريق Cloudflare Tunnel من حساب نسيم (app.aldawadiya.org → http://dawadiya-api:8090).
 # - موارد المشروع كله: معالجين و2 جيجا ذاكرة (بث الميوزك حساس لضغط المعالج).
 # - ما نلمس nginx ولا music-factory ولا أي حاوية ثانية.
 #
@@ -59,7 +59,9 @@ services:
       # إشعارات الجوال (Firebase) والبريد (Brevo). فاضية = مقفلة
       FIREBASE_SA_FILE: /secrets/firebase-sa.json
       BREVO_API_KEY: ${BREVO_API_KEY:-}
-      MAIL_FROM: ${MAIL_FROM:-noreply@aldawadiya.runbots.online}
+      MAIL_FROM: ${MAIL_FROM:-noreply@aldawadiya.org}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-support@aldawadiya.org}
+      PUBLIC_URL: ${PUBLIC_URL:-https://app.aldawadiya.org}
     volumes:
       # يقرأ حالة النسخ الاحتياطية للتقرير اليومي (قراءة بس)
       - ./backups:/backups:ro

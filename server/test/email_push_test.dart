@@ -36,7 +36,7 @@ void main() {
       return http.Response('nope', 404);
     });
     final out = Outbound(
-      const OutboundConfig(brevoApiKey: 'test-key', mailFrom: 'noreply@test.local', publicUrl: 'https://x'),
+      const OutboundConfig(brevoApiKey: 'test-key', mailFrom: 'noreply@test.local', publicUrl: 'https://x', mailReplyTo: 'support@test.local'),
       unsubSecret: 'unsub-secret',
       client: mock,
     );
@@ -74,6 +74,7 @@ void main() {
     r = await c.command('email_send_code', {'email': 'Salem@Example.com'}, opId: 'op-email-2');
     expect(r.ok, isTrue, reason: r.error);
     expect(sent.last['to'][0]['email'], 'salem@example.com');
+    expect(sent.last['replyTo']['email'], 'support@test.local');
     final code = lastCode();
     r = await c.command('email_verify', {'code': code == '111111' ? '222222' : '111111'}, opId: 'op-email-3');
     expect(r.ok, isFalse);

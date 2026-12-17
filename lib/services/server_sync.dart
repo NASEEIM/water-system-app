@@ -22,7 +22,10 @@ import 'device_identity.dart';
 import 'push_service.dart';
 import 'secure_store.dart';
 
-const String kDefaultServerUrl = 'https://dawadiya.runbots.online';
+const String kDefaultServerUrl = 'https://app.aldawadiya.org';
+
+/// الرابط السابق (نفس السيرفر ونفس البيانات): ينتقل للدومين الجديد بدون ما تنقطع الجلسة
+const String kRunbotsServerUrl = 'https://dawadiya.runbots.online';
 
 /// السيرفر القديم (Render): الجوالات المربوطة فيه تنتقل للجديد تلقائياً
 const String kOldServerUrl = 'https://dawadiya-api.onrender.com';
@@ -259,6 +262,12 @@ class ServerSync {
       // إعدادات تالفة: نبدأ من جديد مربوطين بالسيرفر الأساسي
       enabled = true;
       baseUrl = kDefaultServerUrl;
+    }
+    // الانتقال لدومين المشروع: نفس السيرفر ونفس البيانات، فالجلسة تبقى
+    if (baseUrl.replaceAll(RegExp(r'/+$'), '') == kRunbotsServerUrl) {
+      baseUrl = kDefaultServerUrl;
+      api = DawadiyaApiClient(baseUrl, token: api.token);
+      await _saveConfig();
     }
     // الانتقال من Render للسيرفر الجديد: نفس البيانات، بس الجلسة تبدأ من جديد
     if (baseUrl.replaceAll(RegExp(r'/+$'), '') == kOldServerUrl) {
