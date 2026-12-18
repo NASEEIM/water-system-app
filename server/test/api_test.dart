@@ -1566,6 +1566,9 @@ void main() {
     final html = await r.readAsString();
     expect(html, contains('تحميل للكمبيوتر'));
     expect(html, contains('تحميل للآيفون'));
+    expect(html, contains('data-t="i"'));
+    expect(html, isNot(contains('قريباً')));
+    expect(html, contains('ماك أو غيره'));
     expect(html, contains('href="/web/"'));
     expect(html, isNot(contains('1111')));
     expect(html, isNot(contains('للأندرويد فقط')));

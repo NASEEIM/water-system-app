@@ -84,18 +84,44 @@ extension ReleasesApi on DawadiyaApi {
     if (_rateLimited('win', ip, 8, const Duration(hours: 1))) {
       return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
     }
+    // نفس حد التحميلات المتزامنة حق الأندرويد (ما نحمّل الملف كامل في الذاكرة)
+    if (_activeDownloads >= 6) {
+      return _json({'ok': false, 'error': 'السيرفر مشغول، جرّب بعد شوي.'}, status: 503);
+    }
     final r = await pool.execute(
-        'SELECT version_name, file, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'ok': false, 'error': 'نسخة الويندوز غير متاحة حالياً.'}, status: 404);
-    final name = '${r.first[0]}';
-    final file = r.first[1] as List<int>;
-    return Response.ok(file, headers: {
+    final code = r.first[0] as int;
+    final name = '${r.first[1]}'.replaceAll(RegExp(r'[^0-9.]'), '');
+    final size = r.first[2] as int;
+    _activeDownloads++;
+    return Response.ok(_windowsChunks(code, size), headers: {
       'content-type': 'application/octet-stream',
       'content-disposition': 'attachment; filename="Dawadiya-Setup-$name.exe"',
-      'content-length': '${file.length}',
-      'etag': '"${r.first[2]}"',
+      'content-length': '$size',
+      'etag': '"${r.first[3]}"',
       'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
     });
+  }
+
+  Stream<List<int>> _windowsChunks(int code, int size) async* {
+    const chunk = 1024 * 1024;
+    var pos = 0;
+    try {
+      while (pos < size) {
+        final len = min(chunk, size - pos);
+        final r = await pool.execute(
+          Sql.named('SELECT substring(file from @p for @l) FROM desktop_releases WHERE version_code = @c'),
+          parameters: {'p': pos + 1, 'l': len, 'c': code},
+        );
+        if (r.isEmpty) return;
+        yield r.first[0] as List<int>;
+        pos += len;
+      }
+    } finally {
+      _activeDownloads--;
+    }
   }
 
   /// GitHub يرفع النسخة الجديدة بعد البناء (بمفتاح الرفع)، وتبقى «جاهزة»
@@ -410,7 +436,8 @@ extension ReleasesApi on DawadiyaApi {
         'ORDER BY version_code DESC LIMIT 1');
     final has = r.isNotEmpty;
     final code = has ? r.first[0] : 0;
-    final name = has ? '${r.first[1]}' : '';
+    // أرقام الإصدار تنكتب في الصفحة: نخليها أرقام ونقاط بس
+    final name = has ? '${r.first[1]}'.replaceAll(RegExp(r'[^0-9A-Za-z.\- ]'), '') : '';
     final android = has
         ? '<a class="btn" href="/api/app/apk/$code" data-t="a">📱 تحميل لهاتف أندرويد</a>'
             '<p class="v">الإصدار $name</p>'
@@ -419,7 +446,7 @@ extension ReleasesApi on DawadiyaApi {
         'SELECT version_name FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
     final pc = w.isNotEmpty
         ? '<a class="btn pc" href="/api/app/windows" data-t="p">💻 تحميل للكمبيوتر (ويندوز)</a>'
-            '<p class="v">الإصدار ${w.first[0]}</p>'
+            '<p class="v">الإصدار ${'${w.first[0]}'.replaceAll(RegExp(r'[^0-9.]'), '')}</p>'
         : '<a class="btn pc" href="/web/" data-t="p">💻 تحميل للكمبيوتر</a>';
     final pcSteps = w.isNotEmpty
         ? '1. اضغط «تحميل للكمبيوتر (ويندوز)» وشغّل الملف بعد ما يخلص.<br>'
@@ -439,6 +466,8 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180
 .btn.pc{background:#1565c0}
 .btn.off{background:rgba(255,255,255,.12);color:#9fb8d8;box-shadow:none;cursor:default}
 .v{color:#90caf9;font-size:13px;margin:6px 0 0}
+.btn.ios{background:#0b3d91}
+.mac{color:#bbdefb;font-size:13px;margin:6px 0 0}.mac a{color:#fff}
 .web{display:inline-block;margin-top:18px;color:#bbdefb;font-size:15px}
 .st{text-align:right;background:rgba(255,255,255,.09);border-radius:16px;padding:14px 18px;margin-top:22px;line-height:1.9;font-size:15px}
 .st div{display:none}.st div.on{display:block}
@@ -446,7 +475,8 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180
 <div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جهازك</p>
 $android
 $pc
-<p class="btn off">🍎 تحميل للآيفون — قريباً</p>
+<p class="mac">ماك أو غيره؟ <a href="/web/">ادخل من المتصفح</a></p>
+<a class="btn ios" href="/web/" data-t="i">🍎 تحميل للآيفون</a>
 <a class="web" href="/web/">أو ادخل من المتصفح بدون تحميل ←</a>
 <div class="st">
 <div id="ta" class="on"><b>طريقة التثبيت على أندرويد:</b><br>
@@ -454,14 +484,22 @@ $pc
 2. افتح الملف من الإشعارات أو التنزيلات.<br>
 3. لو طلب «السماح بالتثبيت من هذا المصدر»: وافق.<br>
 4. ادخل باسمك ورقم العداد وكلمة المرور.</div>
+<div id="ti"><b>على الآيفون:</b><br>
+1. افتح هالصفحة من <b>سفاري</b>، واضغط «تحميل للآيفون».<br>
+2. اضغط زر المشاركة ⬆️ تحت الشاشة.<br>
+3. اختر «إضافة إلى الشاشة الرئيسية» ثم «إضافة».<br>
+4. تطلع أيقونة المشروع على شاشتك، افتحها وادخل باسمك ورقم العداد وكلمة المرور.<br>
+ملاحظة: نسخة الآيفون تحتاج نت، وما توصلها الإشعارات وهي مقفولة.</div>
 <div id="tp"><b>على الكمبيوتر:</b><br>
 $pcSteps</div>
 </div>
 <p class="v">الدخول من المتصفح يحتاج نت دائماً. التطبيق المحمّل يحتاج نت أول دخول بس.</p>
 </div>
 <script>
-(function(){var w=/Windows|Macintosh|Linux x86|CrOS/.test(navigator.userAgent)&&!/Android|iPhone|iPad/.test(navigator.userAgent);
-if(w){document.getElementById('ta').className='';document.getElementById('tp').className='on';}})();
+(function(){var u=navigator.userAgent,show=null;
+if(/iPhone|iPad|iPod/.test(u)||(/Macintosh/.test(u)&&navigator.maxTouchPoints>1))show='ti';
+else if(/Windows|Macintosh|Linux x86|CrOS/.test(u)&&!/Android/.test(u))show='tp';
+if(show){document.getElementById('ta').className='';document.getElementById(show).className='on';}})();
 </script></body></html>''';
     return Response.ok(html, headers: {'content-type': 'text/html; charset=utf-8'});
   }
