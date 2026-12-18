@@ -128,6 +128,15 @@ class BiometricLogin {
     if (changed) await _save(list);
   }
 
+  /// الجوال عليه بصمة أو رمز قفل نقدر نفتح فيه قفل المسؤول؟
+  static Future<bool> deviceCanLock() async {
+    try {
+      return await _auth.isDeviceSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// ليش البصمة ما تشتغل على هذا الجوال؟ (null = تشتغل)
   static Future<String?> problem() async {
     try {
@@ -153,7 +162,8 @@ class BiometricLogin {
     try {
       final ok = await _auth.authenticate(
         localizedReason: reason,
-        options: const AuthenticationOptions(biometricOnly: true, stickyAuth: true),
+        // البصمة أول، ولو ما رضت (إصبع مبلول مثلاً) يقبل رمز قفل الجوال
+        options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
       );
       if (!ok) lastError = '';
       return ok;

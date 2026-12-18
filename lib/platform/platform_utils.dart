@@ -4,7 +4,7 @@
 import 'dart:io' show File;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 
 import 'web_download.dart';
@@ -18,6 +18,11 @@ bool fileExists(String path) {
     return false;
   }
 }
+
+/// جوال أندرويد أو آيفون (مو متصفح ولا كمبيوتر)
+bool get isMobileDevice =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
 /// نسخة الكمبيوتر: شاشة عريضة (قائمة جانبية بدل الشريط السفلي)
 bool isWideScreen(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
