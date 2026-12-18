@@ -116,7 +116,7 @@ extension _LoginSecurityPart on _DawadiyaControllerScreenState {
   Widget _biometricTile(StateSetter setLocal) {
     final s = _session;
     // البصمة للجوال بس (المتصفح ما يدعمها)
-    if (s == null || kIsWeb) return const SizedBox.shrink();
+    if (s == null || !isMobileDevice) return const SizedBox.shrink();
     final key = _bioKey(s);
     return FutureBuilder<BiometricAccount?>(
       future: BiometricLogin.find(key),
