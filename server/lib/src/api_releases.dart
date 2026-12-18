@@ -29,6 +29,75 @@ extension ReleasesApi on DawadiyaApi {
     return _json({'ok': ok, 'title': p.title});
   }
 
+  /// GitHub يرفع ملف تثبيت الويندوز بعد البناء (بنفس مفتاح الرفع). يصير متاح على طول
+  /// في صفحة التحميل (قرار المالك: لو طلع فيه شي، النسخة الجاية تحل محله).
+  Future<Response> _uploadWindows(Request req) async {
+    final token = req.headers['x-upload-token'] ?? '';
+    if (releaseUploadToken.length < 16 ||
+        !PasswordSecurityUtil.constantTimeEquals(token, releaseUploadToken)) {
+      return _json({'ok': false, 'error': 'غير مسموح.'}, status: 401);
+    }
+    final code = int.tryParse(req.headers['x-version-code'] ?? '') ?? 0;
+    final name = (req.headers['x-version-name'] ?? '').trim();
+    if (code <= 0 || name.isEmpty || name.length > 40 || !RegExp(r'^[0-9.]+$').hasMatch(name)) {
+      return _json({'ok': false, 'error': 'رقم النسخة مطلوب.'}, status: 400);
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in req.read()) {
+      builder.add(chunk);
+      if (builder.length > 80 * 1024 * 1024) {
+        return _json({'ok': false, 'error': 'الملف كبير جداً.'}, status: 413);
+      }
+    }
+    final bytes = builder.takeBytes();
+    // برنامج ويندوز يبدأ بـ MZ
+    if (bytes.length < 4096 || bytes[0] != 0x4D || bytes[1] != 0x5A) {
+      return _json({'ok': false, 'error': 'ملف الويندوز غير صالح.'}, status: 400);
+    }
+    final hash = sha256.convert(bytes).toString();
+    await pool.runTx((tx) async {
+      await tx.execute(
+        Sql.named('''
+          INSERT INTO desktop_releases (version_code, version_name, file, sha256, size)
+          VALUES (@c, @n, @f, @h, @s)
+          ON CONFLICT (version_code) DO NOTHING
+        '''),
+        parameters: {
+          'c': code, 'n': name, 'f': TypedValue(Type.byteArray, bytes),
+          'h': hash, 's': bytes.length,
+        },
+      );
+      await tx.execute('''
+        DELETE FROM desktop_releases WHERE version_code NOT IN (
+          SELECT version_code FROM desktop_releases ORDER BY version_code DESC LIMIT 3)
+      ''');
+      await appendEvent(tx,
+          actor: 'GitHub', role: 'system', type: 'upload_windows',
+          payload: {'versionCode': code, 'versionName': name, 'size': bytes.length, 'sha256': hash});
+    });
+    return _json({'ok': true, 'version_code': code, 'sha256': hash});
+  }
+
+  /// تحميل آخر نسخة ويندوز
+  Future<Response> _appWindows(Request req) async {
+    final ip = _clientIp(req);
+    if (_rateLimited('win', ip, 8, const Duration(hours: 1))) {
+      return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
+    }
+    final r = await pool.execute(
+        'SELECT version_name, file, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+    if (r.isEmpty) return _json({'ok': false, 'error': 'نسخة الويندوز غير متاحة حالياً.'}, status: 404);
+    final name = '${r.first[0]}';
+    final file = r.first[1] as List<int>;
+    return Response.ok(file, headers: {
+      'content-type': 'application/octet-stream',
+      'content-disposition': 'attachment; filename="Dawadiya-Setup-$name.exe"',
+      'content-length': '${file.length}',
+      'etag': '"${r.first[2]}"',
+      'cache-control': 'no-cache',
+    });
+  }
+
   /// GitHub يرفع النسخة الجديدة بعد البناء (بمفتاح الرفع)، وتبقى «جاهزة»
   /// لين المالك ينشرها
   Future<Response> _uploadRelease(Request req) async {
@@ -346,6 +415,19 @@ extension ReleasesApi on DawadiyaApi {
         ? '<a class="btn" href="/api/app/apk/$code" data-t="a">📱 تحميل لهاتف أندرويد</a>'
             '<p class="v">الإصدار $name</p>'
         : '<p class="btn off">📱 أندرويد: ما فيه نسخة منشورة حالياً</p>';
+    final w = await pool.execute(
+        'SELECT version_name FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+    final pc = w.isNotEmpty
+        ? '<a class="btn pc" href="/api/app/windows" data-t="p">💻 تحميل للكمبيوتر (ويندوز)</a>'
+            '<p class="v">الإصدار ${w.first[0]}</p>'
+        : '<a class="btn pc" href="/web/" data-t="p">💻 تحميل للكمبيوتر</a>';
+    final pcSteps = w.isNotEmpty
+        ? '1. اضغط «تحميل للكمبيوتر (ويندوز)» وشغّل الملف بعد ما يخلص.<br>'
+            '2. لو طلع «Windows protected your PC»: اضغط More info ثم Run anyway.<br>'
+            '3. كمّل التثبيت، ويطلع البرنامج على سطح المكتب.<br>'
+            '4. ادخل باسمك ورقم العداد وكلمة المرور (أول دخول يحتاج نت).'
+        : '1. اضغط «تحميل للكمبيوتر» ويفتح لك التطبيق في المتصفح.<br>'
+            '2. ادخل باسمك ورقم العداد وكلمة المرور.';
     final html = '''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>تطبيق مشروع مياه الداودية</title>
@@ -363,7 +445,7 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180
 </style></head><body><div class="c">
 <div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جهازك</p>
 $android
-<a class="btn pc" href="/web/" data-t="p">💻 تحميل للكمبيوتر</a>
+$pc
 <p class="btn off">🍎 تحميل للآيفون — قريباً</p>
 <a class="web" href="/web/">أو ادخل من المتصفح بدون تحميل ←</a>
 <div class="st">
@@ -373,9 +455,7 @@ $android
 3. لو طلب «السماح بالتثبيت من هذا المصدر»: وافق.<br>
 4. ادخل باسمك ورقم العداد وكلمة المرور.</div>
 <div id="tp"><b>على الكمبيوتر:</b><br>
-1. اضغط «تحميل للكمبيوتر» ويفتح لك التطبيق في المتصفح.<br>
-2. ادخل باسمك ورقم العداد وكلمة المرور.<br>
-3. نسخة ويندوز اللي تشتغل بدون نت قريباً.</div>
+$pcSteps</div>
 </div>
 <p class="v">الدخول من المتصفح يحتاج نت دائماً. التطبيق المحمّل يحتاج نت أول دخول بس.</p>
 </div>

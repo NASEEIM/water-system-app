@@ -766,6 +766,38 @@ void main() {
     expect((await handler(Request('GET', Uri.parse('http://localhost/api/app/apk/51')))).statusCode, 404);
   });
 
+  test('نسخة الويندوز: GitHub يرفع، وصفحة التحميل تنزّلها، ونخلي آخر 3', () async {
+    final key = 'release-key-0123456789';
+    final h2 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),
+            releaseUploadToken: key)
+        .handler;
+    List<int> exe(int seed) => [0x4D, 0x5A, ...List<int>.generate(6000, (i) => (i + seed) % 256)];
+    Future<Response> upload(int code, List<int> body, {String? k}) async => h2(Request(
+          'POST', Uri.parse('http://localhost/api/releases/windows'),
+          body: body,
+          headers: {'x-upload-token': k ?? key, 'x-version-code': '$code', 'x-version-name': '1.0.$code'},
+        ));
+    // قبل أي رفع: زر الكمبيوتر يفتح نسخة المتصفح
+    var page = await (await h2(Request('GET', Uri.parse('http://localhost/download')))).readAsString();
+    expect(page, contains('href="/web/" data-t="p"'));
+    expect((await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')))).statusCode, 404);
+
+    expect((await upload(5, exe(1), k: 'wrong-key-wrong-key-xx')).statusCode, 401);
+    expect((await upload(5, [0x50, 0x4B, ...List.filled(6000, 1)])).statusCode, 400, reason: 'مو ملف ويندوز');
+    for (final c in [5, 6, 7, 8]) {
+      expect((await upload(c, exe(c))).statusCode, 200);
+    }
+    final r = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')));
+    expect(r.statusCode, 200);
+    expect(r.headers['content-disposition'], contains('Dawadiya-Setup-1.0.8.exe'));
+    expect(await r.read().expand((x) => x).toList(), exe(8));
+    final n = await pool.execute('SELECT count(*) FROM desktop_releases');
+    expect(n.first[0], 3);
+    page = await (await h2(Request('GET', Uri.parse('http://localhost/download')))).readAsString();
+    expect(page, contains('href="/api/app/windows"'));
+    expect(page, contains('الإصدار 1.0.8'));
+  });
+
   test('تحديث التطبيق: نسخة لكل نوع معالج، والجوال ياخذ نسخته', () async {
     final key = 'release-key-0123456789';
     final h2 = DawadiyaApi(pool, TokenSigner('test-secret-test-secret-test-secret-1234'),

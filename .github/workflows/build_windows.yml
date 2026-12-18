@@ -67,9 +67,32 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath build\installer\Dawadiya-Windows-1.0.${{ github.run_number }}.zip
 
+      - name: Send to server (download page)
+        # نسخ main بس ترتفع لصفحة التحميل
+        if: github.ref == 'refs/heads/main'
+        env:
+          UPLOAD_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
+          SERVER_URL: https://app.aldawadiya.org
+        run: |
+          if [ -z "$UPLOAD_TOKEN" ]; then echo "RELEASE_UPLOAD_TOKEN غير مضبوط"; exit 0; fi
+          F=build/installer/Dawadiya-Setup-1.0.${{ github.run_number }}.exe
+          ls -la "$F"
+          for i in 1 2 3; do
+            code=$(curl -sS -o /tmp/up.json -w '%{http_code}' --max-time 300 \
+              -H "x-upload-token: $UPLOAD_TOKEN" \
+              -H "x-version-code: ${{ github.run_number }}" \
+              -H "x-version-name: 1.0.${{ github.run_number }}" \
+              -H "content-type: application/octet-stream" \
+              --data-binary @"$F" "$SERVER_URL/api/releases/windows") || code=000
+            echo "attempt $i → $code $(cat /tmp/up.json 2>/dev/null)"
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          echo "::warning::ما قدرنا نرفع نسخة الويندوز للسيرفر (السيرفر محدّث؟)"
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: dawadiya-windows
           path: build/installer/*
-          retention-days: 7
+          retention-days: 2
