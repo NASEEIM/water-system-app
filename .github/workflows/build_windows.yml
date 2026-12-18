@@ -16,7 +16,8 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # فلاتر 3.24 يعرف Visual Studio 2022 (الأحدث ما يتعرف عليه)
+    runs-on: windows-2022
     timeout-minutes: 40
     defaults:
       run:
