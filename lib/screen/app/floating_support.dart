@@ -45,7 +45,7 @@ extension _FloatingSupportPart on _DawadiyaControllerScreenState {
         ValueListenableBuilder<Offset?>(
           valueListenable: _BubbleState.pos,
           builder: (_, f, __) {
-            final frac = f ?? const Offset(0.0, 0.72); // الافتراضي: يسار تحت (فوق شريط التنقل)
+            final frac = f ?? const Offset(0.0, 0.5); // الافتراضي: يسار في النص (ما يغطي آخر بطاقة ولا شريط التنقل)
             final left = (frac.dx * (w - size)).clamp(4.0, w - size - 4);
             final top = (frac.dy * (h - size)).clamp(8.0, h - size - 90);
             // أثناء السحب يتبع الإصبع فوراً، ولما يترك ينزلق للطرف بنعومة

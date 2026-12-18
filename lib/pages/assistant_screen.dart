@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../services/device_identity.dart';
 import '../theme/dawadiya_theme.dart';
 
 part 'assistant_rich_answer.dart';
@@ -184,7 +185,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _ctrl.clear();
     });
     _toBottom();
-    final r = await widget.api.askAssistantQuestion(q);
+    // شركة الجوال: المساعد يعطي خطوات البطارية الصحيحة لو الإشعارات ما توصل
+    final r = await widget.api.askAssistantQuestion(q, device: await DeviceIdentity.manufacturer());
     if (!mounted) return;
     setState(() {
       _busy = false;

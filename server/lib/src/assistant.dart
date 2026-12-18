@@ -951,6 +951,31 @@ class Assistant {
     if (used > 0) _usage[key] = used - 1;
   }
 
+  /// لو الإشعارات ما توصل: خطوات البطارية حسب شركة الجوال (التطبيق يرسلها مع السؤال)
+  static void _batteryHelp(StringBuffer b, String device) {
+    const brands = {
+      'huawei': 'هواوي: الإعدادات ← البطارية ← تشغيل التطبيقات ← مياه الداودية: اقفل «إدارة تلقائية» وفعّل التشغيل التلقائي والثانوي والتشغيل في الخلفية.',
+      'honor': 'هونر: الإعدادات ← البطارية ← تشغيل التطبيقات ← مياه الداودية: اقفل «إدارة تلقائية» وفعّل الثلاثة.',
+      'xiaomi': 'شاومي/ريدمي/بوكو: الإعدادات ← التطبيقات ← مياه الداودية: فعّل «التشغيل التلقائي»، و«توفير البطارية» ← «بلا قيود».',
+      'samsung': 'سامسونج: الإعدادات ← البطارية ← حدود استخدام الخلفية: تأكد إن مياه الداودية مو في «التطبيقات النائمة».',
+      'oppo': 'أوبو/ريلمي: الإعدادات ← البطارية ← مياه الداودية: فعّل «السماح بالنشاط في الخلفية» و«التشغيل التلقائي».',
+      'vivo': 'فيفو: الإعدادات ← البطارية ← استهلاك الطاقة في الخلفية: اسمح لمياه الداودية، وفعّل التشغيل التلقائي.',
+      'infinix': 'إنفنكس/تكنو: إدارة الهاتف ← إدارة التشغيل التلقائي: فعّل مياه الداودية، والبطارية ← اسمح بالعمل في الخلفية.',
+    };
+    final d = device.toLowerCase();
+    var key = brands.keys.firstWhere((k) => d.contains(k), orElse: () => '');
+    if (key.isEmpty && (d.contains('redmi') || d.contains('poco'))) key = 'xiaomi';
+    if (key.isEmpty && d.contains('realme')) key = 'oppo';
+    if (key.isEmpty && d.contains('tecno')) key = 'infinix';
+    b
+      ..writeln('لو اشتكى إن الإشعارات ما توصله: 1) يتأكد إنه ما سجّل خروج (الإشعارات للحساب المسجّل بس). '
+          '2) إعدادات الجوال ← التطبيقات ← مياه الداودية ← الإشعارات: يفعّلها كلها. '
+          '3) نفس الصفحة ← البطارية: «غير مقيّد». وبعدها خطوات شركة جواله.')
+      ..writeln(key.isNotEmpty
+          ? 'جوال الشخص: ${device.trim()}. خطوات جواله: ${brands[key]}'
+          : 'خطوات حسب الشركة: ${brands.values.join(' | ')}');
+  }
+
   static String systemPrompt({
     required String role,
     required String today,
@@ -958,6 +983,7 @@ class Assistant {
     Map<String, dynamic>? clientData,
     List<Announcement> announcements = const [],
     String userName = '',
+    String device = '',
   }) {
     final b = StringBuffer()
       ..writeln('أنت "مساعد الداودية"، المساعد الذكي لمشروع مياه الداودية في اليمن.')
@@ -975,6 +1001,7 @@ class Assistant {
           'سطر الرأس | عمود | عمود | وبعده |---|---| وبعدها الصفوف. 2 إلى 4 أعمدة قصيرة، '
           'والمبالغ أرقام بس (اكتب "ر.ي" في رأس العمود)، وآخر صف **الإجمالي** لو فيه أرقام تنجمع. '
           'لا تكرر بيانات الجدول بالكلام بعده، يكفي سطر خلاصة. لا تستخدم عناوين #.');
+    _batteryHelp(b, device);
     if (role == 'staff') return _staffPrompt(b, announcements);
     b.writeln('سعر الوحدة الحالي: ${store.defaultUnitPrice} ر.ي للوحدة.');
     final accounts = [

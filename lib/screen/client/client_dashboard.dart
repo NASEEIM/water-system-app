@@ -143,17 +143,7 @@ extension _ClientDashboardPart on _DawadiyaControllerScreenState {
                     ],
                   ),
                 ),
-              if (meter.notifications.isNotEmpty) ...[
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
-                  child: Text('آخر الإشعارات',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16)),
-                ),
-                for (final n in meter.notifications.take(3)) _notificationCard(n),
-              ],
+              // آخر الإشعارات: من الجرس فوق (ما نكررها هنا)
             ],
           ),
         ),

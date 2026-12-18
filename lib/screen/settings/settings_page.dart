@@ -12,8 +12,6 @@ extension _SettingsPagePart on _DawadiyaControllerScreenState {
     final sub = isClient
         ? 'رقم العداد: ${s.clientMeter?.meterNumber ?? ''}'
         : 'موظف قراءات';
-    final soon = Text('قريباً',
-        style: TextStyle(color: DawadiyaColors.muted, fontWeight: FontWeight.bold));
     return Column(
       children: [
         DawadiyaHeader(
@@ -88,36 +86,7 @@ extension _SettingsPagePart on _DawadiyaControllerScreenState {
                 onTap: () => _openAccountSecurityPage(s),
               ),
               _settingsSection('التطبيق'),
-              if (isClient && s.clientMeter != null)
-                SettingsTile(
-                  icon: Icons.notifications,
-                  title: 'الإشعارات',
-                  subtitle: 'إشعارات المحفظة والفواتير داخل التطبيق',
-                  trailing: s.clientMeter!.unreadNotifications > 0
-                      ? CircleAvatar(
-                          radius: 12,
-                          backgroundColor: DawadiyaColors.danger,
-                          child: Text('${s.clientMeter!.unreadNotifications}',
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 12)),
-                        )
-                      : null,
-                  onTap: () => _openClientNotifications(s.clientMeter!),
-                )
-              else
-                SettingsTile(
-                  icon: Icons.notifications,
-                  title: 'الإشعارات',
-                  subtitle: 'تنبيهات التطبيق',
-                  trailing: soon,
-                ),
-              if (isMobileDevice)
-                SettingsTile(
-                  icon: Icons.battery_alert_rounded,
-                  title: 'الإشعارات ما توصل؟',
-                  subtitle: 'خطوات بسيطة حسب نوع جوالك',
-                  onTap: _openNotificationsHelp,
-                ),
+              // الإشعارات من الجرس فوق، وشرح البطارية صار عند المساعد الذكي 🤖
               SettingsTile(
                 icon: Icons.info,
                 title: 'معلومات التطبيق',

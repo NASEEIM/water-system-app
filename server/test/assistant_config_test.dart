@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:dawadiya_server/dawadiya_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -69,5 +70,16 @@ void main() {
     a.refund('client:1');
     expect(a.remaining('client:1', 'client'), 1);
     expect(a.remaining('staff:ali', 'staff'), 50);
+  });
+
+  test('المساعد يعرف خطوات البطارية حسب شركة الجوال', () {
+    final store = DawadiyaStore();
+    final p = Assistant.systemPrompt(role: 'client', today: '2026-12-18', store: store, device: 'HUAWEI');
+    expect(p, contains('هواوي'));
+    expect(p, contains('الإشعارات ما توصله'));
+    final q = Assistant.systemPrompt(role: 'client', today: '2026-12-18', store: store, device: 'Redmi');
+    expect(q, contains('شاومي'));
+    final r = Assistant.systemPrompt(role: 'client', today: '2026-12-18', store: store);
+    expect(r, contains('سامسونج'), reason: 'بدون نوع الجوال: كل الشركات');
   });
 }
