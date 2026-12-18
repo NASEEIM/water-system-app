@@ -7,6 +7,10 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
   Future<void> _checkForUpdate() async {
     // نسخة الكمبيوتر (المتصفح) تتحدث لحالها من السيرفر، ما فيها APK
     // التحديث بملف APK للجوال بس (المتصفح يتحدث لحاله، والويندوز من صفحة التحميل)
+    if (isWindowsDesktop) {
+      await _checkWindowsUpdate();
+      return;
+    }
     if (!isMobileDevice) return;
     final sync = _sync;
     if (sync == null || !sync.enabled) return;

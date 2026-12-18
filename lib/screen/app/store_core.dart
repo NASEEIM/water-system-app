@@ -278,7 +278,8 @@ extension _StoreCorePart on _DawadiyaControllerScreenState {
           _ => '24 ساعة',
         };
         why = sync.lastOnlineAt == null || sync.role.isEmpty
-            ? 'ما فيه اتصال بالنت. أول دخول على هذا الجوال لازم يكون بالنت.'
+            ? 'ما فيه اتصال بالنت. أول دخول على هذا الجهاز لازم يكون بالنت.'
+                '${sync.lastNetError.isEmpty ? '' : '\n(السبب: ${sync.lastNetError})'}'
             : sync.clockRolledBack
                 ? 'ساعة الجوال رجعت لورا، فالدخول بدون نت انقفل. صحّح التاريخ والوقت وشغّل النت وسجّل الدخول.'
                 : sync.offlineFailures >= ServerSync.maxOfflineFailures

@@ -245,6 +245,7 @@ class DawadiyaApi {
       ..post('/api/releases', _uploadRelease)
       ..post('/api/releases/windows', _uploadWindows)
       ..get('/api/app/windows', _appWindows)
+      ..get('/api/app/windows/latest', _appWindowsLatest)
       ..get('/api/releases', _guard(_listReleases))
       ..get('/api/settings', _guard(_settings))
       ..get('/api/meters', _guard(_listMeters))

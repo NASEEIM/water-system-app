@@ -80,8 +80,9 @@ class DawadiyaApiClient {
       return ApiResponse(res.statusCode, json);
     } on TimeoutException {
       return const ApiResponse(0, {'error': 'انتهت مهلة الاتصال بالسيرفر.'});
-    } catch (_) {
-      return const ApiResponse(0, {});
+    } catch (e) {
+      final d = '$e';
+      return ApiResponse(0, {'detail': d.length > 140 ? d.substring(0, 140) : d});
     }
   }
 
