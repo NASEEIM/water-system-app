@@ -483,6 +483,12 @@ extension CommandsApi on DawadiyaApi {
       case 'delete_windows':
         _need(c.isOwner);
         return _windowsReleaseCmd(tx, c, b, 'delete');
+      case 'archive_windows':
+        _need(c.isOwner);
+        return _windowsReleaseCmd(tx, c, b, 'archive');
+      case 'unarchive_windows':
+        _need(c.isOwner);
+        return _windowsReleaseCmd(tx, c, b, 'unarchive');
       case 'unpublish_release':
         _need(c.isOwner);
         return _unpublishRelease(tx, c, b);

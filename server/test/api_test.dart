@@ -794,6 +794,9 @@ void main() {
     expect((await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')))).statusCode, 404);
     await cmd(admin, 'publish_windows', {'versionCode': 8}, expectStatus: 403);
     await cmd(owner, 'publish_windows', {'versionCode': 8});
+    await cmd(owner, 'archive_windows', {'versionCode': 8}, expectStatus: 404); // المنشورة ما تتأرشف
+    await cmd(owner, 'archive_windows', {'versionCode': 7});
+    await cmd(owner, 'unarchive_windows', {'versionCode': 7});
     final r = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')));
     expect(r.statusCode, 200);
     expect(r.headers['content-disposition'], contains('Dawadiya-Setup-1.0.8.exe'));

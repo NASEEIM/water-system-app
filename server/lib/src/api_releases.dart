@@ -311,6 +311,16 @@ extension ReleasesApi on DawadiyaApi {
         r = await tx.execute(
             Sql.named("UPDATE desktop_releases SET status = 'ready' WHERE version_code = @c RETURNING sig"),
             parameters: {'c': code});
+      case 'archive':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'archived' WHERE version_code = @c "
+                "AND status <> 'published' RETURNING sig"),
+            parameters: {'c': code});
+      case 'unarchive':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'ready' WHERE version_code = @c "
+                "AND status = 'archived' RETURNING sig"),
+            parameters: {'c': code});
       default:
         r = await tx.execute(
             Sql.named("DELETE FROM desktop_releases WHERE version_code = @c AND status <> 'published' RETURNING sig"),
