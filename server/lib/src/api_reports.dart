@@ -133,8 +133,13 @@ extension ReportsApi on DawadiyaApi {
           final lock = store.accountLocks.putIfAbsent(lockKey, () => SecurityLockState());
           lock.failedAttempts += 1;
           if (lock.failedAttempts >= 5) {
-            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 4);
-            lock.lockedUntil = DateTime.now().add(_lockDuration(lock.escalationLevel));
+            lock.escalationLevel = (lock.escalationLevel + 1).clamp(1, 6);
+            // رمز الاستعادة 6 أرقام: القفل يتصاعد لين 24 ساعة (عشان التخمين البطيء ما ينجح)
+            lock.lockedUntil = DateTime.now().add(lock.escalationLevel >= 6
+                ? const Duration(hours: 24)
+                : lock.escalationLevel == 5
+                    ? const Duration(hours: 6)
+                    : _lockDuration(lock.escalationLevel));
             lock.failedAttempts = 0;
           }
           await _saveStore(tx, store);

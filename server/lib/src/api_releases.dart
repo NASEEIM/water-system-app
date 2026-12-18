@@ -127,8 +127,14 @@ extension ReleasesApi on DawadiyaApi {
     };
     // تكملة بعد انقطاع: نتأكد من المدى قبل ما نبدأ
     final range = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(req.headers['range']?.trim() ?? '');
-    if (range != null && int.parse(range.group(1)!) >= size) {
-      return Response(416, headers: {'content-range': 'bytes */$size'});
+    if (range != null) {
+      final from = int.parse(range.group(1)!);
+      final endRaw = range.group(2)!;
+      final end = endRaw.isEmpty ? size - 1 : min(int.parse(endRaw), size - 1);
+      // مدى مقلوب أو خارج الملف: نرفضه قبل ما نحجز مكان تحميل (كان يقفل التحميلات للكل)
+      if (from >= size || end < from) {
+        return Response(416, headers: {'content-range': 'bytes */$size'});
+      }
     }
     final disk = await _diskCopy(sha, size, () async {
       final x = await pool.execute(

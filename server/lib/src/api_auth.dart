@@ -254,6 +254,18 @@ extension AuthApi on DawadiyaApi {
             if (left == null || dLeft < left) left = dLeft;
           }
         }
+        // أقفال الأجهزة ما تكبر بلا حد (معرّفات أجهزة جديدة من مهاجم): نخلي المقفولة حالياً وآخر 300
+        final dKeys = store.accountLocks.keys.where((k) => k.startsWith('d:')).toList();
+        if (dKeys.length > 300) {
+          for (final k in dKeys) {
+            final l = store.accountLocks[k];
+            if (l != null && !l.isLocked && l.failedAttempts <= 1) store.accountLocks.remove(k);
+          }
+          final left = store.accountLocks.keys.where((k) => k.startsWith('d:')).toList();
+          for (final k in left.take(left.length > 300 ? left.length - 300 : 0)) {
+            if (store.accountLocks[k]?.isLocked != true) store.accountLocks.remove(k);
+          }
+        }
         await _saveStore(tx, store);
         await tx.execute(
           Sql.named('''

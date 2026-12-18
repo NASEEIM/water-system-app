@@ -251,7 +251,7 @@ extension PushApi on DawadiyaApi {
     final sig = _clip(q['s'], 80);
     final out = outbound;
     var done = false;
-    if (out != null && id.isNotEmpty && sig == out.unsubSig(id)) {
+    if (out != null && id.isNotEmpty && PasswordSecurityUtil.constantTimeEquals(sig, out.unsubSig(id))) {
       await pool.runTx((tx) async {
         final r = await tx.execute(Sql.named('SELECT 1 FROM meters WHERE id = @id'),
             parameters: {'id': id});
@@ -334,10 +334,8 @@ extension PushApi on DawadiyaApi {
       meterId = m.id;
     });
     final dest = to;
-    if (dest == null) {
-      throw ApiError(404,
-          'البيانات غير مطابقة، أو ما عندك بريد مؤكد. اختار «ما عندي رمز» ويتواصل معك المسؤول.');
-    }
+    // نفس الرد دايماً (ما نكشف إن الاسم ورقم العداد والبريد صحيحين)
+    if (dest == null) return _json({'ok': true});
     {
       await out.mail(
         to: dest,

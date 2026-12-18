@@ -136,7 +136,11 @@ class DawadiyaApi {
   bool _rateLimited(String bucket, String ip, int max, Duration per) {
     if (ip.isEmpty) return false;
     final now = DateTime.now();
-    if (_hits.length > 20000) _hits.clear();
+    // كثرت المفاتيح: نشيل المنتهية بس (مسح الكل كان يصفّر كل الحدود لمن يغرق السيرفر بعناوين جديدة)
+    if (_hits.length > 20000) {
+      _hits.removeWhere((_, v) => v.isEmpty || now.difference(v.last) > const Duration(hours: 24));
+      if (_hits.length > 50000) _hits.clear();
+    }
     final key = '$bucket|$ip';
     final list = _hits.putIfAbsent(key, () => <DateTime>[])
       ..removeWhere((t) => now.difference(t) > per);
