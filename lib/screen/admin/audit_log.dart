@@ -16,7 +16,7 @@ const _auditCats = <_AuditCat>[
   _AuditCat('تعديل معلومات العملاء', Icons.manage_accounts_outlined, Color(0xFF5E35B1),
       ['patch_meter', 'reset_client_password']),
   _AuditCat('القراءات والفواتير', Icons.speed_rounded, Color(0xFF00897B),
-      ['record_reading', 'set_month_fees', 'set_unit_price', 'set_invoice_start']),
+      ['record_reading', 'mark_skipped', 'set_month_fees', 'set_unit_price', 'set_invoice_start']),
   _AuditCat('السداد', Icons.payments_outlined, Color(0xFF2E7D32),
       ['pay', 'cancel_month_payments', 'cancel_cash', 'hand_over_cash']),
   _AuditCat('الشحن والمحافظ', Icons.account_balance_wallet_outlined, Color(0xFF00838F),
@@ -26,15 +26,21 @@ const _auditCats = <_AuditCat>[
   _AuditCat('الأرشفة والحذف', Icons.archive_outlined, Color(0xFF6D4C41),
       ['archive_meter', 'restore_meter', 'delete_meter', 'replace_meter', 'wipe_test_data']),
   _AuditCat('التنبيهات والبلاغات', Icons.campaign_outlined, Color(0xFFD81B60),
-      ['save_announcement', 'end_announcement', 'create_report', 'update_report']),
+      ['save_announcement', 'end_announcement', 'create_report', 'update_report', 'broadcast']),
   _AuditCat('الأمان', Icons.shield_outlined, Color(0xFFC62828), [
     'login_failed', 'change_password', 'set_pin', 'set_recovery_code', 'recover_password',
     'recover_failed', 'revoke_session', 'revoke_other_sessions', 'dismiss_account', 'restore_account',
+    'session_idle', 'email_verified', 'email_removed', 'email_unsubscribed',
   ]),
   _AuditCat('الموظفين', Icons.badge_outlined, Color(0xFF3949AB), ['save_staff', 'delete_staff']),
   _AuditCat('المسؤولين', Icons.admin_panel_settings_outlined, Color(0xFF0A2A66),
       ['save_admin', 'delete_admin', 'request_approval', 'decide_approval', 'patch_settings'],
       ownerOnly: true),
+  _AuditCat('نسخ التطبيق', Icons.system_update_rounded, Color(0xFF546E7A), [
+    'upload_release', 'publish_release', 'unpublish_release', 'archive_release', 'unarchive_release',
+    'delete_release', 'upload_windows', 'publish_windows', 'unpublish_windows', 'archive_windows',
+    'unarchive_windows', 'delete_windows', 'seed_demo',
+  ], ownerOnly: true),
 ];
 
 _AuditCat? _auditCatOf(String type) {
@@ -302,8 +308,47 @@ extension _AuditLogPart on _DawadiyaControllerScreenState {
       case 'patch_settings':
         final f = (p['fields'] is List) ? (p['fields'] as List).join('، ') : '';
         return (title: 'تعديل الإعدادات', detail: f);
+      // نسخ التطبيق (جوال وكمبيوتر)
+      case 'upload_release':
+      case 'upload_windows':
+      case 'publish_release':
+      case 'publish_windows':
+      case 'unpublish_release':
+      case 'unpublish_windows':
+      case 'archive_release':
+      case 'archive_windows':
+      case 'unarchive_release':
+      case 'unarchive_windows':
+      case 'delete_release':
+      case 'delete_windows':
+        final t = '${e['type']}';
+        final pc = t.endsWith('_windows') ? 'الكمبيوتر' : 'الجوال';
+        final ver = '${p['versionName'] ?? (p['versionCode'] != null ? '1.0.${p['versionCode']}' : '')}';
+        const verbs = {
+          'upload': 'وصلت نسخة', 'publish': 'نشر نسخة', 'unpublish': 'إيقاف نشر نسخة',
+          'archive': 'أرشفة نسخة', 'unarchive': 'استرجاع نسخة', 'delete': 'حذف نسخة',
+        };
+        final verb = verbs[t.substring(0, t.lastIndexOf('_'))] ?? t;
+        return (
+          title: '$verb $pc${ver.isEmpty ? '' : ' $ver'}',
+          detail: p['forced'] == true ? 'تحديث إجباري' : (p['forced'] == false ? 'تحديث اختياري' : ''),
+        );
+      case 'broadcast':
+        return (title: 'رسالة جماعية: ${p['title'] ?? ''}', detail: '${p['count'] ?? 0} عميل');
+      case 'email_verified':
+        return (title: w('توثيق البريد'), detail: '');
+      case 'email_removed':
+        return (title: w('حذف البريد'), detail: '');
+      case 'email_unsubscribed':
+        return (title: w('إيقاف رسائل البريد'), detail: '');
+      case 'mark_skipped':
+        return (title: w('تخطي قراءة ${p['month'] ?? ''}'), detail: '${p['reason'] ?? ''}${p['note'] != null ? ' • ${p['note']}' : ''}');
+      case 'seed_demo':
+        return (title: 'بيانات تجربة', detail: '${p['count'] ?? 0} عداد');
+      case 'session_idle':
+        return (title: 'خروج تلقائي لعدم الاستخدام', detail: '${p['days'] ?? ''} يوم');
       default:
-        return (title: '${e['type']}', detail: '');
+        return (title: 'عملية أخرى', detail: '${e['type']}');
     }
   }
 
