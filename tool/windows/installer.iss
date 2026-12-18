@@ -25,6 +25,8 @@ UninstallDisplayIcon={app}\water_system_app.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
@@ -46,3 +48,5 @@ Name: "{autodesktop}\مياه الداودية"; Filename: "{app}\water_system_a
 
 [Run]
 Filename: "{app}\water_system_app.exe"; Description: "{cm:LaunchProgram,مياه الداودية}"; Flags: nowait postinstall skipifsilent
+; التحديث من داخل البرنامج (تثبيت صامت): يرجع يفتح البرنامج لحاله
+Filename: "{app}\water_system_app.exe"; Flags: nowait skipifnotsilent

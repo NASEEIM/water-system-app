@@ -24,6 +24,9 @@ bool get isMobileDevice =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
+/// برنامج الويندوز المثبّت (مو المتصفح)
+bool get isWindowsDesktop => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
 /// نسخة الكمبيوتر: شاشة عريضة (قائمة جانبية بدل الشريط السفلي)
 bool isWideScreen(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
 

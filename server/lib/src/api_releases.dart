@@ -78,6 +78,20 @@ extension ReleasesApi on DawadiyaApi {
     return _json({'ok': true, 'version_code': code, 'sha256': hash});
   }
 
+  /// برنامج الويندوز يسأل: فيه نسخة أحدث؟ (بدون دخول)
+  Future<Response> _appWindowsLatest(Request req) async {
+    final r = await pool.execute(
+        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+    if (r.isEmpty) return _json({'versionCode': 0});
+    return _json({
+      'versionCode': r.first[0],
+      'versionName': '${r.first[1]}',
+      'size': r.first[2],
+      'sha256': '${r.first[3]}',
+      'url': '/api/app/windows',
+    });
+  }
+
   /// تحميل آخر نسخة ويندوز
   Future<Response> _appWindows(Request req) async {
     final ip = _clientIp(req);

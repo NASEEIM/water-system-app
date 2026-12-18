@@ -791,6 +791,11 @@ void main() {
     expect(r.statusCode, 200);
     expect(r.headers['content-disposition'], contains('Dawadiya-Setup-1.0.8.exe'));
     expect(await r.read().expand((x) => x).toList(), exe(8));
+    final lt = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows/latest')));
+    final lj = jsonDecode(await lt.readAsString()) as Map<String, dynamic>;
+    expect(lj['versionCode'], 8);
+    expect(lj['versionName'], '1.0.8');
+    expect(lj['sha256'], isNotEmpty);
     final n = await pool.execute('SELECT count(*) FROM desktop_releases');
     expect(n.first[0], 3);
     page = await (await h2(Request('GET', Uri.parse('http://localhost/download')))).readAsString();
