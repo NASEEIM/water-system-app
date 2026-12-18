@@ -6,6 +6,8 @@ part of '../../main.dart';
 class _BubbleState {
   static final pos = ValueNotifier<Offset?>(null); // نسبة من الشاشة (0..1)
   static bool loaded = false;
+  static bool dragging = false;
+  static Offset px = Offset.zero; // مكان الإصبع بالبكسل أثناء السحب
   static const key = 'support_bubble_pos';
 }
 
@@ -46,16 +48,27 @@ extension _FloatingSupportPart on _DawadiyaControllerScreenState {
             final frac = f ?? const Offset(0.0, 0.72); // الافتراضي: يسار تحت (فوق شريط التنقل)
             final left = (frac.dx * (w - size)).clamp(4.0, w - size - 4);
             final top = (frac.dy * (h - size)).clamp(8.0, h - size - 90);
-            return Positioned(
+            // أثناء السحب يتبع الإصبع فوراً، ولما يترك ينزلق للطرف بنعومة
+            return AnimatedPositioned(
+              duration: _BubbleState.dragging ? Duration.zero : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
               left: left,
               top: top,
               child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) {
+                  _BubbleState.dragging = true;
+                  _BubbleState.px = Offset(left, top);
+                },
                 onPanUpdate: (d) {
-                  final nx = ((left + d.delta.dx) / (w - size)).clamp(0.0, 1.0);
-                  final ny = ((top + d.delta.dy) / (h - size)).clamp(0.0, 1.0);
+                  // نجمع الحركة بالبكسل (قبل كان ياخذ المكان القديم فيضيع جزء من الحركة ويبطّئ)
+                  _BubbleState.px += d.delta;
+                  final nx = (_BubbleState.px.dx / (w - size)).clamp(0.0, 1.0);
+                  final ny = (_BubbleState.px.dy / (h - size)).clamp(0.0, 1.0);
                   _BubbleState.pos.value = Offset(nx, ny);
                 },
                 onPanEnd: (_) {
+                  _BubbleState.dragging = false;
                   // يلصق بأقرب طرف
                   final cur = _BubbleState.pos.value ?? frac;
                   final snapped = Offset(cur.dx < 0.5 ? 0.0 : 1.0, cur.dy);
