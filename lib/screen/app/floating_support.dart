@@ -67,6 +67,7 @@ extension _FloatingSupportPart on _DawadiyaControllerScreenState {
                   final ny = (_BubbleState.px.dy / (h - size)).clamp(0.0, 1.0);
                   _BubbleState.pos.value = Offset(nx, ny);
                 },
+                onPanCancel: () => _BubbleState.dragging = false,
                 onPanEnd: (_) {
                   _BubbleState.dragging = false;
                   // يلصق بأقرب طرف
