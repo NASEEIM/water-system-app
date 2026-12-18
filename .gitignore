@@ -1,0 +1,27 @@
+# أسرار ومفاتيح: ما تنرفع للمستودع أبداً
+.env
+.env.*
+*.keystore
+*.jks
+key.properties
+firebase-sa.json
+*-sa.json
+*.pem
+!lib/**/*.pem
+*.age
+age-key*.txt
+
+# ملفات البناء والأدوات
+build/
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+android/
+ios/
+windows/
+linux/
+macos/

@@ -6,6 +6,7 @@
 //   * PDF: نضع نفس الصورة داخل صفحة A4، فيطابق الملف الفاتورة تماماً
 //     دون الحاجة لخطوط عربية داخل ملف الـ PDF.
 
+import '../platform/desktop_save.dart';
 import '../platform/platform_utils.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:io';
@@ -70,6 +71,10 @@ class InvoiceExporter {
   }) async {
     if (kIsWeb) {
       downloadInBrowser(bytes, fileName, mimeType);
+      return;
+    }
+    if (isWindowsDesktop) {
+      await saveFileWithDialog(bytes, fileName, title: 'حفظ الفاتورة');
       return;
     }
     final dir = await getTemporaryDirectory();

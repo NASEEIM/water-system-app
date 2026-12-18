@@ -55,21 +55,28 @@ extension ReleasesApi on DawadiyaApi {
       return _json({'ok': false, 'error': 'ملف الويندوز غير صالح.'}, status: 400);
     }
     final hash = sha256.convert(bytes).toString();
+    // الختم الرقمي من GitHub (base64). البرنامج يرفض التحديث بدونه.
+    final sig = (req.headers['x-signature'] ?? '').trim();
+    if (sig.length > 200 || !RegExp(r'^[A-Za-z0-9+/=]*$').hasMatch(sig)) {
+      return _json({'ok': false, 'error': 'الختم غير صالح.'}, status: 400);
+    }
     await pool.runTx((tx) async {
       await tx.execute(
         Sql.named('''
-          INSERT INTO desktop_releases (version_code, version_name, file, sha256, size)
-          VALUES (@c, @n, @f, @h, @s)
+          INSERT INTO desktop_releases (version_code, version_name, file, sha256, size, status, sig)
+          VALUES (@c, @n, @f, @h, @s, 'ready', @g)
           ON CONFLICT (version_code) DO NOTHING
         '''),
         parameters: {
           'c': code, 'n': name, 'f': TypedValue(Type.byteArray, bytes),
-          'h': hash, 's': bytes.length,
+          'h': hash, 's': bytes.length, 'g': sig,
         },
       );
+      // آخر 3 نسخ، والمنشورة حالياً ما تنحذف أبداً
       await tx.execute('''
         DELETE FROM desktop_releases WHERE version_code NOT IN (
           SELECT version_code FROM desktop_releases ORDER BY version_code DESC LIMIT 3)
+        AND version_code <> COALESCE((SELECT max(version_code) FROM desktop_releases WHERE status = 'published'), -1)
       ''');
       await appendEvent(tx,
           actor: 'GitHub', role: 'system', type: 'upload_windows',
@@ -81,13 +88,20 @@ extension ReleasesApi on DawadiyaApi {
   /// برنامج الويندوز يسأل: فيه نسخة أحدث؟ (بدون دخول)
   Future<Response> _appWindowsLatest(Request req) async {
     final r = await pool.execute(
-        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_code, version_name, size, sha256, sig FROM desktop_releases WHERE status = 'published' "
+        'ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'versionCode': 0});
+    // إجباري لو آخر نسخة أندرويد منشورة إجبارية (قرار المالك: نفس الإعداد للكل)
+    final f = await pool.execute(
+        "SELECT forced FROM app_releases WHERE status = 'published' ORDER BY version_code DESC LIMIT 1");
+    final forced = f.isNotEmpty && f.first[0] == true;
     return _json({
+      'forced': forced,
       'versionCode': r.first[0],
       'versionName': '${r.first[1]}',
       'size': r.first[2],
       'sha256': '${r.first[3]}',
+      'sig': '${r.first[4]}',
       'url': '/api/app/windows',
     });
   }
@@ -95,7 +109,10 @@ extension ReleasesApi on DawadiyaApi {
   /// تحميل آخر نسخة ويندوز
   Future<Response> _appWindows(Request req) async {
     final ip = _clientIp(req);
-    if (_rateLimited('win', ip, 8, const Duration(hours: 1))) {
+    final resuming = (req.headers['range'] ?? '').startsWith('bytes=') &&
+        !(req.headers['range'] ?? '').startsWith('bytes=0-');
+    if (resuming ? _rateLimited('win-range', ip, 60, const Duration(hours: 1))
+        : _rateLimited('win', ip, 8, const Duration(hours: 1))) {
       return _json({'ok': false, 'error': 'تحميلات كثيرة، جرّب بعد ساعة.'}, status: 429);
     }
     // نفس حد التحميلات المتزامنة حق الأندرويد (ما نحمّل الملف كامل في الذاكرة)
@@ -103,28 +120,52 @@ extension ReleasesApi on DawadiyaApi {
       return _json({'ok': false, 'error': 'السيرفر مشغول، جرّب بعد شوي.'}, status: 503);
     }
     final r = await pool.execute(
-        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_code, version_name, size, sha256 FROM desktop_releases WHERE status = 'published' "
+        'ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'ok': false, 'error': 'نسخة الويندوز غير متاحة حالياً.'}, status: 404);
     final code = r.first[0] as int;
     final name = '${r.first[1]}'.replaceAll(RegExp(r'[^0-9.]'), '');
     final size = r.first[2] as int;
-    _activeDownloads++;
-    return Response.ok(_windowsChunks(code, size), headers: {
+    final sha = '${r.first[3]}';
+    final headers = {
       'content-type': 'application/octet-stream',
       'content-disposition': 'attachment; filename="Dawadiya-Setup-$name.exe"',
-      'content-length': '$size',
-      'etag': '"${r.first[3]}"',
+      'accept-ranges': 'bytes',
+      'etag': '"$sha"',
       'cache-control': 'no-cache',
       'x-content-type-options': 'nosniff',
+    };
+    // تكملة بعد انقطاع: نتأكد من المدى قبل ما نبدأ
+    final range = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(req.headers['range']?.trim() ?? '');
+    if (range != null) {
+      final from = int.parse(range.group(1)!);
+      final endRaw = range.group(2)!;
+      final end = endRaw.isEmpty ? size - 1 : min(int.parse(endRaw), size - 1);
+      // مدى مقلوب أو خارج الملف: نرفضه قبل ما نحجز مكان تحميل (كان يقفل التحميلات للكل)
+      if (from >= size || end < from) {
+        return Response(416, headers: {'content-range': 'bytes */$size'});
+      }
+    }
+    final disk = await _diskCopy(sha, size, () async {
+      final x = await pool.execute(
+        Sql.named('SELECT file FROM desktop_releases WHERE version_code = @c'),
+        parameters: {'c': code},
+      );
+      return x.isEmpty ? null : x.first[0] as List<int>;
     });
+    _activeDownloads++;
+    if (disk != null) {
+      return _sendRange(req, (a, b) => _fileStream(disk, a, b), size, headers);
+    }
+    return _sendRange(req, (a, b) => _windowsChunks(code, a, b), size, headers);
   }
 
-  Stream<List<int>> _windowsChunks(int code, int size) async* {
+  Stream<List<int>> _windowsChunks(int code, int from, int end) async* {
     const chunk = 1024 * 1024;
-    var pos = 0;
+    var pos = from;
     try {
-      while (pos < size) {
-        final len = min(chunk, size - pos);
+      while (pos <= end) {
+        final len = min(chunk, end - pos + 1);
         final r = await pool.execute(
           Sql.named('SELECT substring(file from @p for @l) FROM desktop_releases WHERE version_code = @c'),
           parameters: {'p': pos + 1, 'l': len, 'c': code},
@@ -232,8 +273,19 @@ extension ReleasesApi on DawadiyaApi {
              uploaded_at::text, COALESCE(published_at::text, '')
       FROM app_releases ORDER BY version_code DESC
     ''');
+    final w = await pool.execute('''
+      SELECT version_code, version_name, size, status, sig <> '', created_at::text
+      FROM desktop_releases ORDER BY version_code DESC
+    ''');
     return _json({
       'ok': true,
+      'windows': [
+        for (final x in w)
+          {
+            'versionCode': x[0], 'versionName': x[1], 'size': x[2], 'status': x[3],
+            'signed': x[4], 'uploadedAt': x[5],
+          }
+      ],
       'releases': [
         for (final x in r)
           {
@@ -243,6 +295,31 @@ extension ReleasesApi on DawadiyaApi {
           }
       ],
     });
+  }
+
+  /// نسخ الويندوز: نشر / إيقاف / حذف (للمالك)
+  Future<Map<String, dynamic>> _windowsReleaseCmd(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, String action) async {
+    final code = _num(b, 'versionCode').toInt();
+    final Result r;
+    switch (action) {
+      case 'publish':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'published' WHERE version_code = @c RETURNING sig"),
+            parameters: {'c': code});
+      case 'unpublish':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'ready' WHERE version_code = @c RETURNING sig"),
+            parameters: {'c': code});
+      default:
+        r = await tx.execute(
+            Sql.named("DELETE FROM desktop_releases WHERE version_code = @c AND status <> 'published' RETURNING sig"),
+            parameters: {'c': code});
+    }
+    if (r.isEmpty) throw ApiError(404, 'النسخة غير موجودة (أو منشورة وما تنحذف).');
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: '${action}_windows', payload: {'versionCode': code});
+    return {'versionCode': code};
   }
 
   Future<Map<String, dynamic>> _publishRelease(
@@ -349,6 +426,72 @@ extension ReleasesApi on DawadiyaApi {
     return (perAbi: false, abi: '', sha256: u.first[0] as String, size: (u.first[1] as num).toInt());
   }
 
+  // ------------------------------------------------ نسخة جاهزة على القرص (سرعة التحميل)
+  // الملف داخل القاعدة مضغوط، وقراءته قطع كانت تفك ضغطه كامل مع كل قطعة.
+  // الحين: أول تحميل يحفظ نسخة على القرص، وكل تحميل بعده يطلع منها مباشرة.
+
+  static final _cacheBusy = <String, Future<File?>>{};
+
+  String get _dlCacheDir => Platform.environment['DOWNLOAD_CACHE'] ?? '/tmp/dawadiya-dl';
+
+  Future<File?> _diskCopy(String sha, int size, Future<List<int>?> Function() load) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(sha)) return Future.value(null);
+    return _cacheBusy[sha] ??= () async {
+      try {
+        final dir = Directory(_dlCacheDir);
+        await dir.create(recursive: true);
+        final f = File('${dir.path}/$sha.bin');
+        if (await f.exists() && await f.length() == size) return f;
+        final bytes = await load();
+        if (bytes == null || bytes.length != size || sha256.convert(bytes).toString() != sha) return null;
+        final tmp = File('${f.path}.part');
+        await tmp.writeAsBytes(bytes, flush: true);
+        await tmp.rename(f.path);
+        // نخلي آخر 8 ملفات بس
+        final all = (await dir.list().where((e) => e is File && e.path.endsWith('.bin')).cast<File>().toList())
+          ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+        for (final old in all.skip(8)) {
+          try {
+            await old.delete();
+          } catch (_) {}
+        }
+        return f;
+      } catch (_) {
+        return null; // القرص ما ينفع: نرسل من القاعدة مثل قبل
+      } finally {
+        _cacheBusy.remove(sha);
+      }
+    }();
+  }
+
+  /// يرسل ملف (كامل أو جزء منه لو التحميل يكمل بعد انقطاع)
+  Response _sendRange(Request req, Stream<List<int>> Function(int from, int end) body, int total,
+      Map<String, String> headers) {
+    final range = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(req.headers['range']?.trim() ?? '');
+    if (range == null) {
+      return Response.ok(body(0, total - 1), headers: {...headers, 'content-length': '$total'});
+    }
+    final from = int.parse(range.group(1)!);
+    final endRaw = range.group(2)!;
+    final end = endRaw.isEmpty ? total - 1 : min(int.parse(endRaw), total - 1);
+    if (from >= total || end < from) {
+      return Response(416, headers: {'content-range': 'bytes */$total'});
+    }
+    return Response(206, body: body(from, end), headers: {
+      ...headers,
+      'content-length': '${end - from + 1}',
+      'content-range': 'bytes $from-$end/$total',
+    });
+  }
+
+  Stream<List<int>> _fileStream(File f, int from, int end) async* {
+    try {
+      yield* f.openRead(from, end + 1);
+    } finally {
+      _activeDownloads--;
+    }
+  }
+
   /// يرسل الملف قطع (1 ميجا) من القاعدة: الذاكرة ما تمتلي مهما كبر الملف
   Stream<List<int>> _apkChunks(
       int code, ({bool perAbi, String abi, String sha256, int size}) f, int from, int end) async* {
@@ -423,24 +566,28 @@ extension ReleasesApi on DawadiyaApi {
       'accept-ranges': 'bytes',
       'etag': '"${f.sha256}"',
     };
-    var end = total - 1;
     if (range != null) {
       final endRaw = range.group(2)!;
-      end = endRaw.isEmpty ? total - 1 : min(int.parse(endRaw), total - 1);
+      final end = endRaw.isEmpty ? total - 1 : min(int.parse(endRaw), total - 1);
       if (from >= total || end < from) {
         return Response(416, headers: {'content-range': 'bytes */$total'});
       }
     }
+    // نسخة القرص (أسرع بكثير)، ولو ما تيسّرت نرسل من القاعدة مثل قبل
+    final disk = await _diskCopy(f.sha256, total, () async {
+      final r = await pool.execute(
+        Sql.named(f.perAbi
+            ? 'SELECT apk FROM app_release_files WHERE version_code = @c AND abi = @a'
+            : 'SELECT apk FROM app_releases WHERE version_code = @c'),
+        parameters: {'c': c, if (f.perAbi) 'a': f.abi},
+      );
+      return r.isEmpty ? null : r.first[0] as List<int>;
+    });
     _activeDownloads++;
-    final body = _apkChunks(c, f, from, end);
-    if (range != null) {
-      return Response(206, body: body, headers: {
-        ...headers,
-        'content-length': '${end - from + 1}',
-        'content-range': 'bytes $from-$end/$total',
-      });
+    if (disk != null) {
+      return _sendRange(req, (a, b) => _fileStream(disk, a, b), total, headers);
     }
-    return Response.ok(body, headers: {...headers, 'content-length': '$total'});
+    return _sendRange(req, (a, b) => _apkChunks(c, f, a, b), total, headers);
   }
 
   /// صفحة تحميل التطبيق: أندرويد، كمبيوتر (نسخة المتصفح لين تجهز نسخة ويندوز)، آيفون قريباً
@@ -457,11 +604,11 @@ extension ReleasesApi on DawadiyaApi {
             '<p class="v">الإصدار $name</p>'
         : '<p class="btn off">📱 أندرويد: ما فيه نسخة منشورة حالياً</p>';
     final w = await pool.execute(
-        'SELECT version_name FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_name FROM desktop_releases WHERE status = 'published' ORDER BY version_code DESC LIMIT 1");
     final pc = w.isNotEmpty
         ? '<a class="btn pc" href="/api/app/windows" data-t="p">💻 تحميل للكمبيوتر (ويندوز)</a>'
             '<p class="v">الإصدار ${'${w.first[0]}'.replaceAll(RegExp(r'[^0-9.]'), '')}</p>'
-        : '<a class="btn pc" href="/web/" data-t="p">💻 تحميل للكمبيوتر</a>';
+        : '<a class="btn pc" href="/web/" target="_blank" rel="noopener" data-t="p">💻 تحميل للكمبيوتر</a>';
     final pcSteps = w.isNotEmpty
         ? '1. اضغط «تحميل للكمبيوتر (ويندوز)» وشغّل الملف بعد ما يخلص.<br>'
             '2. لو طلع «Windows protected your PC»: اضغط More info ثم Run anyway.<br>'
@@ -489,9 +636,9 @@ body{margin:0;font-family:Tahoma,Arial,sans-serif;background:linear-gradient(180
 <div class="d">💧</div><h1>مشروع مياه الداودية</h1><p class="s">فواتيرك وسدادك ومحفظتك في جهازك</p>
 $android
 $pc
-<p class="mac">ماك أو غيره؟ <a href="/web/">ادخل من المتصفح</a></p>
-<a class="btn ios" href="/web/" data-t="i">🍎 تحميل للآيفون</a>
-<a class="web" href="/web/">أو ادخل من المتصفح بدون تحميل ←</a>
+<p class="mac">ماك أو غيره؟ <a href="/web/" target="_blank" rel="noopener">ادخل من المتصفح</a></p>
+<a class="btn ios" href="/web/" target="_blank" rel="noopener" data-t="i">🍎 تحميل للآيفون</a>
+<a class="web" href="/web/" target="_blank" rel="noopener">أو ادخل من المتصفح بدون تحميل ←</a>
 <div class="st">
 <div id="ta" class="on"><b>طريقة التثبيت على أندرويد:</b><br>
 1. اضغط «تحميل لهاتف أندرويد» وانتظر لين يخلص.<br>
@@ -499,7 +646,7 @@ $pc
 3. لو طلب «السماح بالتثبيت من هذا المصدر»: وافق.<br>
 4. ادخل باسمك ورقم العداد وكلمة المرور.</div>
 <div id="ti"><b>على الآيفون:</b><br>
-1. افتح هالصفحة من <b>سفاري</b>، واضغط «تحميل للآيفون».<br>
+1. افتح هالصفحة من <b>سفاري</b>، واضغط «تحميل للآيفون» (يفتح في نافذة جديدة، وهالصفحة تبقى).<br>
 2. اضغط زر المشاركة ⬆️ تحت الشاشة.<br>
 3. اختر «إضافة إلى الشاشة الرئيسية» ثم «إضافة».<br>
 4. تطلع أيقونة المشروع على شاشتك، افتحها وادخل باسمك ورقم العداد وكلمة المرور.<br>

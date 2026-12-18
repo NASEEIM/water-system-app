@@ -775,11 +775,14 @@ void main() {
     Future<Response> upload(int code, List<int> body, {String? k}) async => h2(Request(
           'POST', Uri.parse('http://localhost/api/releases/windows'),
           body: body,
-          headers: {'x-upload-token': k ?? key, 'x-version-code': '$code', 'x-version-name': '1.0.$code'},
+          headers: {
+            'x-upload-token': k ?? key, 'x-version-code': '$code', 'x-version-name': '1.0.$code',
+            'x-signature': 'c2lnLSRjb2Rl',
+          },
         ));
     // قبل أي رفع: زر الكمبيوتر يفتح نسخة المتصفح
     var page = await (await h2(Request('GET', Uri.parse('http://localhost/download')))).readAsString();
-    expect(page, contains('href="/web/" data-t="p"'));
+    expect(page, contains('href="/web/" target="_blank" rel="noopener" data-t="p"'));
     expect((await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')))).statusCode, 404);
 
     expect((await upload(5, exe(1), k: 'wrong-key-wrong-key-xx')).statusCode, 401);
@@ -787,6 +790,10 @@ void main() {
     for (final c in [5, 6, 7, 8]) {
       expect((await upload(c, exe(c))).statusCode, 200);
     }
+    // ترتفع «جاهزة»: ما تنزل للناس لين المالك ينشرها
+    expect((await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')))).statusCode, 404);
+    await cmd(admin, 'publish_windows', {'versionCode': 8}, expectStatus: 403);
+    await cmd(owner, 'publish_windows', {'versionCode': 8});
     final r = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')));
     expect(r.statusCode, 200);
     expect(r.headers['content-disposition'], contains('Dawadiya-Setup-1.0.8.exe'));
@@ -796,6 +803,20 @@ void main() {
     expect(lj['versionCode'], 8);
     expect(lj['versionName'], '1.0.8');
     expect(lj['sha256'], isNotEmpty);
+    expect(lj['sig'], 'c2lnLSRjb2Rl', reason: 'الختم يوصل للبرنامج');
+    expect(lj['forced'], isA<bool>(), reason: 'إجباري الويندوز يتبع إجباري الأندرويد');
+    // تكملة بعد انقطاع (Range) من نسخة القرص
+    final part = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows'),
+        headers: {'range': 'bytes=100-199'}));
+    expect(part.statusCode, 206);
+    expect(part.headers['content-range'], 'bytes 100-199/${exe(8).length}');
+    expect(await part.read().expand((x) => x).toList(), exe(8).sublist(100, 200));
+    final again = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows')));
+    expect(await again.read().expand((x) => x).toList(), exe(8), reason: 'ثاني تحميل من القرص نفس الملف');
+    // الرابط الرئيسي = صفحة التحميل
+    final root = await h2(Request('GET', Uri.parse('http://localhost/')));
+    expect(root.statusCode, 200);
+    expect(await root.readAsString(), contains('تحميل للكمبيوتر'));
     final n = await pool.execute('SELECT count(*) FROM desktop_releases');
     expect(n.first[0], 3);
     page = await (await h2(Request('GET', Uri.parse('http://localhost/download')))).readAsString();

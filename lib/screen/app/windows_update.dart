@@ -12,15 +12,20 @@ extension _WindowsUpdatePart on _DawadiyaControllerScreenState {
     _updatePromptShown = true;
     final go = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: !r.forced,
+      builder: (ctx) => PopScope(
+        canPop: !r.forced,
+        child: AlertDialog(
         icon: const Icon(Icons.system_update_rounded, size: 40, color: DawadiyaColors.blue),
-        title: const Text('تحديث جديد للبرنامج'),
+        title: Text(r.forced ? 'تحديث مطلوب' : 'تحديث جديد للبرنامج'),
         content: Text('الإصدار ${r.versionName} جاهز.\n'
+            '${r.forced ? 'هذا التحديث إجباري، ولازم تحدّث عشان تكمل.\n' : ''}'
             'التحديث ياخذ دقيقة: البرنامج يقفل ويتثبّت ويرجع يفتح لحاله، وبياناتك ما تتأثر.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
+          if (!r.forced) TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقاً')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حدّث الحين')),
         ],
+      ),
       ),
     );
     if (go != true || !mounted) return;
@@ -53,6 +58,8 @@ extension _WindowsUpdatePart on _DawadiyaControllerScreenState {
       Navigator.of(context, rootNavigator: true).pop();
       _showSnack('ما قدرنا ننزّل التحديث. تأكد من النت وجرّب بعدين.');
       _updatePromptShown = false;
+      // إجباري: نرجع نعرضه لين يتحدّث
+      if (r.forced) Future.delayed(const Duration(seconds: 5), _checkWindowsUpdate);
       return;
     }
     await WindowsUpdater.installAndExit(path);

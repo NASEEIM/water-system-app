@@ -474,6 +474,15 @@ extension CommandsApi on DawadiyaApi {
       case 'publish_release':
         _need(c.isOwner);
         return _publishRelease(tx, c, b);
+      case 'publish_windows':
+        _need(c.isOwner);
+        return _windowsReleaseCmd(tx, c, b, 'publish');
+      case 'unpublish_windows':
+        _need(c.isOwner);
+        return _windowsReleaseCmd(tx, c, b, 'unpublish');
+      case 'delete_windows':
+        _need(c.isOwner);
+        return _windowsReleaseCmd(tx, c, b, 'delete');
       case 'unpublish_release':
         _need(c.isOwner);
         return _unpublishRelease(tx, c, b);

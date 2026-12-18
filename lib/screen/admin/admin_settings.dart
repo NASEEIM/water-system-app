@@ -92,19 +92,8 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
           subtitle: 'العملاء، الفواتير، الصيانة، الدخل الشهري',
           onTap: _exportExcel,
         ),
-        if (_isOwnerSession)
-          SettingsTile(
-            icon: Icons.confirmation_number_outlined,
-            title: 'ترقيم الفواتير',
-            subtitle: 'رقم الفاتورة الجاية: ${_store.nextInvoiceNumber}',
-            onTap: _editInvoiceStart,
-          ),
-        SettingsTile(
-          icon: Icons.smart_toy_outlined,
-          title: 'المساعد الذكي',
-          subtitle: 'اسأل عن الدخل والمتأخرين والمناطق والصيانة',
-          onTap: _openAssistant,
-        ),
+        // ترقيم الفواتير صار داخل «إعدادات المشروع» جنب سعر الوحدة
+        // المساعد الذكي صار في الزر العائم 🤖 (كل الشاشات)
         SettingsTile(
           icon: Icons.campaign_outlined,
           title: 'تنبيه العملاء',
@@ -123,17 +112,10 @@ extension _AdminSettingsPart on _DawadiyaControllerScreenState {
         ),
         if (_isOwnerSession)
           SettingsTile(
-            icon: Icons.delete_sweep,
-            title: 'مسح بيانات التجربة',
-            subtitle: 'يحذف العدادات والمصروفات والتنبيهات، والحسابات تبقى',
-            onTap: _wipeTestData,
-          ),
-        if (_isOwnerSession)
-          SettingsTile(
             icon: Icons.science_outlined,
-            title: 'بيانات تجريبية',
-            subtitle: 'يضيف عدادات وسنة كاملة للتجربة، وتنمسح بـ«مسح بيانات التجربة»',
-            onTap: _openDemoSeed,
+            title: 'أدوات التجربة',
+            subtitle: 'إضافة بيانات تجريبية، ومسحها قبل التشغيل الحقيقي',
+            onTap: _openTestTools,
           ),
         if (_isOwnerSession)
           SettingsTile(

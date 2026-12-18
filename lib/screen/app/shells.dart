@@ -34,9 +34,9 @@ extension _ShellsPart on _DawadiyaControllerScreenState {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1100),
-                    child: _isOfflineSession
+                    child: _withSupportBubble(_isOfflineSession
                         ? Column(children: [_offlineBanner(), Expanded(child: body)])
-                        : body,
+                        : body),
                   ),
                 ),
               ),
@@ -51,9 +51,9 @@ extension _ShellsPart on _DawadiyaControllerScreenState {
       body: WaterBackground(
         child: SafeArea(
           bottom: false,
-          child: _isOfflineSession
+          child: _withSupportBubble(_isOfflineSession
               ? Column(children: [_offlineBanner(), Expanded(child: body)])
-              : body,
+              : body),
         ),
       ),
       bottomNavigationBar: DawadiyaBottomNav(

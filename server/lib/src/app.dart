@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io' show HttpConnectionInfo, File, Platform, stderr;
+import 'dart:io' show HttpConnectionInfo, Directory, File, Platform, stderr;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -136,7 +136,11 @@ class DawadiyaApi {
   bool _rateLimited(String bucket, String ip, int max, Duration per) {
     if (ip.isEmpty) return false;
     final now = DateTime.now();
-    if (_hits.length > 20000) _hits.clear();
+    // كثرت المفاتيح: نشيل المنتهية بس (مسح الكل كان يصفّر كل الحدود لمن يغرق السيرفر بعناوين جديدة)
+    if (_hits.length > 20000) {
+      _hits.removeWhere((_, v) => v.isEmpty || now.difference(v.last) > const Duration(hours: 24));
+      if (_hits.length > 50000) _hits.clear();
+    }
     final key = '$bucket|$ip';
     final list = _hits.putIfAbsent(key, () => <DateTime>[])
       ..removeWhere((t) => now.difference(t) > per);
@@ -238,6 +242,8 @@ class DawadiyaApi {
       ..post('/api/assistant/clear', _guard(_assistantClear))
       ..post('/api/assistant/guest', _assistantGuest)
       ..get('/api/app/latest', _appLatest)
+      // الرابط الرئيسي = صفحة التحميل (أي أحد يكتب الدومين يشوف الأزرار)
+      ..get('/', _downloadPage)
       ..get('/download', _downloadPage)
       ..get('/web', (Request _) => Response.found('/web/'))
       ..get('/web/<rest|.*>', _webFile)

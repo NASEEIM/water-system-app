@@ -14,7 +14,8 @@ extension _CommonUiPart on _DawadiyaControllerScreenState {
     }
     try {
       final XFile? picked = await _imagePicker.pickImage(
-        source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        // الكمبيوتر ما فيه كاميرا للعداد: يختار صورة من الملفات
+        source: fromCamera && isMobileDevice ? ImageSource.camera : ImageSource.gallery,
         // ضغط الصورة: واضحة للقراءة وخفيفة للرفع للسيرفر
         imageQuality: 75,
         maxWidth: 1600,
