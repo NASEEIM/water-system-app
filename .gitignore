@@ -12,7 +12,7 @@ firebase-sa.json
 age-key*.txt
 
 # ملفات البناء والأدوات
-build/
+/build/
 .dart_tool/
 .packages
 .flutter-plugins
@@ -20,8 +20,8 @@ build/
 *.iml
 .idea/
 .vscode/
-android/
-ios/
-windows/
-linux/
-macos/
+/android/
+/ios/
+/windows/
+/linux/
+/macos/
