@@ -796,6 +796,7 @@ void main() {
     expect(lj['versionCode'], 8);
     expect(lj['versionName'], '1.0.8');
     expect(lj['sha256'], isNotEmpty);
+    expect(lj['forced'], isA<bool>(), reason: 'إجباري الويندوز يتبع إجباري الأندرويد');
     // تكملة بعد انقطاع (Range) من نسخة القرص
     final part = await h2(Request('GET', Uri.parse('http://localhost/api/app/windows'),
         headers: {'range': 'bytes=100-199'}));

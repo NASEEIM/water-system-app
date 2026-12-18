@@ -3,6 +3,29 @@ part of '../../main.dart';
 
 /// إعدادات المشروع: السعر، حد الإنذار، الجوالات، الحسابات، رابط التحميل
 extension _ProjectSettingsPart on _DawadiyaControllerScreenState {
+  /// أدوات التجربة: إضافة بيانات تجريبية ومسحها (للمالك)
+  Future<void> _openTestTools() {
+    return _pushThemedPage('أدوات التجربة', 'قبل التشغيل الحقيقي', (setLocal) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 30),
+        children: [
+          SettingsTile(
+            icon: Icons.science_outlined,
+            title: 'بيانات تجريبية',
+            subtitle: 'يضيف عدادات وسنة كاملة للتجربة',
+            onTap: _openDemoSeed,
+          ),
+          SettingsTile(
+            icon: Icons.delete_sweep,
+            title: 'مسح بيانات التجربة',
+            subtitle: 'يحذف العدادات والمصروفات والتنبيهات، والحسابات تبقى',
+            onTap: _wipeTestData,
+          ),
+        ],
+      );
+    });
+  }
+
   // ---------------- إعدادات المشروع ----------------
   Future<void> _openProjectSettingsPage() {
     return _pushThemedPage('إعدادات المشروع', 'السعر وحسابات الدفع', (setLocal) {
@@ -18,6 +41,17 @@ extension _ProjectSettingsPart on _DawadiyaControllerScreenState {
               setLocal(() {});
             },
           ),
+          // ترقيم الفواتير جنب السعر (كلها إعدادات الفوترة). للمالك بس.
+          if (_isOwnerSession)
+            SettingsTile(
+              icon: Icons.confirmation_number_outlined,
+              title: 'ترقيم الفواتير',
+              subtitle: 'رقم الفاتورة الجاية: ${_store.nextInvoiceNumber}',
+              onTap: () async {
+                await _editInvoiceStart();
+                setLocal(() {});
+              },
+            ),
           SettingsTile(
             icon: Icons.phone_in_talk,
             title: 'الأرقام الظاهرة بالفاتورة',

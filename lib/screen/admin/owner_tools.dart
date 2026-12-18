@@ -60,6 +60,11 @@ extension _OwnerToolsPart on _DawadiyaControllerScreenState {
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         return;
       }
+      if (isWindowsDesktop) {
+        final saved = await saveFileWithDialog(Uint8List.fromList(bytes), name, title: 'حفظ ملف الإكسل');
+        if (saved != null) _showSnack('انحفظ الملف ✅\n$saved');
+        return;
+      }
       final dir = await getTemporaryDirectory();
       final f = File('${dir.path}/$name');
       await f.writeAsBytes(bytes, flush: true);

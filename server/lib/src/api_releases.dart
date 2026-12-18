@@ -83,7 +83,12 @@ extension ReleasesApi on DawadiyaApi {
     final r = await pool.execute(
         'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'versionCode': 0});
+    // إجباري لو آخر نسخة أندرويد منشورة إجبارية (قرار المالك: نفس الإعداد للكل)
+    final f = await pool.execute(
+        "SELECT forced FROM app_releases WHERE status = 'published' ORDER BY version_code DESC LIMIT 1");
+    final forced = f.isNotEmpty && f.first[0] == true;
     return _json({
+      'forced': forced,
       'versionCode': r.first[0],
       'versionName': '${r.first[1]}',
       'size': r.first[2],

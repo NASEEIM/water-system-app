@@ -29,12 +29,18 @@ extension _MetersTabPart on _DawadiyaControllerScreenState {
           monthsList.isNotEmpty ? monthsList.last : 'ديسمبر 2026';
     }
 
+    final selectedIdx = monthsList.indexOf(_selectedMonthFilter);
     final filteredMeters = _store.meters.where((m) {
       if (m.isArchived) return false;
       if (_focusedMeter != null && m.id != _focusedMeter!.id) return false;
+      // العداد يظهر في أي شهر كان موجود فيه (انضاف قبله أو فيه)، مو بس لو له فاتورة فيه.
+      // قبل: عداد آخر قراءته نوفمبر يختفي من «ديسمبر» وتطلع الصفحة فاضية.
+      final createdIdx = monthsList.indexOf(m.createdMonth);
       final matchesMonth = _selectedMonthFilter == 'جميع الشهور' ||
           m.billedMonths.contains(_selectedMonthFilter) ||
-          m.createdMonth == _selectedMonthFilter;
+          createdIdx < 0 ||
+          selectedIdx < 0 ||
+          createdIdx <= selectedIdx;
       final q = _searchQuery.trim().toLowerCase();
       final matchesQuery = q.isEmpty ||
           m.clientName.toLowerCase().contains(q) ||

@@ -13,7 +13,8 @@ class WindowsRelease {
   final String versionName;
   final int size;
   final String sha256;
-  const WindowsRelease(this.versionCode, this.versionName, this.size, this.sha256);
+  final bool forced;
+  const WindowsRelease(this.versionCode, this.versionName, this.size, this.sha256, {this.forced = false});
 }
 
 /// تحديث برنامج الويندوز: يسأل السيرفر عن آخر نسخة، ينزّل ملف التثبيت،
@@ -35,7 +36,8 @@ class WindowsUpdater {
       final mine = int.tryParse((await PackageInfo.fromPlatform()).buildNumber) ?? 0;
       // ما عرفنا رقم النسخة المثبّتة: ما نعرض تحديث (عشان ما يتكرر كل فتحة)
       if (mine <= 0 || code <= mine) return null;
-      return WindowsRelease(code, '${j['versionName'] ?? ''}', (j['size'] as num?)?.toInt() ?? 0, '${j['sha256'] ?? ''}');
+      return WindowsRelease(code, '${j['versionName'] ?? ''}', (j['size'] as num?)?.toInt() ?? 0, '${j['sha256'] ?? ''}',
+          forced: j['forced'] == true);
     } catch (_) {
       return null;
     } finally {
