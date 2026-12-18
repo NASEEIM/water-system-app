@@ -377,6 +377,9 @@ extension AssistantApi on DawadiyaApi {
       throw ApiError(503, 'المساعد الذكي غير مفعّل للحين.');
     }
     final b = await _body(req);
+    // شركة الجوال (لخطوات البطارية لو الإشعارات ما توصل)
+    var device = (b['device'] ?? '').toString().trim();
+    if (device.length > 40) device = device.substring(0, 40);
     final msgs = <Map<String, dynamic>>[];
     var question = (b['question'] ?? '').toString().trim();
     if (question.isNotEmpty) {
@@ -459,6 +462,7 @@ extension AssistantApi on DawadiyaApi {
       );
       final data = StaffAssistantData(meters, readingsToday: (cnt.first[0] as int?) ?? 0);
       system = Assistant.systemPrompt(
+          device: device,
           role: 'staff', today: today, store: store, announcements: anns, userName: userName);
       tools = StaffAssistantData.tools;
       runTool = (name, input) async => data.runTool(name, input);
@@ -466,6 +470,7 @@ extension AssistantApi on DawadiyaApi {
       final m = await _loadMeter(pool, c.meterId!);
       final mine = AssistantData([m], store);
       system = Assistant.systemPrompt(
+          device: device,
         role: 'client',
         today: today,
         store: store,
@@ -534,6 +539,7 @@ extension AssistantApi on DawadiyaApi {
         archived: all.where((m) => m.isArchived).toList(),
       );
       system = Assistant.systemPrompt(
+          device: device,
           role: c.role, today: today, store: store, announcements: anns, userName: userName);
       tools = [
         ...AssistantData.tools,

@@ -94,7 +94,6 @@ part 'screen/meters/meters_tab.dart';
 part 'screen/meters/reading_dialog.dart';
 part 'screen/revenue/collector_income.dart';
 part 'screen/revenue/revenue_page.dart';
-part 'screen/settings/notifications_help.dart';
 part 'screen/settings/settings_page.dart';
 part 'screen/staff/staff_workspace.dart';
 part 'screen/wallet/client_wallet.dart';
