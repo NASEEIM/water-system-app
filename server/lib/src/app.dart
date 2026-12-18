@@ -243,6 +243,8 @@ class DawadiyaApi {
       ..get('/web/<rest|.*>', _webFile)
       ..get('/api/app/apk/<code>', _appApk)
       ..post('/api/releases', _uploadRelease)
+      ..post('/api/releases/windows', _uploadWindows)
+      ..get('/api/app/windows', _appWindows)
       ..get('/api/releases', _guard(_listReleases))
       ..get('/api/settings', _guard(_settings))
       ..get('/api/meters', _guard(_listMeters))

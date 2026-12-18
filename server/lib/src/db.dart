@@ -271,6 +271,17 @@ const List<String> kMigrations = [
   )
   ''',
   'CREATE INDEX IF NOT EXISTS login_failures_at ON login_failures (at)',
+  // نسخة الويندوز (ملف التثبيت): ترتفع من GitHub وتنزل من صفحة التحميل. آخر 3 نسخ بس.
+  '''
+  CREATE TABLE IF NOT EXISTS desktop_releases (
+    version_code INTEGER PRIMARY KEY,
+    version_name TEXT NOT NULL,
+    file BYTEA NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+  ''',
   // نسخة لكل نوع معالج (أصغر بكثير من النسخة الشاملة)
   'ALTER TABLE app_releases ALTER COLUMN apk DROP NOT NULL',
   '''
