@@ -71,9 +71,12 @@ class DeviceIdentity {
       } else if (Platform.isIOS) {
         final i = await DeviceInfoPlugin().iosInfo;
         v = i.utsname.machine;
+      } else if (Platform.isWindows) {
+        final w = await DeviceInfoPlugin().windowsInfo;
+        v = 'كمبيوتر ويندوز (${w.computerName})';
       }
     } catch (_) {}
-    if (v.isEmpty) v = 'جوال';
+    if (v.isEmpty) v = Platform.isWindows ? 'كمبيوتر ويندوز' : 'جوال';
     _label = v.length > 60 ? v.substring(0, 60) : v;
     return _label!;
   }

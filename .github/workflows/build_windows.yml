@@ -1,0 +1,75 @@
+name: Build Windows
+
+# نسخة الويندوز: برنامج يشتغل بدون نت مثل الجوال (أول دخول بالنت) + ملف تثبيت.
+# إشعارات قوقل (Firebase) للجوال بس، فتنشال من بناء الويندوز ويحل محلها بديل فاضي.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'packages/**'
+      - 'pubspec.yaml'
+      - 'branding/**'
+      - 'tool/windows/**'
+      - '.github/workflows/build_windows.yml'
+
+jobs:
+  build:
+    # فلاتر 3.24 يعرف Visual Studio 2022 (الأحدث ما يتعرف عليه)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Windows platform files
+        run: |
+          if [ ! -d "windows" ]; then
+            flutter create --project-name water_system_app --platforms=windows .
+          fi
+          cp branding/app_icon.ico windows/runner/resources/app_icon.ico
+          # عنوان النافذة: مياه الداودية
+          sed -i 's/window.Create(L"[^"]*"/window.Create(L"\\u0645\\u064a\\u0627\\u0647\\u0020\\u0627\\u0644\\u062f\\u0627\\u0648\\u062f\\u064a\\u0629"/' windows/runner/main.cpp
+          grep -n "window.Create" windows/runner/main.cpp
+
+      - name: Remove phone-only push (Firebase) for Windows
+        run: |
+          cp tool/windows/push_service_stub.dart lib/services/push_service.dart
+          sed -i '/^  firebase_core:/d;/^  firebase_messaging:/d' pubspec.yaml
+          grep -n "firebase" pubspec.yaml lib -r || echo "Firebase removed"
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build Windows
+        run: flutter build windows --release --no-pub --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }}
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=1.0.${{ github.run_number }}" "tool\windows\installer.iss"
+          Get-ChildItem build\installer
+
+      - name: Portable zip (بدون تثبيت)
+        shell: pwsh
+        run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath build\installer\Dawadiya-Windows-1.0.${{ github.run_number }}.zip
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: dawadiya-windows
+          path: build/installer/*
+          retention-days: 7
