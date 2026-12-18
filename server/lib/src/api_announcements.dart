@@ -17,6 +17,8 @@ extension AnnouncementsApi on DawadiyaApi {
         payload: {'meterNumber': m.meterNumber, 'clientName': m.clientName, 'snapshot': m.toJson()});
     await tx.execute(Sql.named('DELETE FROM meters WHERE id = @id'), parameters: {'id': id});
     await tx.execute(Sql.named('DELETE FROM deposits WHERE meter_id = @id'), parameters: {'id': id});
+    // جلسات العميل تنتهي مع حذف عداده (العميل الحين يبقى داخل شهر)
+    await _revokeAll(tx, 'client', m.meterNumber);
     await tx.execute(
       Sql.named('''
         INSERT INTO deleted_meters (id) VALUES (@id)
