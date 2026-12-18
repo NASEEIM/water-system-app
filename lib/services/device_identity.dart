@@ -14,6 +14,18 @@ class DeviceIdentity {
   static String? _id;
   static String? _label;
 
+  /// الشركة المصنّعة (لشرح إعدادات البطارية حسب الجوال). فاضي في المتصفح والآيفون.
+  static Future<String> manufacturer() async {
+    if (kIsWeb) return '';
+    try {
+      if (Platform.isAndroid) {
+        final a = await DeviceInfoPlugin().androidInfo;
+        return a.manufacturer.toLowerCase();
+      }
+    } catch (_) {}
+    return '';
+  }
+
   static Future<String> id() async {
     if (_id != null) return _id!;
     try {
