@@ -72,16 +72,27 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           UPLOAD_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
+          WINDOWS_SIGNING_KEY: ${{ secrets.WINDOWS_SIGNING_KEY }}
           SERVER_URL: https://app.aldawadiya.org
         run: |
           if [ -z "$UPLOAD_TOKEN" ]; then echo "RELEASE_UPLOAD_TOKEN غير مضبوط"; exit 0; fi
           F=build/installer/Dawadiya-Setup-1.0.${{ github.run_number }}.exe
           ls -la "$F"
+          # الختم الرقمي (بدونه البرنامج يرفض التحديث التلقائي)
+          SIG=""
+          if [ -n "$WINDOWS_SIGNING_KEY" ]; then
+            python -m pip install --quiet cryptography
+            SIG=$(python tool/windows/sign.py "$F")
+            echo "مختومة ✅"
+          else
+            echo "::warning::WINDOWS_SIGNING_KEY غير مضبوط: النسخة بدون ختم"
+          fi
           for i in 1 2 3; do
             code=$(curl -sS -o /tmp/up.json -w '%{http_code}' --max-time 300 \
               -H "x-upload-token: $UPLOAD_TOKEN" \
               -H "x-version-code: ${{ github.run_number }}" \
               -H "x-version-name: 1.0.${{ github.run_number }}" \
+              -H "x-signature: $SIG" \
               -H "content-type: application/octet-stream" \
               --data-binary @"$F" "$SERVER_URL/api/releases/windows") || code=000
             echo "attempt $i → $code $(cat /tmp/up.json 2>/dev/null)"

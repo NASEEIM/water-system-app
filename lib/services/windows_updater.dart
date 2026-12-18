@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as cg;
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../platform/net_client.dart';
+import '../platform/update_key.dart';
 
 class WindowsRelease {
   final int versionCode;
@@ -14,7 +16,9 @@ class WindowsRelease {
   final int size;
   final String sha256;
   final bool forced;
-  const WindowsRelease(this.versionCode, this.versionName, this.size, this.sha256, {this.forced = false});
+  final String sig;
+  const WindowsRelease(this.versionCode, this.versionName, this.size, this.sha256,
+      {this.forced = false, this.sig = ''});
 }
 
 /// تحديث برنامج الويندوز: يسأل السيرفر عن آخر نسخة، ينزّل ملف التثبيت،
@@ -36,8 +40,10 @@ class WindowsUpdater {
       final mine = int.tryParse((await PackageInfo.fromPlatform()).buildNumber) ?? 0;
       // ما عرفنا رقم النسخة المثبّتة: ما نعرض تحديث (عشان ما يتكرر كل فتحة)
       if (mine <= 0 || code <= mine) return null;
+      // بدون ختم ما نعرض التحديث أصلاً (ما راح يتثبّت)
+      if (kWindowsUpdatePublicKey.isEmpty || '${j['sig'] ?? ''}'.isEmpty) return null;
       return WindowsRelease(code, '${j['versionName'] ?? ''}', (j['size'] as num?)?.toInt() ?? 0, '${j['sha256'] ?? ''}',
-          forced: j['forced'] == true);
+          forced: j['forced'] == true, sig: '${j['sig'] ?? ''}');
     } catch (_) {
       return null;
     } finally {
@@ -66,7 +72,9 @@ class WindowsUpdater {
       }
       await sink.close();
       hasher.close();
-      if (r.sha256.isNotEmpty && hashSink.value.toString() != r.sha256) {
+      final hex = hashSink.value.toString();
+      // الملف لازم يطابق البصمة، والبصمة لازم عليها ختم GitHub (المفتاح الخاص مو على السيرفر)
+      if (hex != r.sha256 || !await verifySignature(hex, r.sig)) {
         await f.delete();
         return null;
       }
@@ -75,6 +83,21 @@ class WindowsUpdater {
       return null;
     } finally {
       c.close();
+    }
+  }
+
+  /// يتأكد من الختم الرقمي (Ed25519) على بصمة الملف
+  static Future<bool> verifySignature(String sha256Hex, String sigB64) async {
+    if (kWindowsUpdatePublicKey.isEmpty || sigB64.isEmpty) return false;
+    try {
+      final pub = base64Decode(kWindowsUpdatePublicKey);
+      final sig = base64Decode(sigB64);
+      return await cg.Ed25519().verify(
+        utf8.encode(sha256Hex),
+        signature: cg.Signature(sig, publicKey: cg.SimplePublicKey(pub, type: cg.KeyPairType.ed25519)),
+      );
+    } catch (_) {
+      return false;
     }
   }
 

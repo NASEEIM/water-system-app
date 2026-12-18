@@ -305,6 +305,7 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
       return;
     }
     var releases = <Map<String, dynamic>>[];
+    var windows = <Map<String, dynamic>>[];
     var loading = true;
     final u = _updater ?? AppUpdater(sync.baseUrl);
     await u.loadCurrent();
@@ -312,6 +313,10 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
       final r = await sync.api.releases();
       releases = [
         for (final e in (r.body['releases'] as List?) ?? const [])
+          Map<String, dynamic>.from(e as Map)
+      ];
+      windows = [
+        for (final e in (r.body['windows'] as List?) ?? const [])
           Map<String, dynamic>.from(e as Map)
       ];
       loading = false;
@@ -444,6 +449,46 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
         );
       }
 
+      // نسخ الويندوز: تنزل «جاهزة» والمالك ينشرها (مثل الأندرويد)
+      Widget windowsCard(Map<String, dynamic> r) {
+        final code = (r['versionCode'] as num).toInt();
+        final published = r['status'] == 'published';
+        final signed = r['signed'] == true;
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('💻 ويندوز ${r['versionName']}',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+              Text(published ? 'منشورة 🟢 (في صفحة التحميل والتحديث)' : 'جاهزة، ما انتشرت',
+                  style: TextStyle(color: DawadiyaColors.muted)),
+              Text(
+                  '${signed ? 'مختومة ✅' : 'بدون ختم ⚠️ (التحديث التلقائي يرفضها)'} • '
+                  '${((r['size'] as num) / (1024 * 1024)).toStringAsFixed(1)} ميجا',
+                  style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
+              Wrap(spacing: 6, children: [
+                if (!published)
+                  TextButton(
+                      onPressed: () async {
+                        await act('publish_windows', {'versionCode': code});
+                        _showSnack('تم نشر نسخة الويندوز ✅');
+                      },
+                      child: const Text('نشر')),
+                if (published)
+                  TextButton(
+                      onPressed: () => act('unpublish_windows', {'versionCode': code}),
+                      child: const Text('إيقاف النشر')),
+                if (!published)
+                  TextButton.icon(
+                      onPressed: () => act('delete_windows', {'versionCode': code}),
+                      icon: const Icon(Icons.delete_outline, size: 18, color: DawadiyaColors.danger),
+                      label: const Text('حذف', style: TextStyle(color: DawadiyaColors.danger))),
+              ]),
+            ],
+          ),
+        );
+      }
+
       final current = [for (final r in releases) if (r['status'] != 'archived') r];
       final archivedList = [for (final r in releases) if (r['status'] == 'archived') r];
       return ListView(
@@ -458,6 +503,15 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
               ),
             ),
           for (final r in current) releaseCard(r),
+          if (windows.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text('نسخ الكمبيوتر (ويندوز)',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+            ),
+            for (final r in windows) windowsCard(r),
+          ],
           if (archivedList.isNotEmpty) ...[
             const SizedBox(height: 6),
             GlassCard(

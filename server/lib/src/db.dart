@@ -155,6 +155,10 @@ const List<String> kMigrations = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )
   ''',
+  // نسخ الويندوز: المالك ينشرها بنفسه (مثل الأندرويد)، ومعها ختم رقمي من GitHub.
+  // النسخ اللي قبل هالتعديل تبقى منشورة عشان ما ينقطع التحميل.
+  "ALTER TABLE desktop_releases ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'published'",
+  "ALTER TABLE desktop_releases ADD COLUMN IF NOT EXISTS sig TEXT NOT NULL DEFAULT ''",
   'CREATE INDEX IF NOT EXISTS expense_images_expense ON expense_images (expense_id)',
   // عدادات انحذفت نهائياً: الجوالات تعرف تشيلها عند المزامنة
   '''

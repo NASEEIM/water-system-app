@@ -643,4 +643,5 @@ const _ownerPrivateEvents = [
   'set_pin', 'recover_password', 'recover_failed', 'set_recovery_code', 'set_invoice_start',
   'revoke_session', 'revoke_other_sessions', 'change_password', 'decide_approval',
   'publish_release', 'unpublish_release', 'delete_release', 'wipe_test_data', 'seed_demo',
+  'publish_windows', 'unpublish_windows', 'delete_windows', 'upload_windows',
 ];

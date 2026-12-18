@@ -55,21 +55,28 @@ extension ReleasesApi on DawadiyaApi {
       return _json({'ok': false, 'error': 'ملف الويندوز غير صالح.'}, status: 400);
     }
     final hash = sha256.convert(bytes).toString();
+    // الختم الرقمي من GitHub (base64). البرنامج يرفض التحديث بدونه.
+    final sig = (req.headers['x-signature'] ?? '').trim();
+    if (sig.length > 200 || !RegExp(r'^[A-Za-z0-9+/=]*$').hasMatch(sig)) {
+      return _json({'ok': false, 'error': 'الختم غير صالح.'}, status: 400);
+    }
     await pool.runTx((tx) async {
       await tx.execute(
         Sql.named('''
-          INSERT INTO desktop_releases (version_code, version_name, file, sha256, size)
-          VALUES (@c, @n, @f, @h, @s)
+          INSERT INTO desktop_releases (version_code, version_name, file, sha256, size, status, sig)
+          VALUES (@c, @n, @f, @h, @s, 'ready', @g)
           ON CONFLICT (version_code) DO NOTHING
         '''),
         parameters: {
           'c': code, 'n': name, 'f': TypedValue(Type.byteArray, bytes),
-          'h': hash, 's': bytes.length,
+          'h': hash, 's': bytes.length, 'g': sig,
         },
       );
+      // آخر 3 نسخ، والمنشورة حالياً ما تنحذف أبداً
       await tx.execute('''
         DELETE FROM desktop_releases WHERE version_code NOT IN (
           SELECT version_code FROM desktop_releases ORDER BY version_code DESC LIMIT 3)
+        AND version_code <> COALESCE((SELECT max(version_code) FROM desktop_releases WHERE status = 'published'), -1)
       ''');
       await appendEvent(tx,
           actor: 'GitHub', role: 'system', type: 'upload_windows',
@@ -81,7 +88,8 @@ extension ReleasesApi on DawadiyaApi {
   /// برنامج الويندوز يسأل: فيه نسخة أحدث؟ (بدون دخول)
   Future<Response> _appWindowsLatest(Request req) async {
     final r = await pool.execute(
-        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_code, version_name, size, sha256, sig FROM desktop_releases WHERE status = 'published' "
+        'ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'versionCode': 0});
     // إجباري لو آخر نسخة أندرويد منشورة إجبارية (قرار المالك: نفس الإعداد للكل)
     final f = await pool.execute(
@@ -93,6 +101,7 @@ extension ReleasesApi on DawadiyaApi {
       'versionName': '${r.first[1]}',
       'size': r.first[2],
       'sha256': '${r.first[3]}',
+      'sig': '${r.first[4]}',
       'url': '/api/app/windows',
     });
   }
@@ -111,7 +120,8 @@ extension ReleasesApi on DawadiyaApi {
       return _json({'ok': false, 'error': 'السيرفر مشغول، جرّب بعد شوي.'}, status: 503);
     }
     final r = await pool.execute(
-        'SELECT version_code, version_name, size, sha256 FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_code, version_name, size, sha256 FROM desktop_releases WHERE status = 'published' "
+        'ORDER BY version_code DESC LIMIT 1');
     if (r.isEmpty) return _json({'ok': false, 'error': 'نسخة الويندوز غير متاحة حالياً.'}, status: 404);
     final code = r.first[0] as int;
     final name = '${r.first[1]}'.replaceAll(RegExp(r'[^0-9.]'), '');
@@ -263,8 +273,19 @@ extension ReleasesApi on DawadiyaApi {
              uploaded_at::text, COALESCE(published_at::text, '')
       FROM app_releases ORDER BY version_code DESC
     ''');
+    final w = await pool.execute('''
+      SELECT version_code, version_name, size, status, sig <> '', created_at::text
+      FROM desktop_releases ORDER BY version_code DESC
+    ''');
     return _json({
       'ok': true,
+      'windows': [
+        for (final x in w)
+          {
+            'versionCode': x[0], 'versionName': x[1], 'size': x[2], 'status': x[3],
+            'signed': x[4], 'uploadedAt': x[5],
+          }
+      ],
       'releases': [
         for (final x in r)
           {
@@ -274,6 +295,31 @@ extension ReleasesApi on DawadiyaApi {
           }
       ],
     });
+  }
+
+  /// نسخ الويندوز: نشر / إيقاف / حذف (للمالك)
+  Future<Map<String, dynamic>> _windowsReleaseCmd(
+      TxSession tx, TokenClaims c, Map<String, dynamic> b, String action) async {
+    final code = _num(b, 'versionCode').toInt();
+    final Result r;
+    switch (action) {
+      case 'publish':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'published' WHERE version_code = @c RETURNING sig"),
+            parameters: {'c': code});
+      case 'unpublish':
+        r = await tx.execute(
+            Sql.named("UPDATE desktop_releases SET status = 'ready' WHERE version_code = @c RETURNING sig"),
+            parameters: {'c': code});
+      default:
+        r = await tx.execute(
+            Sql.named("DELETE FROM desktop_releases WHERE version_code = @c AND status <> 'published' RETURNING sig"),
+            parameters: {'c': code});
+    }
+    if (r.isEmpty) throw ApiError(404, 'النسخة غير موجودة (أو منشورة وما تنحذف).');
+    await appendEvent(tx,
+        actor: c.actorLabel, role: c.role, type: '${action}_windows', payload: {'versionCode': code});
+    return {'versionCode': code};
   }
 
   Future<Map<String, dynamic>> _publishRelease(
@@ -558,7 +604,7 @@ extension ReleasesApi on DawadiyaApi {
             '<p class="v">الإصدار $name</p>'
         : '<p class="btn off">📱 أندرويد: ما فيه نسخة منشورة حالياً</p>';
     final w = await pool.execute(
-        'SELECT version_name FROM desktop_releases ORDER BY version_code DESC LIMIT 1');
+        "SELECT version_name FROM desktop_releases WHERE status = 'published' ORDER BY version_code DESC LIMIT 1");
     final pc = w.isNotEmpty
         ? '<a class="btn pc" href="/api/app/windows" data-t="p">💻 تحميل للكمبيوتر (ويندوز)</a>'
             '<p class="v">الإصدار ${'${w.first[0]}'.replaceAll(RegExp(r'[^0-9.]'), '')}</p>'
