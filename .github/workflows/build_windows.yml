@@ -5,7 +5,7 @@ name: Build Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/windows]
+    branches: [main]
     paths:
       - 'lib/**'
       - 'packages/**'
