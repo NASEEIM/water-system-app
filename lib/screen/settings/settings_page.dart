@@ -111,6 +111,13 @@ extension _SettingsPagePart on _DawadiyaControllerScreenState {
                   subtitle: 'تنبيهات التطبيق',
                   trailing: soon,
                 ),
+              if (isMobileDevice)
+                SettingsTile(
+                  icon: Icons.battery_alert_rounded,
+                  title: 'الإشعارات ما توصل؟',
+                  subtitle: 'خطوات بسيطة حسب نوع جوالك',
+                  onTap: _openNotificationsHelp,
+                ),
               SettingsTile(
                 icon: Icons.info,
                 title: 'معلومات التطبيق',

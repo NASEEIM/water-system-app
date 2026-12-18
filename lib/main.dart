@@ -63,6 +63,7 @@ part 'screen/app/common_ui.dart';
 part 'screen/app/shells.dart';
 part 'screen/app/store_core.dart';
 part 'screen/app/themed_page.dart';
+part 'screen/auth/admin_lock.dart';
 part 'screen/auth/admin_login.dart';
 part 'screen/auth/client_login.dart';
 part 'screen/auth/forgot_password.dart';
@@ -89,6 +90,7 @@ part 'screen/meters/meters_tab.dart';
 part 'screen/meters/reading_dialog.dart';
 part 'screen/revenue/collector_income.dart';
 part 'screen/revenue/revenue_page.dart';
+part 'screen/settings/notifications_help.dart';
 part 'screen/settings/settings_page.dart';
 part 'screen/staff/staff_workspace.dart';
 part 'screen/wallet/client_wallet.dart';
@@ -349,6 +351,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) _pausedAt = DateTime.now();
     if (state == AppLifecycleState.resumed) {
+      _maybeLockAdmin(_pausedAt);
       // رجع للتطبيق بعد فترة = فتحة جديدة: التنبيهات الشغّالة تطلع مرة ثانية
       final p = _pausedAt;
       if (p != null && DateTime.now().difference(p) > const Duration(minutes: 10)) {
@@ -368,6 +371,9 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
   SessionInfo? get _session => _app.session;
   set _session(SessionInfo? v) => _app.session = v;
   bool _loading = true;
+  // المسؤول رجع للتطبيق بعد ما صغّره: مقفل لين البصمة أو رمز الجوال
+  bool _adminLocked = false;
+  bool _unlocking = false;
   Timer? _lockTicker;
   DateTime? _lastBackPressAt;
   MeterRecord? _focusedMeter;
@@ -566,6 +572,7 @@ class _DawadiyaControllerScreenState extends State<DawadiyaControllerScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_adminLocked && _session?.role == UserRoleType.admin) return _adminLockScreen();
     if (_loading) {
       return const Scaffold(
         body: RoyalBackground(
