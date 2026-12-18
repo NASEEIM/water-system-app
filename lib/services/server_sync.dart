@@ -20,6 +20,7 @@ import 'package:dawadiya_core/api_client.dart';
 import 'package:dawadiya_core/dawadiya_core.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/net_client.dart';
 import 'device_identity.dart';
 import 'push_service.dart';
 import 'secure_store.dart';
@@ -152,7 +153,7 @@ class ServerSync {
     maxSeenAt = lastOnlineAt;
   }
 
-  late DawadiyaApiClient api = DawadiyaApiClient(baseUrl);
+  late DawadiyaApiClient api = DawadiyaApiClient(baseUrl, client: appHttpClient());
   SyncOutbox outbox = SyncOutbox();
 
   // آخر نسخة معروفة من السيرفر للحقول غير المالية (لاكتشاف التعديلات)
@@ -247,7 +248,7 @@ class ServerSync {
           imageIds = (j['imageIds'] as Map)
               .map((k, v) => MapEntry(k.toString(), v.toString()));
         }
-        api = DawadiyaApiClient(baseUrl, token: j['token'] as String?);
+        api = DawadiyaApiClient(baseUrl, token: j['token'] as String?, client: appHttpClient());
       }
       final snap = await SecureDataStore.read(_snapshotKey);
       if (snap != null && snap.isNotEmpty) {
@@ -271,19 +272,19 @@ class ServerSync {
       final origin = Uri.base.origin;
       if (origin.startsWith('https://') && origin != baseUrl.replaceAll(RegExp(r'/+$'), '')) {
         baseUrl = origin;
-        api = DawadiyaApiClient(baseUrl, token: api.token);
+        api = DawadiyaApiClient(baseUrl, token: api.token, client: appHttpClient());
       }
     }
     // الانتقال لدومين المشروع: نفس السيرفر ونفس البيانات، فالجلسة تبقى
     if (baseUrl.replaceAll(RegExp(r'/+$'), '') == kRunbotsServerUrl) {
       baseUrl = kDefaultServerUrl;
-      api = DawadiyaApiClient(baseUrl, token: api.token);
+      api = DawadiyaApiClient(baseUrl, token: api.token, client: appHttpClient());
       await _saveConfig();
     }
     // الانتقال من Render للسيرفر الجديد: نفس البيانات، بس الجلسة تبدأ من جديد
     if (baseUrl.replaceAll(RegExp(r'/+$'), '') == kOldServerUrl) {
       baseUrl = kDefaultServerUrl;
-      api = DawadiyaApiClient(baseUrl);
+      api = DawadiyaApiClient(baseUrl, client: appHttpClient());
       meterRev = 0;
       _meterSnap = {};
       await _saveConfig();
@@ -335,7 +336,7 @@ class ServerSync {
     final clean = url.trim().isEmpty ? kDefaultServerUrl : url.trim();
     if (clean != baseUrl) {
       baseUrl = clean;
-      api = DawadiyaApiClient(baseUrl);
+      api = DawadiyaApiClient(baseUrl, client: appHttpClient());
       meterRev = 0;
       _meterSnap = {};
     }
@@ -369,6 +370,9 @@ class ServerSync {
   /// السحب اللي بدأ بالخلفية بعد الدخول (لو البيانات المحفوظة طلعت قديمة ننتظره)
   Future<void>? _loginPull;
 
+  /// سبب فشل الاتصال التقني (يطلع تحت رسالة «ما فيه اتصال» عشان نعرف المشكلة)
+  String lastNetError = '';
+
   bool get hasLoginPull => _loginPull != null;
 
   /// يرجّع السحب الجاري بعد الدخول مرة وحدة (ويفرّغه)
@@ -400,6 +404,7 @@ class ServerSync {
     );
     if (r.isNetworkError) {
       online = false;
+      lastNetError = '${r.body['detail'] ?? ''}';
       return (error: r.error, offline: true);
     }
     if (!r.ok) return (error: r.error, offline: false);
