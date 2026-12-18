@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io' show HttpConnectionInfo, File, Platform, stderr;
+import 'dart:io' show HttpConnectionInfo, Directory, File, Platform, stderr;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -238,6 +238,8 @@ class DawadiyaApi {
       ..post('/api/assistant/clear', _guard(_assistantClear))
       ..post('/api/assistant/guest', _assistantGuest)
       ..get('/api/app/latest', _appLatest)
+      // الرابط الرئيسي = صفحة التحميل (أي أحد يكتب الدومين يشوف الأزرار)
+      ..get('/', _downloadPage)
       ..get('/download', _downloadPage)
       ..get('/web', (Request _) => Response.found('/web/'))
       ..get('/web/<rest|.*>', _webFile)

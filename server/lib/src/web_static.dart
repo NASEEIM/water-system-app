@@ -21,6 +21,14 @@ const _webTypes = {
   'symbols': 'text/plain; charset=utf-8',
 };
 
+bool _longCache(String rel) =>
+    rel.startsWith('canvaskit/') ||
+    rel.startsWith('assets/fonts/') ||
+    rel.startsWith('assets/packages/') ||
+    rel.endsWith('.ttf') ||
+    rel.endsWith('.otf') ||
+    rel.endsWith('.woff2');
+
 extension WebStaticApi on DawadiyaApi {
   String get _webDir => Platform.environment['WEB_DIR'] ?? '/app/web';
 
@@ -47,8 +55,9 @@ extension WebStaticApi on DawadiyaApi {
     final etag = '"${stat.size}-${stat.modified.millisecondsSinceEpoch}"';
     final headers = {
       'content-type': _webTypes[ext] ?? 'application/octet-stream',
-      // نتأكد دايماً إن المتصفح ياخذ آخر نسخة (بدون كاش قديم بعد التحديث)
-      'cache-control': 'no-cache',
+      // ملفات المحرّك والخطوط ثقيلة وما تتغير إلا مع ترقية فلاتر: المتصفح يحفظها أسبوع
+      // (الشبكات الضعيفة ما تنزّلها كل مرة). ملفات التطبيق نفسه: دايماً آخر نسخة.
+      'cache-control': _longCache(rel) ? 'public, max-age=604800' : 'no-cache',
       'etag': etag,
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
