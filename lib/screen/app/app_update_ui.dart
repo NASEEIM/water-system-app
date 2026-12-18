@@ -453,6 +453,7 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
       Widget windowsCard(Map<String, dynamic> r) {
         final code = (r['versionCode'] as num).toInt();
         final published = r['status'] == 'published';
+        final archived = r['status'] == 'archived';
         final signed = r['signed'] == true;
         return GlassCard(
           child: Column(
@@ -460,14 +461,19 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
             children: [
               Text('💻 ويندوز ${r['versionName']}',
                   style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
-              Text(published ? 'منشورة 🟢 (في صفحة التحميل والتحديث)' : 'جاهزة، ما انتشرت',
+              Text(
+                  published
+                      ? 'منشورة 🟢 (في صفحة التحميل والتحديث)'
+                      : archived
+                          ? 'مؤرشفة 📦'
+                          : 'جاهزة، ما انتشرت',
                   style: TextStyle(color: DawadiyaColors.muted)),
               Text(
                   '${signed ? 'مختومة ✅' : 'بدون ختم ⚠️ (التحديث التلقائي يرفضها)'} • '
                   '${((r['size'] as num) / (1024 * 1024)).toStringAsFixed(1)} ميجا',
                   style: TextStyle(fontSize: 12, color: DawadiyaColors.muted)),
               Wrap(spacing: 6, children: [
-                if (!published)
+                if (!published && !archived)
                   TextButton(
                       onPressed: () async {
                         await act('publish_windows', {'versionCode': code});
@@ -478,6 +484,16 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
                   TextButton(
                       onPressed: () => act('unpublish_windows', {'versionCode': code}),
                       child: const Text('إيقاف النشر')),
+                if (!published && !archived)
+                  TextButton.icon(
+                      onPressed: () => act('archive_windows', {'versionCode': code}),
+                      icon: const Icon(Icons.archive_outlined, size: 18),
+                      label: const Text('أرشفة')),
+                if (archived)
+                  TextButton.icon(
+                      onPressed: () => act('unarchive_windows', {'versionCode': code}),
+                      icon: const Icon(Icons.unarchive_outlined, size: 18),
+                      label: const Text('إرجاع')),
                 if (!published)
                   TextButton.icon(
                       onPressed: () => act('delete_windows', {'versionCode': code}),
@@ -504,13 +520,33 @@ extension _AppUpdateUiPart on _DawadiyaControllerScreenState {
             ),
           for (final r in current) releaseCard(r),
           if (windows.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Text('نسخ الكمبيوتر (ويندوز)',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+            const SizedBox(height: 10),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text('💻 نسخ الكمبيوتر (ويندوز)',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white)),
             ),
-            for (final r in windows) windowsCard(r),
+            for (final r in windows)
+              if (r['status'] != 'archived') windowsCard(r),
+            if (windows.any((r) => r['status'] == 'archived'))
+              GlassCard(
+                child: Theme(
+                  data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.inventory_2_outlined, color: DawadiyaColors.blue),
+                    title: Text(
+                        'نسخ الويندوز المؤرشفة (${windows.where((r) => r['status'] == 'archived').length})',
+                        style: TextStyle(fontWeight: FontWeight.w800, color: DawadiyaColors.text)),
+                    subtitle: const Text('اضغط لعرضها', style: TextStyle(fontSize: 12)),
+                    children: [
+                      for (final r in windows)
+                        if (r['status'] == 'archived') windowsCard(r),
+                    ],
+                  ),
+                ),
+              ),
           ],
           if (archivedList.isNotEmpty) ...[
             const SizedBox(height: 6),
